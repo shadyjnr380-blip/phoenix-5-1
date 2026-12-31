@@ -1,0 +1,17 @@
+name: PHOENIX 3 research checks
+on:
+  push:
+    branches: [phoenix-3-research]
+  pull_request:
+    branches: [phoenix-3-research]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+      - run: pip install -r phoenix3/requirements.txt pytest
+      - run: python -m pytest -q phoenix3/tests
