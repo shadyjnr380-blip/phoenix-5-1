@@ -91,7 +91,7 @@ def test_labels_discard_missing_candle_gap():
 
 
 def test_metrics_use_binary_trade_direction_and_ties_as_zero_pnl():
-    actual_returns = np.array([.01, -.01, 0.0, -.02])
+    actual_returns = np.array([.01, -.01, -.02, 0.0])
     y = np.array([1, -1, 0, -1])
     probs = np.tile([.1, .1, .8], (4, 1))
     chosen = np.ones(4, dtype=int)
