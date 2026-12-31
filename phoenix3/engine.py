@@ -39,6 +39,17 @@ def _validate_m15(candles: pd.DataFrame):
     if ((candles.index.minute % 15 != 0) | (candles.index.second != 0) |
             (candles.index.microsecond != 0)).any():
         raise ValueError("M15 timestamps must align to exact 15-minute boundaries")
+    required = {"open", "high", "low", "close"}
+    if not required.issubset(candles.columns):
+        raise ValueError("M15 candles need complete OHLC columns")
+    prices = candles[["open", "high", "low", "close"]].apply(pd.to_numeric, errors="coerce")
+    values = prices.to_numpy(dtype=float)
+    if not np.isfinite(values).all() or (values <= 0).any():
+        raise ValueError("M15 OHLC prices must be finite and positive")
+    if (prices["high"] < prices[["open", "low", "close"]].max(axis=1)).any():
+        raise ValueError("M15 high is below an OHLC component")
+    if (prices["low"] > prices[["open", "high", "close"]].min(axis=1)).any():
+        raise ValueError("M15 low is above an OHLC component")
 
 
 def make_labels(candles: pd.DataFrame, expiry_bars: int, neutral_move: float):
