@@ -611,6 +611,8 @@ def test_specialist_tournament_reports_selection_and_locked_test_without_deployi
         assert specialist["locked_test"]["rows"] == 60
         assert specialist["test_used_for_specialist_or_threshold_selection"] is False
         assert 0 <= specialist["locked_test"]["brier_score"] <= 2
+        assert "directional_accuracy_pct_excluding_neutral" in specialist["locked_test"]
+        assert "directional_coverage_pct" in specialist["locked_test"]
 
 
 
