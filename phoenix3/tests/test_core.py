@@ -646,7 +646,7 @@ def test_predict_latest_always_returns_directional_forecast_with_specialist_vote
     monkeypatch.setattr(feature_module, "make_features", lambda *a,**k: pd.DataFrame(
         {name:np.ones(len(candles)) for name in engine.FEATURES},index=candles.index))
     monkeypatch.setattr(engine, "_verify_artifact", lambda *a,**k: None)
-    monkeypatch.setattr(joblib, "load", lambda path: models[Path(path).stem.split("_",1)[1]])
+    monkeypatch.setattr(joblib, "load", lambda path: models[str(path).rsplit("/",1)[-1].removesuffix(".joblib").split("_",1)[1]])
     result=engine.predict_latest("EURUSD",candles,model_dir=tmp_path,
                                  expected_feed_type="TEST",execution_m1=m1)
     assert result["directional_forecast"] == "BUY"
