@@ -115,3 +115,9 @@ Last updated: 2026-12-31
 - Added payout sensitivity from 50% to 95% using the exact same locked-month signals and outcomes; no payout scenario changes signal selection.
 - Added deterministic tests for baseline isolation, random reproducibility, and payout sensitivity.
 - These are evaluation tools, not performance results. Actual results require a completed historical download and model run; no profitability claim is made.
+
+    
+## Calibration and regime diagnostics — 2026-12-31
+- Added multiclass log loss, 10-bin expected calibration error, and confidence-bin counts/accuracy to locked-month metrics.
+- Added low/medium/high realized-volatility regime metrics on the untouched test month.
+- These diagnostics help expose overconfidence and regime concentration; they do not prove the model has an edge.

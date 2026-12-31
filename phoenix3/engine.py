@@ -121,6 +121,24 @@ def _metrics(actual_returns, y, p, chosen, payout):
             longest = max(longest, streak)
         else:
             streak = 0
+    truth = np.asarray(y, dtype=int) + 1
+    probabilities = np.clip(np.asarray(p, dtype=float), 1e-12, 1.0)
+    confidence = probabilities.max(axis=1)
+    correct = probabilities.argmax(axis=1) == truth
+    calibration_error = 0.0
+    calibration_bins = []
+    for lower in np.linspace(0.0, 0.9, 10):
+        upper = lower + 0.1
+        bin_mask = (confidence >= lower) & (confidence < upper)
+        if bin_mask.any():
+            mean_confidence = float(confidence[bin_mask].mean())
+            mean_accuracy = float(correct[bin_mask].mean())
+            calibration_error += float(bin_mask.mean() * abs(mean_accuracy - mean_confidence))
+            calibration_bins.append({
+                "lower": float(lower), "upper": float(upper),
+                "count": int(bin_mask.sum()), "mean_confidence": mean_confidence,
+                "accuracy": mean_accuracy,
+            })
     return {
         "rows": int(len(y)),
         "signals": n,
@@ -133,7 +151,10 @@ def _metrics(actual_returns, y, p, chosen, payout):
         "net_profit_stakes": float(profits.sum()),
         "expectancy_per_stake": float(profits.mean()) if n else 0.0,
         "longest_losing_streak": int(longest),
-        "brier_score": float(np.mean((p - np.eye(3)[np.asarray(y, int) + 1]) ** 2)),
+        "brier_score": float(np.mean((probabilities - np.eye(3)[truth]) ** 2)),
+        "log_loss": float(-np.mean(np.log(probabilities[np.arange(len(truth)), truth]))),
+        "expected_calibration_error_10bin": calibration_error,
+        "calibration_bins": calibration_bins,
     }
 
 
@@ -264,6 +285,15 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
         ),
         "warning": "Feed-specific research only; excludes broker spread, execution delay and slippage unless present in source data. Not a guarantee."
     }
+    test_volatility = data["realized_vol"].to_numpy()[te]
+    vol_cuts = np.quantile(test_volatility, [1/3, 2/3])
+    vol_regimes = np.where(test_volatility <= vol_cuts[0], "low",
+                   np.where(test_volatility <= vol_cuts[1], "medium", "high"))
+    for regime in ("low", "medium", "high"):
+        mask = vol_regimes == regime
+        report["regime_metrics"][regime] = _metrics(
+            returns[te][mask], y[te][mask], test_probs[mask], decision[mask], payout
+        )
     out = Path(output_dir)
     out.mkdir(parents=True, exist_ok=True)
     artifact_hashes = {}

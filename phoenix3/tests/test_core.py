@@ -215,3 +215,14 @@ def test_momentum_baseline_threshold_is_selected_only_on_development_data():
     report = momentum_baseline(x, returns, x, returns, .5)
     assert report["selection"] is not None
     assert "locked_month_test" in report
+
+    
+def test_metrics_include_log_loss_and_calibration_diagnostics():
+    returns = np.array([.01, -.01, 0.0])
+    labels = np.array([1, -1, 0])
+    probs = np.array([[.05, .05, .90], [.90, .05, .05], [.1, .8, .1]])
+    decisions = np.array([1, -1, 0])
+    metrics = _metrics(returns, labels, probs, decisions, .5)
+    assert metrics["log_loss"] > 0
+    assert 0 <= metrics["expected_calibration_error_10bin"] <= 1
+    assert isinstance(metrics["calibration_bins"], list)
