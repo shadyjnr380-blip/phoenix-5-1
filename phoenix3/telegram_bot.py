@@ -344,10 +344,16 @@ class PhoenixTelegramBot:
             details.append(
                 f"{pair}: M1={len(m1):,}, M15={len(m15):,}, {model_detail}"
             )
+        with self.learning.connect() as db:
+            ledger_forecasts = db.execute("SELECT COUNT(*) FROM forecasts").fetchone()[0]
+            ledger_outcomes = db.execute("SELECT COUNT(*) FROM forecast_events WHERE event_type='OUTCOME_VERIFIED'").fetchone()[0]
+            ledger_pending = db.execute("SELECT COUNT(*) FROM forecasts f WHERE NOT EXISTS (SELECT 1 FROM forecast_events e WHERE e.forecast_id=f.id AND e.event_type IN ('OUTCOME_VERIFIED','SIGNAL_CANCELLED'))").fetchone()[0]
         return (
             "PHOENIX 3 status\n"
             + "\n".join(details)
             + f"\nModels: {'both validated reports present' if all_ready else 'validation/training pending'}"
+            + f"\nLearning ledger: {ledger_forecasts} forecasts; {ledger_outcomes} verified outcomes; {ledger_pending} awaiting verification"
+            + "\nResearch candidates: every 6 hours, isolated; never auto-promoted"
             + "\nMode: paper/manual only"
             + "\n" + self.results_text().splitlines()[1]
         )
