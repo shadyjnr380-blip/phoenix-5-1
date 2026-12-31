@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import os
 import sqlite3
 from contextlib import contextmanager
@@ -115,6 +116,9 @@ class PhoenixTelegramBot:
         return max(
             same_bar,
             key=lambda x: (
+                str(x.get("qualified_signal", "WAIT")).upper() in ("BUY", "SELL")
+                and x.get("validated_win_rate_pct") is not None,
+                float(x.get("validated_win_rate_pct") or 0.0),
                 float(x.get("forecast_confidence", 0.0)),
                 float(x.get("consensus_agreement_pct", 0.0)),
             ),
@@ -130,22 +134,27 @@ class PhoenixTelegramBot:
         entry = latest + timedelta(seconds=60)
         expiry = entry + timedelta(minutes=15)
         now = datetime.now(timezone.utc)
-        timing = "Entry is scheduled" if now <= entry else "Scheduled entry time has passed"
-        if scheduled and now > entry + timedelta(seconds=45):
+        if scheduled and now >= entry:
             return ""
         label = best["pair"][:3] + "/" + best["pair"][3:]
         signal = str(best.get("qualified_signal", "WAIT")).upper()
-        if signal not in ("BUY", "SELL"):
+        try:
+            validated_rate = float(best.get("validated_win_rate_pct"))
+        except (TypeError, ValueError):
+            validated_rate = float("nan")
+        if signal not in ("BUY", "SELL") or not math.isfinite(validated_rate) or validated_rate < 60.0:
+            if scheduled:
+                return ""
             return (
                 "PHOENIX 3\n"
-                f"PAIR: {label}\n"
-                "SIGNAL: WAIT\n"
-                "No trade this time. Wait for the next alert."
+                "NO QUALIFIED SIGNAL\n"
+                "No independently validated BUY/SELL signal currently meets the 60% requirement."
             )
         return (
             "PHOENIX 3\n"
             f"PAIR: {label}\n"
             f"SIGNAL: {signal}\n"
+            f"VALIDATED WIN RATE: {validated_rate:.1f}%\n"
             f"ENTRY: {entry.strftime('%H:%M UTC')}\n"
             f"EXPIRY: {expiry.strftime('%H:%M UTC')}\n"
             "Paper/manual only."
@@ -340,8 +349,8 @@ class PhoenixTelegramBot:
                 try:
                     response = await client.get(
                         self.api_url("getUpdates"),
-                        params={"offset": offset, "timeout": 25, "allowed_updates": '["message"]'},
-                        timeout=32.0,
+                        params={"offset": offset, "timeout": 5, "allowed_updates": '["message"]'},
+                        timeout=12.0,
                     )
                     response.raise_for_status()
                     payload = response.json()
@@ -364,13 +373,13 @@ class PhoenixTelegramBot:
                                 if message:
                                     await self.send(client, owner, message)
                                     self.record_forecast(best)
-                                    last_sent = candle_key
-                                    self.set_state("last_signal_candle", candle_key)
+                                last_sent = candle_key
+                                self.set_state("last_signal_candle", candle_key)
                 except Exception as exc:
                     # Do not log request URLs: they contain the bot token.
                     log.warning("Telegram polling/send attempt failed (%s)", type(exc).__name__)
                     await asyncio.sleep(5)
-                await asyncio.sleep(5)
+                await asyncio.sleep(1)
 
 
 async def run_telegram_bot():
