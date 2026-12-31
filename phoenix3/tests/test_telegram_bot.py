@@ -35,6 +35,7 @@ class FakeTelegramClient:
 def make_bot(tmp_path, frame=None):
     bot = PhoenixTelegramBot.__new__(PhoenixTelegramBot)
     bot.db_path = tmp_path / "phoenix-test.sqlite3"
+    bot.token = "unit-test-token"
     bot.collector = FakeCollector(frame if frame is not None else pd.DataFrame())
     with bot.connect() as db:
         db.execute("""CREATE TABLE IF NOT EXISTS phoenix3_forecast_results (
