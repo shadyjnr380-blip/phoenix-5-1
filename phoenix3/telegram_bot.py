@@ -259,7 +259,7 @@ class PhoenixTelegramBot:
             totals = db.execute(
                 """SELECT COUNT(*), SUM(forced_result='WIN'), SUM(forced_result='LOSS'),
                 SUM(forced_result='TIE'), SUM(settled_at IS NULL)
-                FROM phoenix3_forecast_results"""
+                FROM phoenix3_forecast_results_v2"""
             ).fetchone()
         total, wins, losses, ties, pending = totals
         lines = [
@@ -281,7 +281,7 @@ class PhoenixTelegramBot:
         with self.connect() as db:
             due = db.execute(
                 """SELECT signal_candle,pair,direction,qualified_direction,entry_time,expiry_time
-                FROM phoenix3_forecast_results WHERE settled_at IS NULL AND expiry_time<=?""",
+                FROM phoenix3_forecast_results_v2 WHERE settled_at IS NULL AND expiry_time<=?""",
                 (now.isoformat(),),
             ).fetchall()
         for candle, pair, direction, qualified, entry_text, expiry_text in due:
@@ -305,7 +305,7 @@ class PhoenixTelegramBot:
             qualified_result = score(qualified)
             with self.connect() as db:
                 db.execute(
-                    """UPDATE phoenix3_forecast_results SET entry_price=?,exit_price=?,
+                    """UPDATE phoenix3_forecast_results_v2 SET entry_price=?,exit_price=?,
                     forced_result=?,qualified_result=?,settled_at=?
                     WHERE signal_candle=? AND pair=? AND settled_at IS NULL""",
                     (entry_price, exit_price, forced_result, qualified_result,
