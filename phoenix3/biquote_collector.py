@@ -5,7 +5,7 @@ import json
 import logging
 import sqlite3
 from contextlib import contextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 
 import httpx
@@ -192,57 +192,6 @@ class BiquoteM15Collector:
                 (datetime.now(timezone.utc).isoformat(),FEED_ID,status,int(received),int(inserted),
                  latest_close.isoformat() if latest_close is not None else None,
                  float(age) if age is not None else None,json.dumps(details,allow_nan=False)))
-
-    async def backfill_history(self, days=30, client=None, now=None):
-        """Fetch same-feed historical candles in bounded windows before live collection.
-
-        Biquote documents date-range OHLC queries and up to 1,000 bars per request.
-        Windows are capped at 900 bars to avoid truncation at the provider limit.
-        """
-        if not isinstance(days, (int, float)) or days <= 0 or days > 365:
-            raise ValueError("Backfill days must be greater than zero and at most 365")
-        now = now or datetime.now(timezone.utc)
-        if now.tzinfo is None:
-            raise ValueError("Backfill reference time must be timezone-aware")
-        owns_client = client is None
-        if owns_client:
-            client = httpx.AsyncClient(timeout=self.timeout)
-        totals = {"m15_received": 0, "m15_inserted": 0, "m1_received": 0, "m1_inserted": 0}
-        start = now - timedelta(days=float(days))
-        try:
-            for interval, minutes_per_bar in ((M15_INTERVAL, 15), (M1_INTERVAL, 1)):
-                cursor = start
-                while cursor < now:
-                    window_end = min(now, cursor + timedelta(minutes=900 * minutes_per_bar))
-                    params = {
-                        "interval": interval,
-                        "limit": 1000,
-                        "from": cursor.astimezone(timezone.utc).isoformat().replace("+00:00", "Z"),
-                        "to": window_end.astimezone(timezone.utc).isoformat().replace("+00:00", "Z"),
-                    }
-                    response = await client.get(API_URL.format(symbol=self.pair), params=params)
-                    response.raise_for_status()
-                    frame = (_parse_bars(response.json(), interval, 15, self.pair)
-                             if interval == M15_INTERVAL
-                             else _parse_bars(response.json(), interval, 0, self.pair))
-                    # M15 parser indexes by close time; the provider's range is by bar-open time.
-                    range_index = frame.index - pd.Timedelta(minutes=15) if interval == M15_INTERVAL else frame.index
-                    frame = frame.loc[(range_index >= cursor) & (range_index < window_end)]
-                    inserted = self.store(frame) if interval == M15_INTERVAL else self.store_m1(frame)
-                    key = "m15" if interval == M15_INTERVAL else "m1"
-                    totals[key + "_received"] += len(frame)
-                    totals[key + "_inserted"] += inserted
-                    cursor = window_end
-            log.info(
-                "Biquote historical backfill pair=%s days=%s m15_received=%d m15_inserted=%d "
-                "m1_received=%d m1_inserted=%d",
-                self.pair, days, totals["m15_received"], totals["m15_inserted"],
-                totals["m1_received"], totals["m1_inserted"],
-            )
-            return totals
-        finally:
-            if owns_client:
-                await client.aclose()
 
     async def collect_once(self, client=None, now=None):
         now = now or datetime.now(timezone.utc)
