@@ -205,3 +205,38 @@ def test_learning_ledger_settles_verified_m1_outcome(tmp_path):
     metrics = bot.learning.recent_performance("EURUSD", "4.1:testhash")
     assert metrics["resolved"] == 1
     assert metrics["accuracy"] == 1.0
+
+
+
+def test_same_candle_forecasts_for_two_pairs_settle_independently(tmp_path):
+    close_time = datetime.now(timezone.utc).replace(second=0, microsecond=0) - timedelta(minutes=20)
+    entry_time = close_time + timedelta(minutes=1)
+    times = [entry_time + timedelta(minutes=i) for i in range(15)]
+    frame = pd.DataFrame(
+        {"open": [1.1000] * 15, "close": [1.1000] * 14 + [1.1010]},
+        index=pd.DatetimeIndex(times),
+    )
+    bot = make_bot(tmp_path, frame)
+    for pair, direction in (("EURUSD", "BUY"), ("GBPUSD", "SELL")):
+        bot.record_forecast({
+            "pair": pair, "close_time": close_time,
+            "directional_forecast": direction, "qualified_signal": "WAIT",
+        })
+
+    with bot.connect() as db:
+        rows = db.execute(
+            "SELECT pair,direction FROM phoenix3_forecast_results_v2 ORDER BY pair"
+        ).fetchall()
+    assert rows == [("EURUSD", "BUY"), ("GBPUSD", "SELL")]
+
+    client = FakeTelegramClient()
+    asyncio.run(bot.settle_due_forecasts(client, 123))
+    with bot.connect() as db:
+        rows = db.execute(
+            "SELECT pair,direction,forced_result FROM phoenix3_forecast_results_v2 ORDER BY pair"
+        ).fetchall()
+    assert rows == [("EURUSD", "BUY", "WIN"), ("GBPUSD", "SELL", "LOSS")]
+    assert len(client.messages) == 2
+    assert any("Pair: EURUSD" in message and "Forecast candle:" in message for message in client.messages)
+    assert any("Pair: GBPUSD" in message and "Forecast candle:" in message for message in client.messages)
+    assert "Settled: 2 | Pending: 0" in bot.results_text()
