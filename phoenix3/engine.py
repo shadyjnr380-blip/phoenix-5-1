@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 from joblib import dump
-from sklearn.ensemble import HistGradientBoostingClassifier, ExtraTreesClassifier
+from sklearn.ensemble import HistGradientBoostingClassifier, ExtraTreesClassifier, RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
 from sklearn.impute import SimpleImputer
 from sklearn.pipeline import make_pipeline
@@ -150,6 +150,12 @@ def _models(seed=41):
             SimpleImputer(strategy="median"),
             ExtraTreesClassifier(n_estimators=350, min_samples_leaf=12, max_features=.75,
                                  class_weight="balanced", n_jobs=-1, random_state=seed)
+        ),
+        "random_forest": make_pipeline(
+            SimpleImputer(strategy="median"),
+            RandomForestClassifier(n_estimators=350, max_depth=9, min_samples_leaf=14,
+                                   max_features=.75, class_weight="balanced_subsample",
+                                   n_jobs=-1, random_state=seed)
         ),
         "hist_gradient": make_pipeline(
             SimpleImputer(strategy="median"),
