@@ -9,6 +9,7 @@ on:
       - "phoenix3/features.py"
       - "phoenix3/train_duka.py"
       - "phoenix3/requirements.txt"
+      - "phoenix3/tests/**"
   workflow_dispatch:
     inputs:
       days:
