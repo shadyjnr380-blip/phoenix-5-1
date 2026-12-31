@@ -3,7 +3,7 @@ import pandas as pd
 import pytest
 
 from phoenix3.features import make_features, FEATURES
-from phoenix3.engine import make_labels, _metrics, research, predict_latest, _select_model_tournament_winner, _walk_forward_log_loss
+from phoenix3.engine import make_labels, _metrics, research, predict_latest, _select_model_tournament_winner, _walk_forward_log_loss, _walk_forward_candidate_score
 from phoenix3.validation import purged_partitions, wilson
 from phoenix3.train_duka import to_m15
 
@@ -915,6 +915,30 @@ def test_walk_forward_log_loss_penalizes_unstable_candidates():
     assert stable["std_log_loss"] == 0
     assert unstable["std_log_loss"] > stable["std_log_loss"]
     assert unstable["robust_log_loss"] > unstable["mean_log_loss"]
+
+
+def test_walk_forward_candidate_refits_and_never_uses_future_rows():
+    from sklearn.linear_model import LogisticRegression
+    rng = np.random.default_rng(23)
+    X = rng.normal(size=(220, 3))
+    y = np.where(X[:, 0] < -0.35, -1, np.where(X[:, 0] > 0.35, 1, 0))
+    folds = [np.arange(120, 130), np.arange(150, 160), np.arange(180, 190)]
+    calls = []
+    def factory():
+        calls.append(True)
+        return LogisticRegression(max_iter=500)
+    first = _walk_forward_candidate_score(X, y, folds, factory)
+    assert len(calls) == 3
+    changed_X = X.copy()
+    changed_y = y.copy()
+    changed_X[200:] = rng.normal(loc=100.0, size=changed_X[200:].shape)
+    changed_y[200:] = -changed_y[200:]
+    calls.clear()
+    second = _walk_forward_candidate_score(changed_X, changed_y, folds, factory)
+    assert len(calls) == 3
+    assert first == second
+    assert first["mean_brier_score"] >= 0
+    assert len(first["fold_log_losses"]) == 3
 
 
 def test_model_tournament_rejects_invalid_selection_scores():
