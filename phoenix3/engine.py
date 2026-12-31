@@ -129,7 +129,7 @@ def _metrics(actual_returns, y, p, chosen, payout):
     calibration_bins = []
     for lower in np.linspace(0.0, 0.9, 10):
         upper = lower + 0.1
-        bin_mask = (confidence >= lower) & (confidence < upper)
+        bin_mask = (confidence >= lower) & ((confidence < upper) | ((upper >= 1.0) & (confidence <= upper)))
         if bin_mask.any():
             mean_confidence = float(confidence[bin_mask].mean())
             mean_accuracy = float(correct[bin_mask].mean())
