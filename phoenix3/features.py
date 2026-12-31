@@ -10,6 +10,18 @@ FEATURES = [
     "rsi","momentum","breakout_up","breakout_down",
     "volume_z","volume_change","volume_available",
     "macd_atr","macd_signal_atr","cci_norm","ao_atr","psar_distance_atr",
+    "rsi_slope_3","rsi_slope_6","rsi_cross_up_30","rsi_cross_down_70",
+    "rsi_above_50","rsi_below_50","rsi_oversold","rsi_overbought",
+    "adx_14","plus_di_14","minus_di_14","stoch_k_14","stoch_d_3",
+    "bb_percent_b","bb_width","williams_r_14","donchian_position_20",
+    "candle_doji","candle_dragonfly_doji","candle_gravestone_doji",
+    "candle_hammer_shape","candle_inverted_hammer_shape","candle_shooting_star_shape",
+    "candle_hanging_man_shape","candle_bullish_engulfing","candle_bearish_engulfing",
+    "candle_bullish_harami","candle_bearish_harami","candle_piercing_line",
+    "candle_dark_cloud_cover","candle_morning_star","candle_evening_star",
+    "candle_bullish_marubozu","candle_bearish_marubozu","candle_inside_bar",
+    "candle_outside_bar","candle_three_white_soldiers","candle_three_black_crows",
+    "candle_tweezer_bottom","candle_tweezer_top",
     "hour_sin","hour_cos","weekday_sin","weekday_cos",
     "m1_ret_5","m1_ret_15","m1_realized_vol_15","m1_efficiency_15",
     "m1_up_fraction_15","m1_volatility_ratio","m1_range_atr_15",
@@ -133,8 +145,90 @@ def make_features(m15: pd.DataFrame, execution_m1: pd.DataFrame | None = None) -
     f["ema_gap_8_21"]=(ema8-ema21)/atr
     f["ema_gap_21_55"]=(ema21-ema55)/atr
     f["ema_slope"]=ema21.diff(4)/atr
-    f["rsi"]=rsi/100
+    rsi01=rsi/100
+    f["rsi"]=rsi01
+    f["rsi_slope_3"]=rsi01.diff(3)
+    f["rsi_slope_6"]=rsi01.diff(6)
+    f["rsi_cross_up_30"]=((rsi.shift(1)<30)&(rsi>=30)).astype(float)
+    f["rsi_cross_down_70"]=((rsi.shift(1)>70)&(rsi<=70)).astype(float)
+    f["rsi_above_50"]=(rsi>=50).astype(float)
+    f["rsi_below_50"]=(rsi<50).astype(float)
+    f["rsi_oversold"]=(rsi<=30).astype(float)
+    f["rsi_overbought"]=(rsi>=70).astype(float)
     f["momentum"]=x.close.pct_change(8)/(vol*np.sqrt(8))
+    # Directional movement / ADX, stochastic, Bollinger, Williams %R and channel location.
+    up_move=x.high.diff()
+    down_move=-x.low.diff()
+    plus_dm=up_move.where((up_move>down_move)&(up_move>0),0.0)
+    minus_dm=down_move.where((down_move>up_move)&(down_move>0),0.0)
+    plus_di=100*plus_dm.ewm(alpha=1/14,adjust=False,min_periods=14).mean()/atr
+    minus_di=100*minus_dm.ewm(alpha=1/14,adjust=False,min_periods=14).mean()/atr
+    dx=100*(plus_di-minus_di).abs()/(plus_di+minus_di).replace(0,np.nan)
+    f["adx_14"]=dx.ewm(alpha=1/14,adjust=False,min_periods=14).mean()/100
+    f["plus_di_14"]=plus_di/100
+    f["minus_di_14"]=minus_di/100
+    low14=x.low.rolling(14,min_periods=14).min()
+    high14=x.high.rolling(14,min_periods=14).max()
+    stoch=100*(x.close-low14)/(high14-low14).replace(0,np.nan)
+    f["stoch_k_14"]=stoch/100
+    f["stoch_d_3"]=stoch.rolling(3,min_periods=3).mean()/100
+    bb_mid=x.close.rolling(20,min_periods=20).mean()
+    bb_std=x.close.rolling(20,min_periods=20).std()
+    bb_upper=bb_mid+2*bb_std
+    bb_lower=bb_mid-2*bb_std
+    f["bb_percent_b"]=(x.close-bb_lower)/(bb_upper-bb_lower).replace(0,np.nan)
+    f["bb_width"]=(bb_upper-bb_lower)/bb_mid.replace(0,np.nan)
+    f["williams_r_14"]=-100*(high14-x.close)/(high14-low14).replace(0,np.nan)/100
+    dc_low=x.low.rolling(20,min_periods=20).min()
+    dc_high=x.high.rolling(20,min_periods=20).max()
+    f["donchian_position_20"]=(x.close-dc_low)/(dc_high-dc_low).replace(0,np.nan)
+    # Causal candlestick geometry and classic multi-candle patterns.
+    candle_range=(x.high-x.low).replace(0,np.nan)
+    body=(x.close-x.open).abs()
+    upper=x.high-x[["open","close"]].max(axis=1)
+    lower=x[["open","close"]].min(axis=1)-x.low
+    bullish=x.close>x.open
+    bearish=x.close<x.open
+    prev_bull=bullish.shift(1).fillna(False)
+    prev_bear=bearish.shift(1).fillna(False)
+    prev_body=body.shift(1)
+    prev_open=x.open.shift(1)
+    prev_close=x.close.shift(1)
+    body_ratio=body/candle_range
+    upper_ratio=upper/candle_range
+    lower_ratio=lower/candle_range
+    small_body=body_ratio<=0.10
+    long_body=body_ratio>=0.70
+    f["candle_doji"]=small_body.astype(float)
+    f["candle_dragonfly_doji"]=(small_body&(lower_ratio>=0.60)&(upper_ratio<=0.10)).astype(float)
+    f["candle_gravestone_doji"]=(small_body&(upper_ratio>=0.60)&(lower_ratio<=0.10)).astype(float)
+    f["candle_hammer_shape"]=((lower>=2*body)&(upper<=0.30*candle_range)&(body_ratio<=0.40)).astype(float)
+    f["candle_inverted_hammer_shape"]=((upper>=2*body)&(lower<=0.30*candle_range)&(body_ratio<=0.40)).astype(float)
+    f["candle_shooting_star_shape"]=f["candle_inverted_hammer_shape"]
+    f["candle_hanging_man_shape"]=f["candle_hammer_shape"]
+    f["candle_bullish_engulfing"]=(prev_bear&bullish&(x.open<=prev_close)&(x.close>=prev_open)&(body>prev_body)).astype(float)
+    f["candle_bearish_engulfing"]=(prev_bull&bearish&(x.open>=prev_close)&(x.close<=prev_open)&(body>prev_body)).astype(float)
+    f["candle_bullish_harami"]=(prev_bear&bullish&(x.open>=prev_close)&(x.close<=prev_open)&(body<prev_body)).astype(float)
+    f["candle_bearish_harami"]=(prev_bull&bearish&(x.open<=prev_close)&(x.close>=prev_open)&(body<prev_body)).astype(float)
+    prev_mid=(prev_open+prev_close)/2
+    f["candle_piercing_line"]=(prev_bear&bullish&(x.open<prev_close)&(x.close>prev_mid)&(x.close<prev_open)).astype(float)
+    f["candle_dark_cloud_cover"]=(prev_bull&bearish&(x.open>prev_close)&(x.close<prev_mid)&(x.close>prev_open)).astype(float)
+    b2=bullish.shift(2).fillna(False); s2=bearish.shift(2).fillna(False)
+    first_body=body.shift(2); first_mid=(x.open.shift(2)+x.close.shift(2))/2
+    middle_small=(body.shift(1)/candle_range.shift(1))<=0.30
+    f["candle_morning_star"]=(s2&middle_small&bullish&(x.close>first_mid)&(body>first_body*0.5)).astype(float)
+    f["candle_evening_star"]=(b2&middle_small&bearish&(x.close<first_mid)&(body>first_body*0.5)).astype(float)
+    f["candle_bullish_marubozu"]=(bullish&long_body&(upper_ratio<=0.10)&(lower_ratio<=0.10)).astype(float)
+    f["candle_bearish_marubozu"]=(bearish&long_body&(upper_ratio<=0.10)&(lower_ratio<=0.10)).astype(float)
+    f["candle_inside_bar"]=((x.high<x.high.shift(1))&(x.low>x.low.shift(1))).astype(float)
+    f["candle_outside_bar"]=((x.high>x.high.shift(1))&(x.low<x.low.shift(1))).astype(float)
+    b1=bullish.shift(1).fillna(False); b0=bullish.shift(2).fillna(False)
+    s1=bearish.shift(1).fillna(False); s0=bearish.shift(2).fillna(False)
+    f["candle_three_white_soldiers"]=(b0&b1&bullish&(x.close>x.close.shift(1))&(x.close.shift(1)>x.close.shift(2))).astype(float)
+    f["candle_three_black_crows"]=(s0&s1&bearish&(x.close<x.close.shift(1))&(x.close.shift(1)<x.close.shift(2))).astype(float)
+    tolerance=0.15*atr
+    f["candle_tweezer_bottom"]=(prev_bear&bullish&((x.low-x.low.shift(1)).abs()<=tolerance)).astype(float)
+    f["candle_tweezer_top"]=(prev_bull&bearish&((x.high-x.high.shift(1)).abs()<=tolerance)).astype(float)
     f["breakout_up"]=(x.close-x.high.shift(1).rolling(20).max())/atr
     f["breakout_down"]=(x.low.shift(1).rolling(20).min()-x.close)/atr
     if volume_available:

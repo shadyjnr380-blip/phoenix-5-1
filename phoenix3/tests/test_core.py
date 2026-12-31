@@ -505,3 +505,24 @@ def test_predict_latest_requires_m1_for_microstructure_features(tmp_path):
     with pytest.raises(ValueError,match="M1 execution candles are required"):
         predict_latest("EURUSD",sample(),model_dir=tmp_path,
                        expected_feed_type="DUKASCOPY_BID")
+
+def test_extended_indicator_and_candlestick_features_are_present_and_causal():
+    candles = sample(260)
+    f = make_features(candles)
+    expected = {
+        "rsi_slope_3", "rsi_cross_up_30", "rsi_overbought", "adx_14",
+        "plus_di_14", "minus_di_14", "stoch_k_14", "bb_percent_b",
+        "williams_r_14", "donchian_position_20",
+        "candle_doji", "candle_bullish_engulfing", "candle_bearish_engulfing",
+        "candle_hammer_shape", "candle_morning_star", "candle_evening_star",
+        "candle_three_white_soldiers", "candle_three_black_crows",
+        "candle_inside_bar", "candle_outside_bar", "candle_tweezer_top",
+        "candle_tweezer_bottom"
+    }
+    assert expected.issubset(f.columns)
+    assert set(FEATURES).issubset(f.columns)
+    assert f.iloc[-1].notna().all()
+    changed = candles.copy()
+    changed.iloc[-1, changed.columns.get_loc("close")] *= 1.01
+    changed_features = make_features(changed)
+    pd.testing.assert_series_equal(f.iloc[-2], changed_features.iloc[-2], check_names=False)
