@@ -839,6 +839,7 @@ def test_higher_timeframe_context_features_are_populated_and_causal():
         "structure_break_up_96", "structure_break_down_96",
     ]
     assert set(columns).issubset(before.columns)
+    assert set(columns).issubset(FEATURES)
     assert before[columns].iloc[-2].notna().all()
 
     changed = candles.copy()
