@@ -558,6 +558,8 @@ def predict_latest(pair: str, candles: pd.DataFrame, model_dir="models_phoenix3"
     x = f[FEATURES].iloc[[-1]].to_numpy()
     names = list(report["ensemble_weights"])
     probs = np.zeros((1, 3))
+    # Load and integrity-check each model exactly once per inference call.
+    calibrated_members = {}
     for name in names:
         artifact_path = root / f"{pair}_{name}.joblib"
         _verify_artifact(artifact_path, report.get("artifact_sha256", {}).get(name))
@@ -570,31 +572,28 @@ def predict_latest(pair: str, candles: pd.DataFrame, model_dir="models_phoenix3"
         ])
         cp = np.clip(cp, 1e-5, None)
         cp /= cp.sum()
+        calibrated_members[name] = cp
         probs[0] += report["ensemble_weights"][name] * cp
     p = probs[0]
     flex_decision = _flex_decision(p, report.get("flex_policy"))
-    # Every model contributes a transparent directional vote. WAIT remains a
-    # separate trade-quality label; it must not suppress the market forecast.
-    specialist_votes = {}
-    for name in names:
-        raw = _align_proba(load(root / f"{pair}_{name}.joblib"), x)[0]
-        cp = np.array([
-            np.interp(raw[k], report["calibration_maps"][name][str(k)]["x"],
-                      report["calibration_maps"][name][str(k)]["y"])
-            for k in range(3)
-        ])
-        cp = np.clip(cp, 1e-5, None)
-        cp /= cp.sum()
-        specialist_votes[name] = "BUY" if cp[2] >= cp[0] else "SELL"
-    buy_votes = sum(v == "BUY" for v in specialist_votes.values())
-    sell_votes = sum(v == "SELL" for v in specialist_votes.values())
+    # These are ensemble-member votes, not the separate research specialist families.
+    ensemble_member_votes = {
+        name: ("BUY" if cp[2] >= cp[0] else "SELL")
+        for name, cp in calibrated_members.items()
+    }
+    buy_votes = sum(v == "BUY" for v in ensemble_member_votes.values())
+    sell_votes = sum(v == "SELL" for v in ensemble_member_votes.values())
     if buy_votes == sell_votes:
         directional_forecast = "BUY" if p[2] >= p[0] else "SELL"
     else:
         directional_forecast = "BUY" if buy_votes > sell_votes else "SELL"
-    directional_confidence = float(max(p[0], p[2]))
+    directional_mass = float(p[0] + p[2])
+    directional_confidence = (
+        float((p[2] if directional_forecast == "BUY" else p[0]) / directional_mass)
+        if directional_mass > 0 else 0.5
+    )
     consensus_count = max(buy_votes, sell_votes)
-    consensus_pct = float(100 * consensus_count / max(1, len(specialist_votes)))
+    consensus_pct = float(100 * consensus_count / max(1, len(ensemble_member_votes)))
     decision = "WAIT"
     candidates = []
     for key, col, side in (("SELL", 0, "SELL"), ("BUY", 2, "BUY")):
@@ -611,7 +610,11 @@ def predict_latest(pair: str, candles: pd.DataFrame, model_dir="models_phoenix3"
         "recommended_signal": flex_decision if flex_decision != "WAIT" else decision,
         "directional_forecast": directional_forecast,
         "forecast_confidence": directional_confidence,
-        "specialist_votes": specialist_votes,
+        "directional_probability_mass": directional_mass,
+        "neutral_probability": float(p[1]),
+        "directional_edge": float(abs(p[2] - p[0])),
+        "ensemble_member_votes": ensemble_member_votes,
+        "specialist_votes": ensemble_member_votes,
         "consensus_votes": {"BUY": buy_votes, "SELL": sell_votes},
         "consensus_agreement_pct": consensus_pct,
         "forecast_status": "CONSENSUS_FORECAST" if consensus_count >= 2 else "LOW_CONSENSUS_FORECAST",
