@@ -55,8 +55,21 @@ jobs:
           cache: pip
       - name: Install isolated PHOENIX dependencies
         run: pip install -r phoenix3/requirements.txt dukascopy-python pytest
-      - name: Download and train ${{ matrix.pair }}
-        run: python -m phoenix3.train_duka --pairs ${{ matrix.pair }} --days "${{ inputs.days || '730' }}" --payout 0.80 --expiry-bars 1
+      - name: Download and train ${{ matrix.pair }} (retry transient failures)
+        shell: bash
+        run: |
+          for attempt in 1 2 3; do
+            echo "Training attempt $attempt of 3 for ${{ matrix.pair }}"
+            rm -rf models_phoenix3
+            if python -m phoenix3.train_duka --pairs ${{ matrix.pair }} --days "${{ inputs.days || '730' }}" --payout 0.80 --expiry-bars 1; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              sleep $((attempt * 30))
+            fi
+          done
+          echo "Training failed after 3 attempts for ${{ matrix.pair }}"
+          exit 1
       - uses: actions/upload-artifact@v4
         with:
           name: phoenix3-${{ matrix.pair }}-m15-models-${{ github.run_number }}
@@ -185,3 +198,36 @@ jobs:
           path: phoenix3-deployment-bundle.zip
           if-no-files-found: error
           retention-days: 90
+  failure_diagnostics:
+    name: Capture failure details (never mask failure)
+    if: always() && (needs.validate.result == 'failure' || needs.train.result == 'failure' || needs.evaluate_and_package.result == 'failure')
+    needs: [validate, train, evaluate_and_package]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Write pipeline failure report
+        env:
+          VALIDATE_RESULT: ${{ needs.validate.result }}
+          TRAIN_RESULT: ${{ needs.train.result }}
+          PACKAGE_RESULT: ${{ needs.evaluate_and_package.result }}
+          RUN_ID: ${{ github.run_id }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          mkdir -p phoenix3-failure
+          {
+            echo "PHOENIX 3 pipeline did not complete successfully."
+            echo "Run ID: $RUN_ID"
+            echo "Commit: $COMMIT_SHA"
+            echo "Validation: $VALIDATE_RESULT"
+            echo "Training (both pairs): $TRAIN_RESULT"
+            echo "Evaluation/package: $PACKAGE_RESULT"
+            echo
+            echo "No final deployment bundle is approved from this run."
+            echo "Inspect failed job logs, fix the root cause, then push one corrective commit to rerun the gated pipeline."
+          } > phoenix3-failure/FAILURE_REPORT.txt
+      - name: Upload failure report
+        uses: actions/upload-artifact@v4
+        with:
+          name: phoenix3-failure-report-${{ github.run_number }}
+          path: phoenix3-failure/FAILURE_REPORT.txt
+          if-no-files-found: error
+          retention-days: 30
