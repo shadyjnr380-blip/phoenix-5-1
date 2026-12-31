@@ -565,6 +565,7 @@ def test_specialist_feature_groups_cover_independent_signal_families():
     names = [
         "ret1", "ema_gap_8_21", "momentum", "adx_14",
         "candle_doji", "candle_bullish_engulfing",
+        "candle_hammer", "candle_bearish_engulfing",
         "structure_break_up_20", "structure_break_down_20",
         "structure_sweep_high_20", "donchian_position_20",
         "rsi", "stoch_k_14", "macd_atr", "bb_width",
