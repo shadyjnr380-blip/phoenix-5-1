@@ -187,7 +187,8 @@ def test_live_forecasts_are_recorded_in_learning_ledger(tmp_path):
 
 
 def test_learning_ledger_settles_verified_m1_outcome(tmp_path):
-    close_time = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0) - timedelta(minutes=20)
+    now = datetime.now(timezone.utc)
+    close_time = now.replace(minute=(now.minute // 15) * 15, second=0, microsecond=0) - timedelta(minutes=30)
     entry_time = close_time + timedelta(minutes=1)
     times = [entry_time + timedelta(minutes=i) for i in range(15)]
     frame = pd.DataFrame(
