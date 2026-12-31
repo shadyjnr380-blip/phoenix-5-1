@@ -1,0 +1,8 @@
+pair,signal,probability_up,threshold,pattern_vote,validation_gate,wait_reason
+EURUSD,WAIT,0.3267,0.7800000000000002,1,FAIL,confirmation Brier skill is not positive; independent validation confirmation produced fewer than 12 trades
+GBPUSD,WAIT,0.3044,0.7800000000000002,-1,PASS,validated; current market conditions do not meet entry rules
+USDJPY,WAIT,0.2746,0.62,1,FAIL,threshold tuning produced fewer than 10 trades; independent validation confirmation produced fewer than 12 trades; confirmation profit factor is not above 1; confirmation net profit is not positive; confirmation average R is not positive
+USDCHF,WAIT,0.2614,0.62,1,FAIL,confirmation Brier skill is not positive; threshold tuning produced fewer than 10 trades; independent validation confirmation produced fewer than 12 trades; confirmation profit factor is not above 1; confirmation net profit is not positive; confirmation average R is not positive
+AUDUSD,WAIT,0.2711,0.5,1,FAIL,confirmation Brier skill is not positive
+USDCAD,WAIT,0.3751,0.62,1,FAIL,confirmation Brier skill is not positive; threshold tuning produced fewer than 10 trades; independent validation confirmation produced fewer than 12 trades; confirmation profit factor is not above 1; confirmation net profit is not positive; confirmation average R is not positive
+NZDUSD,WAIT,0.2933,0.8000000000000003,1,FAIL,confirmation Brier skill is not positive
