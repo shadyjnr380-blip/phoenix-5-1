@@ -1,13 +1,20 @@
 name: PHOENIX 3 historical training
 on:
+  push:
+    branches: [phoenix-3-research]
+    paths:
+      - ".github/workflows/phoenix3-train.yml"
   workflow_dispatch:
     inputs:
       days:
         description: "Historical days to download (180–2,000)"
         required: true
-        default: "365"
+        default: "730"
 permissions:
   contents: read
+concurrency:
+  group: phoenix3-historical-training
+  cancel-in-progress: false
 jobs:
   train:
     runs-on: ubuntu-latest
@@ -25,7 +32,7 @@ jobs:
           pip install -r phoenix3/requirements.txt dukascopy-python
       - name: Download and train EUR/USD M15 model
         run: |
-          python -m phoenix3.train_duka --pairs EURUSD --days "${{ inputs.days }}" --payout 0.50 --expiry-bars 1
+          python -m phoenix3.train_duka --pairs EURUSD --days "${{ inputs.days || '730' }}" --payout 0.50 --expiry-bars 1
       - uses: actions/upload-artifact@v4
         with:
           name: phoenix3-eurusd-m15-research-models-${{ github.run_number }}
