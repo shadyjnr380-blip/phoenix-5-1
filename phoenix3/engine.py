@@ -654,6 +654,8 @@ def predict_latest(pair: str, candles: pd.DataFrame, model_dir="models_phoenix3"
     report = json.loads((root / f"{pair}_report.json").read_text())
     if report.get("pair") != pair or report.get("expiry_bars") != 1:
         raise ValueError("Model report does not match requested pair / 15-minute scope")
+    if report.get("features") != FEATURES:
+        raise ValueError("Model feature schema mismatch; retrain artifacts before inference")
     if report.get("entry_lead_seconds") != 60 or report.get("expiry_minutes") != 15:
         raise ValueError("Model report does not match the 60-second entry / 15-minute expiry schedule")
     if not expected_feed_type or report.get("feed_type") != expected_feed_type:
