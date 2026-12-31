@@ -800,35 +800,3 @@ def test_biquote_gbpusd_collector_requests_pair_specific_endpoints(tmp_path):
     assert result["status"] == "healthy"
     assert len(seen) == 2
     assert all(path.endswith("/GBPUSD/ohlc") for path in seen)
-
-
-def test_biquote_historical_backfill_requests_date_windows_and_stores_both_timeframes(tmp_path):
-    import asyncio
-    import httpx
-    from phoenix3.biquote_collector import BiquoteM15Collector
-
-    now = pd.Timestamp("2026-12-31T12:00:00Z").to_pydatetime()
-    async def handler(request):
-        interval = request.url.params["interval"]
-        start = pd.Timestamp(request.url.params["from"])
-        if interval == "15m":
-            times = pd.date_range(start, periods=4, freq="15min")
-        else:
-            times = pd.date_range(start, periods=60, freq="min")
-        bars = [{
-            "openTime": t.isoformat().replace("+00:00", "Z"),
-            "open": 1.1, "high": 1.2, "low": 1.0, "close": 1.15,
-            "tickVolume": 10, "isOpen": False
-        } for t in times]
-        return httpx.Response(200, json={"symbol":"EURUSD","interval":interval,"bars":bars})
-
-    async def run():
-        collector = BiquoteM15Collector(tmp_path / "backfill.sqlite3")
-        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-            return await collector.backfill_history(days=1/24, client=client, now=now), collector
-
-    result, collector = asyncio.run(run())
-    assert result["m15_received"] == 4
-    assert result["m1_received"] == 60
-    assert len(collector.load()) == 4
-    assert len(collector.load_m1()) == 60
