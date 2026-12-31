@@ -673,3 +673,17 @@ def test_opportunity_cadence_rejects_invalid_window():
     from phoenix3.engine import _opportunity_cadence
     with pytest.raises(ValueError, match="positive window size"):
         _opportunity_cadence(np.array([1, 0]), window_bars=0)
+
+def test_metrics_validate_inputs_and_report_payout_break_even():
+    returns = np.array([.01, -.01, 0.0])
+    labels = np.array([1, -1, 0])
+    probs = np.array([[.05, .05, .90], [.90, .05, .05], [.1, .8, .1]])
+    decisions = np.array([1, -1, 0])
+    metrics = _metrics(returns, labels, probs, decisions, payout=.50)
+    assert metrics["break_even_win_rate_pct"] == pytest.approx(100 / 1.5)
+    with pytest.raises(ValueError, match="payout"):
+        _metrics(returns, labels, probs, decisions, payout=0)
+    with pytest.raises(ValueError, match="N x 3"):
+        _metrics(returns, labels, probs[:, :2], decisions, payout=.50)
+    with pytest.raises(ValueError, match="positive sum"):
+        _metrics(returns, labels, np.zeros((3, 3)), decisions, payout=.50)
