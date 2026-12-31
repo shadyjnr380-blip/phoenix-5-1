@@ -6,6 +6,32 @@ import os
 
 from .biquote_collector import BiquoteM15Collector, PAIRS
 from .itick_probe import verify_itick_auth
+from .itick_collector import ItickCollector
+
+
+async def run_itick():
+    try:
+        collector = ItickCollector()
+        async with __import__("httpx").AsyncClient(timeout=30.0) as client:
+            await collector.backfill(client)
+            try:
+                await asyncio.to_thread(collector.train_and_validate)
+            except Exception:
+                logging.getLogger("phoenix3.collect_biquote").exception(
+                    "iTick archive is available, but research model validation did not pass"
+                )
+            while True:
+                try:
+                    await collector.collect_latest(client)
+                except Exception:
+                    logging.getLogger("phoenix3.collect_biquote").exception(
+                        "iTick live collection failed; retrying"
+                    )
+                await asyncio.sleep(12.5)
+    except Exception:
+        logging.getLogger("phoenix3.collect_biquote").exception(
+            "iTick pipeline did not start; continuing with Biquote fallback"
+        )
 
 
 async def main():
@@ -13,31 +39,24 @@ async def main():
         level=os.environ.get("PHOENIX_LOG_LEVEL", "INFO").upper(),
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
     )
-    db_path = os.environ.get("PHOENIX_DB_PATH", "phoenix_biquote.sqlite3")
+    db_path = os.environ.get("PHOENIX_DB_PATH", "/data/phoenix_biquote.sqlite3")
     interval = int(os.environ.get("PHOENIX_COLLECT_INTERVAL_SECONDS", "30"))
-    logging.getLogger("phoenix3.collect_biquote").info(
-        "Starting free Biquote collectors pairs=%s interval_seconds=%d database=%s",
-        ",".join(PAIRS), interval, db_path,
-    )
-    if os.environ.get("ITICK_API_TOKEN"):
+    logger = logging.getLogger("phoenix3.collect_biquote")
+    logger.info("Starting PHOENIX 3 dual-source collectors pairs=%s database=%s", ",".join(PAIRS), db_path)
+    itick_enabled = bool(os.environ.get("ITICK_API_TOKEN"))
+    if itick_enabled:
         try:
             await verify_itick_auth()
         except Exception as exc:
-            logging.getLogger("phoenix3.collect_biquote").exception(
-                "iTick authentication probe failed; retaining Biquote fallback (%s)", type(exc).__name__
-            )
+            logger.exception("iTick authentication failed; Biquote remains active (%s)", type(exc).__name__)
+            itick_enabled = False
     else:
-        logging.getLogger("phoenix3.collect_biquote").warning(
-            "ITICK_API_TOKEN is absent; retaining Biquote fallback"
-        )
-    collectors = [
-        BiquoteM15Collector(db_path=db_path, pair=pair)
-        for pair in PAIRS
-    ]
-    await asyncio.gather(*(
-        collector.run_forever(interval_seconds=interval)
-        for collector in collectors
-    ))
+        logger.warning("ITICK_API_TOKEN is absent; Biquote fallback only")
+    collectors = [BiquoteM15Collector(db_path=db_path, pair=pair) for pair in PAIRS]
+    tasks = [collector.run_forever(interval_seconds=interval) for collector in collectors]
+    if itick_enabled:
+        tasks.append(run_itick())
+    await asyncio.gather(*tasks)
 
 
 if __name__ == "__main__":
