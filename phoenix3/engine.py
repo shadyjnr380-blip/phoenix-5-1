@@ -356,10 +356,19 @@ def _specialist_tournament(data, y, returns, tr, ca, se, te, payout, seed=4103):
         def classification_metrics(rows, probs):
             truth = y[rows] + 1
             predicted = probs.argmax(axis=1)
+            directional_mask = y[rows] != 0
+            directional_side = np.where(probs[:, 2] >= probs[:, 0], 1, -1)
+            directional_accuracy = (
+                float(100 * np.mean(directional_side[directional_mask] == y[rows][directional_mask]))
+                if directional_mask.any() else None
+            )
             base = _metrics(returns[rows], y[rows], probs, np.zeros(len(rows), dtype=int), payout)
             return {
                 "rows": int(len(rows)),
                 "argmax_accuracy_pct": float(100 * np.mean(predicted == truth)),
+                "directional_accuracy_pct_excluding_neutral": directional_accuracy,
+                "directional_rows": int(directional_mask.sum()),
+                "directional_coverage_pct": float(100 * directional_mask.mean()),
                 "brier_score": base["brier_score"],
                 "log_loss": base["log_loss"],
                 "expected_calibration_error_10bin": base["expected_calibration_error_10bin"]
