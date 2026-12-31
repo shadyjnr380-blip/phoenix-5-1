@@ -227,8 +227,7 @@ class LearningStore:
         with self.connect() as db:
             return db.execute("""SELECT f.id,f.pair,f.feed_id,f.candle_time,f.expiry_time
                 FROM forecasts f
-                WHERE f.signal IN ('BUY','SELL')
-                  AND CAST(strftime('%s',f.expiry_time) AS REAL)<=?
+                WHERE CAST(strftime('%s',f.expiry_time) AS REAL)<=?
                   AND COALESCE(f.outcome,
                     (SELECT e.outcome FROM forecast_events e
                      WHERE e.forecast_id=f.id AND e.event_type='OUTCOME_VERIFIED')) IS NULL
