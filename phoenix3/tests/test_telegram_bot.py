@@ -60,9 +60,9 @@ def test_format_signal_uses_selected_prediction_close_time(tmp_path):
         "directional_forecast": "BUY", "qualified_signal": "WAIT",
         "forecast_confidence": 0.61, "consensus_agreement_pct": 67,
     }])
-    assert "SIGNAL: WAIT" in result
-    assert "No trade this time." in result
-    assert "Direction:" not in result
+    assert "NO QUALIFIED SIGNAL" in result
+    assert "60% requirement" in result
+    assert "SIGNAL: WAIT" not in result
     assert "confidence" not in result.lower()
 
 
@@ -132,8 +132,39 @@ def test_format_signal_shows_buy_only_when_qualified(tmp_path):
         "pair": "EURUSD", "close_time": close_time,
         "directional_forecast": "BUY", "qualified_signal": "BUY",
         "forecast_confidence": 0.75, "consensus_agreement_pct": 90,
+        "validated_win_rate_pct": 64.2, "validation_sample_size": 80,
     }])
     assert "SIGNAL: BUY" in result
+    assert "VALIDATED WIN RATE: 64.2%" in result
     assert f"ENTRY: {(close_time + timedelta(minutes=1)):%H:%M UTC}" in result
     assert f"EXPIRY: {(close_time + timedelta(minutes=16)):%H:%M UTC}" in result
     assert "confidence" not in result.lower()
+
+
+
+def test_scheduled_signal_requires_validated_win_rate_at_least_60(tmp_path):
+    bot = make_bot(tmp_path)
+    close_time = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+    base = {
+        "pair": "EURUSD", "close_time": close_time,
+        "directional_forecast": "BUY", "qualified_signal": "BUY",
+        "forecast_confidence": 0.90, "consensus_agreement_pct": 100,
+    }
+    assert bot.format_signal([base], scheduled=True) == ""
+    assert bot.format_signal([{**base, "validated_win_rate_pct": 59.9}], scheduled=True) == ""
+    assert "VALIDATED WIN RATE: 60.0%" in bot.format_signal(
+        [{**base, "validated_win_rate_pct": 60.0}], scheduled=True
+    )
+
+
+def test_best_prediction_prefers_validated_signal_over_higher_raw_confidence(tmp_path):
+    bot = make_bot(tmp_path)
+    close_time = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+    results = [
+        {"pair": "EURUSD", "close_time": close_time, "qualified_signal": "WAIT",
+         "forecast_confidence": 0.99, "consensus_agreement_pct": 100},
+        {"pair": "GBPUSD", "close_time": close_time, "qualified_signal": "BUY",
+         "validated_win_rate_pct": 63.0, "forecast_confidence": 0.65,
+         "consensus_agreement_pct": 67},
+    ]
+    assert bot.best_prediction(results)["pair"] == "GBPUSD"
