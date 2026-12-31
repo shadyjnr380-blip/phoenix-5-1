@@ -1,83 +1,92 @@
+from __future__ import annotations
 import numpy as np
 import pandas as pd
-from .indicators import enrich_timeframe
 
 FEATURES = [
-    "rsi_norm", "macd_atr", "adx_norm", "atr_pct", "bb_z",
-    "ret_1", "ret_4", "ret_16", "body_atr", "upper_wick_atr",
-    "lower_wick_atr", "h1_trend", "h4_trend", "h1_rsi_norm",
-    "h4_rsi_norm", "session_sin", "session_cos", "weekday"
+    "ret1", "ret4", "ret16", "ret64", "ema_gap", "ema_slope",
+    "rsi", "atr_pct", "adx_proxy", "breakout_up", "breakout_down",
+    "body_atr", "upper_wick_atr", "lower_wick_atr",
+    "h1_trend", "h4_trend", "h1_ret", "h4_ret",
+    "hour_sin", "hour_cos", "weekday",
 ]
 
-def make_features(timeframes):
-    m15 = enrich_timeframe(timeframes["M15"])
-    h1 = enrich_timeframe(timeframes["H1"])
-    h4 = enrich_timeframe(timeframes["H4"])
+def _resample_complete(m1: pd.DataFrame, minutes: int) -> pd.DataFrame:
+    x = m1[["open","high","low","close"]].copy()
+    x.index = pd.DatetimeIndex(x.index) + pd.Timedelta(minutes=1)
+    rule = f"{minutes}min"
+    o = x.resample(rule, label="right", closed="right").agg(
+        {"open":"first","high":"max","low":"min","close":"last"}
+    )
+    counts = x["close"].resample(rule, label="right", closed="right").count()
+    # Require the exact expected minute count, not just a nonempty candle.
+    o = o.loc[counts == minutes]
+    return o.dropna()
 
-    h1f = pd.DataFrame(index=h1.index)
-    h1f["h1_trend"] = np.sign(h1.close-h1.ema200)
-    h1f["h1_rsi_norm"] = h1.rsi/100.0
+def _indicators(x: pd.DataFrame) -> pd.DataFrame:
+    z = x.copy()
+    prev = z.close.shift()
+    tr = pd.concat([
+        z.high-z.low, (z.high-prev).abs(), (z.low-prev).abs()
+    ], axis=1).max(axis=1)
+    z["atr"] = tr.ewm(alpha=1/14, adjust=False, min_periods=14).mean()
+    z["ema20"] = z.close.ewm(span=20, adjust=False, min_periods=20).mean()
+    z["ema50"] = z.close.ewm(span=50, adjust=False, min_periods=50).mean()
+    delta = z.close.diff()
+    up = delta.clip(lower=0).ewm(alpha=1/14, adjust=False, min_periods=14).mean()
+    dn = (-delta.clip(upper=0)).ewm(alpha=1/14, adjust=False, min_periods=14).mean()
+    rs = up / dn.replace(0, np.nan)
+    z["rsi"] = (100 - 100/(1+rs)).fillna(50)
+    plus_dm = z.high.diff()
+    minus_dm = -z.low.diff()
+    plus_dm = plus_dm.where((plus_dm > minus_dm) & (plus_dm > 0), 0.0)
+    minus_dm = minus_dm.where((minus_dm > plus_dm) & (minus_dm > 0), 0.0)
+    pdi = 100 * plus_dm.ewm(alpha=1/14, adjust=False).mean() / z.atr.replace(0,np.nan)
+    mdi = 100 * minus_dm.ewm(alpha=1/14, adjust=False).mean() / z.atr.replace(0,np.nan)
+    z["adx_proxy"] = (100*(pdi-mdi).abs()/(pdi+mdi).replace(0,np.nan)).ewm(
+        alpha=1/14, adjust=False
+    ).mean().fillna(0)
+    return z
 
-    h4f = pd.DataFrame(index=h4.index)
-    h4f["h4_trend"] = np.sign(h4.close-h4.ema200)
-    h4f["h4_rsi_norm"] = h4.rsi/100.0
-
-    x = pd.merge_asof(m15.sort_index(), h1f.sort_index(),
+def make_features(m1: pd.DataFrame) -> pd.DataFrame:
+    if not isinstance(m1.index, pd.DatetimeIndex):
+        raise ValueError("M1 data must use a DatetimeIndex")
+    if m1.index.tz is None:
+        raise ValueError("M1 timestamps must be timezone-aware")
+    x = m1.sort_index()
+    if x.index.has_duplicates or not x.index.is_monotonic_increasing:
+        raise ValueError("M1 timestamps must be unique and sorted")
+    m15 = _indicators(_resample_complete(x, 15))
+    h1 = _indicators(_resample_complete(x, 60))
+    h4 = _indicators(_resample_complete(x, 240))
+    if min(len(m15), len(h1), len(h4)) < 30:
+        raise ValueError("Not enough complete M15/H1/H4 candles")
+    h1f = pd.DataFrame({
+        "h1_trend": np.sign(h1.close-h1.ema50),
+        "h1_ret": h1.close.pct_change(4),
+    }, index=h1.index)
+    h4f = pd.DataFrame({
+        "h4_trend": np.sign(h4.close-h4.ema50),
+        "h4_ret": h4.close.pct_change(2),
+    }, index=h4.index)
+    f = pd.merge_asof(m15.sort_index(), h1f.sort_index(),
                       left_index=True, right_index=True, direction="backward")
-    x = pd.merge_asof(x.sort_index(), h4f.sort_index(),
+    f = pd.merge_asof(f.sort_index(), h4f.sort_index(),
                       left_index=True, right_index=True, direction="backward")
-
-    atr_safe = x.atr.replace(0, np.nan)
-    x["rsi_norm"] = x.rsi/100.0
-    x["macd_atr"] = x.macd_hist/atr_safe
-    x["adx_norm"] = x.adx/100.0
-    x["atr_pct"] = x.atr/x.close
-    x["ret_1"] = x.close.pct_change(1)
-    x["ret_4"] = x.close.pct_change(4)
-    x["ret_16"] = x.close.pct_change(16)
-    x["bb_z"] = x.bb_z.clip(-5,5)
-    x["body_atr"] = (x.close-x.open)/atr_safe
-    x["upper_wick_atr"] = (x.high-x[["open","close"]].max(axis=1))/atr_safe
-    x["lower_wick_atr"] = (x[["open","close"]].min(axis=1)-x.low)/atr_safe
-    hour = x.index.hour + x.index.minute/60
-    x["session_sin"] = np.sin(2*np.pi*hour/24)
-    x["session_cos"] = np.cos(2*np.pi*hour/24)
-    x["weekday"] = x.index.dayofweek/4.0
-
-    x = x.replace([np.inf,-np.inf],np.nan)
-    return x
-
-def make_labels(df, horizon=32, reward_atr=3.0, risk_atr=1.5):
-    """
-    Binary directional outcome label:
-    1 = upside barrier reached first; 0 = downside barrier reached first.
-    Entry is next M15 open. Same-bar double touch is conservatively 0.
-    Ambiguous no-touch outcomes are NaN and excluded.
-    """
-    labels = pd.Series(np.nan, index=df.index, dtype=float)
-    n = len(df)
-    for i in range(n-horizon-1):
-        atr = df.atr.iloc[i]
-        if not np.isfinite(atr) or atr <= 0:
-            continue
-        entry = float(df.open.iloc[i+1])
-        up = entry + reward_atr*atr
-        dn = entry - risk_atr*atr
-        outcome = None
-        for j in range(i+1, min(i+1+horizon, n)):
-            hi = float(df.high.iloc[j])
-            lo = float(df.low.iloc[j])
-            up_hit = hi >= up
-            dn_hit = lo <= dn
-            if up_hit and dn_hit:
-                outcome = 0.0
-                break
-            if up_hit:
-                outcome = 1.0
-                break
-            if dn_hit:
-                outcome = 0.0
-                break
-        if outcome is not None:
-            labels.iloc[i] = outcome
-    return labels
+    atr = f.atr.replace(0,np.nan)
+    f["ret1"] = f.close.pct_change()
+    f["ret4"] = f.close.pct_change(4)
+    f["ret16"] = f.close.pct_change(16)
+    f["ret64"] = f.close.pct_change(64)
+    f["ema_gap"] = (f.ema20-f.ema50)/atr
+    f["ema_slope"] = f.ema20.diff(4)/atr
+    f["atr_pct"] = f.atr/f.close
+    f["breakout_up"] = (f.close-f.high.shift(1).rolling(20).max())/atr
+    f["breakout_down"] = (f.low.shift(1).rolling(20).min()-f.close)/atr
+    f["body_atr"] = (f.close-f.open)/atr
+    f["upper_wick_atr"] = (f.high-f[["open","close"]].max(axis=1))/atr
+    f["lower_wick_atr"] = (f[["open","close"]].min(axis=1)-f.low)/atr
+    f["hour_sin"] = np.sin(2*np.pi*(f.index.hour+f.index.minute/60)/24)
+    f["hour_cos"] = np.cos(2*np.pi*(f.index.hour+f.index.minute/60)/24)
+    f["weekday"] = f.index.dayofweek/4.0
+    f = f.replace([np.inf,-np.inf],np.nan)
+    return f
