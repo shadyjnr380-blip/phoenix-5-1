@@ -127,7 +127,7 @@ def research(pair: str, candles: pd.DataFrame, payout=.80, expiry_bars=1, neutra
     data = f[FEATURES].replace([np.inf, -np.inf], np.nan)
     valid = labels.notna() & trade_returns.notna() & data.notna().all(axis=1)
     data, labels, trade_returns = data.loc[valid], labels.loc[valid].astype(int), trade_returns.loc[valid]
-    parts = purged_partitions(len(data), expiry_bars)
+    parts = purged_partitions(len(data), expiry_bars, data.index)
     X, y, returns = data.to_numpy(), labels.to_numpy(), trade_returns.to_numpy()
     tr, ca, se, te = (parts[k] for k in ("train", "calibration", "selection", "test"))
 
