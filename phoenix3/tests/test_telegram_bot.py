@@ -60,11 +60,10 @@ def test_format_signal_uses_selected_prediction_close_time(tmp_path):
         "directional_forecast": "BUY", "qualified_signal": "WAIT",
         "forecast_confidence": 0.61, "consensus_agreement_pct": 67,
     }])
-    assert "Direction: BUY" in result
-    assert "Qualified trade: WAIT" in result
-    assert f"Completed M15 candle: {close_time:%Y-%m-%d %H:%M UTC}" in result
-    assert f"Entry is scheduled: {(close_time + timedelta(minutes=1)):%H:%M:%S UTC}" in result
-    assert f"15-minute expiry: {(close_time + timedelta(minutes=16)):%H:%M:%S UTC}" in result
+    assert "SIGNAL: WAIT" in result
+    assert "No trade this time." in result
+    assert "Direction:" not in result
+    assert "confidence" not in result.lower()
 
 
 def test_scheduled_signal_is_suppressed_after_entry_window(tmp_path):
@@ -123,3 +122,18 @@ def test_metric_snapshot_preserves_separate_validation_tracks():
     assert snapshot["signals"] == 25
     assert snapshot["accuracy_pct_excluding_ties"] == 54.0
     assert "internal_debug" not in snapshot
+
+
+
+def test_format_signal_shows_buy_only_when_qualified(tmp_path):
+    bot = make_bot(tmp_path)
+    close_time = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+    result = bot.format_signal([{
+        "pair": "EURUSD", "close_time": close_time,
+        "directional_forecast": "BUY", "qualified_signal": "BUY",
+        "forecast_confidence": 0.75, "consensus_agreement_pct": 90,
+    }])
+    assert "SIGNAL: BUY" in result
+    assert f"ENTRY: {(close_time + timedelta(minutes=1)):%H:%M UTC}" in result
+    assert f"EXPIRY: {(close_time + timedelta(minutes=16)):%H:%M UTC}" in result
+    assert "confidence" not in result.lower()
