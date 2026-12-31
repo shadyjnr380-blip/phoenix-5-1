@@ -218,6 +218,13 @@ class BiquoteM15Collector:
                        "m1_received":len(m1),"m1_inserted":inserted1,
                        "m1_latest_close_age_seconds":age1,"backfilled_excluded":True}
             self.record_health(status,len(m15)+len(m1),inserted15+inserted1,latest15,age15,details)
+            log.info(
+                "Biquote cycle pair=%s status=%s m15_received=%d m15_inserted=%d "
+                "m1_received=%d m1_inserted=%d m15_age_seconds=%s m1_age_seconds=%s",
+                self.pair, status, len(m15), inserted15, len(m1), inserted1,
+                round(age15, 1) if age15 is not None else None,
+                round(age1, 1) if age1 is not None else None,
+            )
             return {"status":status,"feed_id":FEED_ID,
                     "m15_received":len(m15),"m15_inserted":inserted15,
                     "m1_received":len(m1),"m1_inserted":inserted1,
