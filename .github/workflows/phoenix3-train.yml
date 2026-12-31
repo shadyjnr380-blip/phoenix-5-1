@@ -6,10 +6,6 @@ on:
         description: "Historical days to download (180–2,000)"
         required: true
         default: "365"
-      payout:
-        description: "Pocket Option EUR/USD net payout fraction (for example 0.80 for 80%); confirm current displayed payout before running"
-        required: true
-        type: string
 permissions:
   contents: read
 jobs:
@@ -29,7 +25,7 @@ jobs:
           pip install -r phoenix3/requirements.txt dukascopy-python
       - name: Download and train EUR/USD M15 model
         run: |
-          python -m phoenix3.train_duka --pairs EURUSD --days "${{ inputs.days }}" --payout "${{ inputs.payout }}" --expiry-bars 1
+          python -m phoenix3.train_duka --pairs EURUSD --days "${{ inputs.days }}" --payout 0.50 --expiry-bars 1
       - uses: actions/upload-artifact@v4
         with:
           name: phoenix3-eurusd-m15-research-models-${{ github.run_number }}

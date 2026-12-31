@@ -94,3 +94,9 @@ Last updated: 2026-12-31
 - Added regression tests for M5 input and misaligned M1 timestamps.
 - Corrected a literal escaped newline in the README safety list.
 - These are engineering safeguards only. No market-history performance backtest has been run, no model is approved for production, and production remains unchanged.
+
+    
+## Research-run simplification — 2026-12-31
+- Removed the payout question from the manual GitHub training workflow. Training now uses a documented 50% research assumption by default and records that it is not a verified Pocket Option quote.
+- The report continues to expose the payout assumption and corresponding break-even probability. This is not a claim about current broker payout.
+- EUR/USD and 15-minute expiry remain fixed. Production bot remains untouched.

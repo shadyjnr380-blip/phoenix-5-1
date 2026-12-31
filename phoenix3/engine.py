@@ -226,6 +226,7 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
         "execution": "signal after candle close; entry next candle open; settlement expiry candle close",
         "expiry_bars": expiry_bars,
         "payout_net": payout,
+        "payout_assumption": "Research assumption only; not a verified live Pocket Option quote.",
         "break_even_probability": break_even,
         "features": FEATURES,
         "class_order": ["SELL", "WAIT", "BUY"],
