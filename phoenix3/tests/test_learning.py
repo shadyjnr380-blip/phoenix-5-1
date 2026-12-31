@@ -116,6 +116,7 @@ def test_forecast_state_cannot_be_both_cancelled_and_resolved(tmp_path):
 
 
 def test_recent_performance_excludes_ties_from_win_rate(tmp_path):
+    from datetime import datetime, timedelta
     s=LearningStore(tmp_path/"ties.sqlite")
     forecasts=[
         ("2026-12-31T10:00:00Z",[.1,.1,.8],"BUY",1),
@@ -124,15 +125,13 @@ def test_recent_performance_excludes_ties_from_win_rate(tmp_path):
         ("2026-12-31T10:45:00Z",[.1,.8,.1],"WAIT",0),
     ]
     for candle,probs,signal,outcome in forecasts:
+        start_time=datetime.fromisoformat(candle.replace("Z","+00:00"))
         fid=s.record_forecast(pair="EURUSD",feed_id="f",candle_time=candle,
-            expiry_time=(candle[:17]+ "16:00Z") if False else
-                __import__("datetime").datetime.fromisoformat(candle.replace("Z","+00:00")).replace(minute=__import__("datetime").datetime.fromisoformat(candle.replace("Z","+00:00")).minute+16).isoformat(),
+            expiry_time=(start_time+timedelta(minutes=16)).isoformat(),
             probabilities=probs,signal=signal,model_version="v1")
-        from datetime import datetime, timedelta
-        start=datetime.fromisoformat(candle.replace("Z","+00:00"))
         s.resolve_forecast(fid,outcome,verification_source="f",
-            entry_time=(start+timedelta(minutes=1)).isoformat(),
-            expiry_time=(start+timedelta(minutes=16)).isoformat(),
+            entry_time=(start_time+timedelta(minutes=1)).isoformat(),
+            expiry_time=(start_time+timedelta(minutes=16)).isoformat(),
             entry_price=1.1,exit_price=1.101 if outcome==1 else (1.099 if outcome==-1 else 1.1))
     metrics=s.recent_performance("EURUSD","v1")
     assert metrics["signals"]==3
