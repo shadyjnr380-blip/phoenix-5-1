@@ -291,23 +291,23 @@ def _walk_forward_candidate_score(X, y, folds, model_factory, instability_penalt
 
 def _select_ensemble_weights(candidate_folds, fold_labels, instability_penalty=0.25,
                              regularization=0.02):
-    """Fit simplex ensemble weights on chronological OOF folds, falling back to the best single model.
+    """Learn blend weights on earlier OOF folds and verify on the final untouched fold.
 
-    Weights are learned only from development tournament folds. The objective
-    penalizes fold-to-fold instability and distance from uniform weights; the
-    final ensemble is retained only when its unregularized robust score beats
-    the best individual candidate.
+    The final fold is never used to fit weights or choose the training-fold
+    champion. It is a chronological internal validation fold, not the locked
+    test partition. A blend is retained only if it beats that champion on this
+    held-out fold; otherwise the champion is used.
     """
     from scipy.optimize import minimize
     if not isinstance(candidate_folds, dict) or len(candidate_folds) < 2:
         raise ValueError("Ensemble selection needs at least two named candidates")
     names = list(candidate_folds)
     fold_count = len(fold_labels)
-    if fold_count < 2 or any(len(candidate_folds[name]) != fold_count for name in names):
-        raise ValueError("Every candidate must provide probabilities for every chronological fold")
+    if fold_count < 3 or any(len(candidate_folds[name]) != fold_count for name in names):
+        raise ValueError("Ensemble selection needs at least three matching chronological folds")
     labels = [np.asarray(v, dtype=int) for v in fold_labels]
     normalized = {}
-    individual = {}
+    training_metrics = {}
     for name in names:
         folds = []
         for probabilities, truth in zip(candidate_folds[name], labels):
@@ -319,18 +319,21 @@ def _select_ensemble_weights(candidate_folds, fold_labels, instability_penalty=0
                 raise ValueError("Candidate OOF probability rows must have positive sums")
             folds.append(p / sums[:, None])
         normalized[name] = folds
-        individual[name] = _walk_forward_log_loss(folds, labels, instability_penalty)
+        training_metrics[name] = _walk_forward_log_loss(
+            folds[:-1], labels[:-1], instability_penalty
+        )
 
-    best_name = min(names, key=lambda name: individual[name]["robust_log_loss"])
+    best_name = min(names, key=lambda name: training_metrics[name]["robust_log_loss"])
     uniform = np.full(len(names), 1.0 / len(names), dtype=float)
     penalty = float(instability_penalty)
     ridge = float(regularization)
     if not np.isfinite(penalty) or penalty < 0 or not np.isfinite(ridge) or ridge < 0:
         raise ValueError("Ensemble penalties must be finite and non-negative")
 
-    def fold_losses(weights):
+    def fold_losses(weights, indices):
         losses = []
-        for fold_index, truth in enumerate(labels):
+        for fold_index in indices:
+            truth = labels[fold_index]
             p = sum(weights[i] * normalized[name][fold_index]
                     for i, name in enumerate(names))
             p = np.clip(p, 1e-12, 1.0)
@@ -338,8 +341,9 @@ def _select_ensemble_weights(candidate_folds, fold_labels, instability_penalty=0
             losses.append(float(-np.mean(np.log(p[np.arange(len(truth)), truth + 1]))))
         return np.asarray(losses, dtype=float)
 
+    training_indices = list(range(fold_count - 1))
     def objective(weights):
-        losses = fold_losses(weights)
+        losses = fold_losses(weights, training_indices)
         return float(losses.mean() + penalty * losses.std()
                      + ridge * np.sum((weights - uniform) ** 2))
 
@@ -357,21 +361,26 @@ def _select_ensemble_weights(candidate_folds, fold_labels, instability_penalty=0
         weights = np.clip(weights, 0.0, 1.0)
         weights /= weights.sum()
 
-    ensemble_losses = fold_losses(weights)
-    ensemble_robust = float(ensemble_losses.mean() + penalty * ensemble_losses.std())
-    best_robust = float(individual[best_name]["robust_log_loss"])
-    retained = bool(ensemble_robust + 1e-8 < best_robust)
+    # This final chronological fold is used only for the retain/reject decision.
+    holdout_index = fold_count - 1
+    ensemble_holdout_loss = float(fold_losses(weights, [holdout_index])[0])
+    champion_holdout_loss = float(fold_losses(
+        np.eye(len(names))[names.index(best_name)], [holdout_index]
+    )[0])
+    retained = bool(ensemble_holdout_loss + 1e-8 < champion_holdout_loss)
     if not retained:
         weights = np.eye(len(names))[names.index(best_name)]
-        ensemble_losses = fold_losses(weights)
-        ensemble_robust = best_robust
+        ensemble_holdout_loss = champion_holdout_loss
     return {
         "weights": {name: float(weight) for name, weight in zip(names, weights)},
         "mode": "weighted_ensemble" if retained else "best_single_model",
         "best_single_model": best_name,
-        "best_single_robust_log_loss": best_robust,
-        "ensemble_robust_log_loss": ensemble_robust,
-        "fold_log_losses": [float(v) for v in ensemble_losses],
+        "best_single_robust_log_loss": champion_holdout_loss,
+        "ensemble_robust_log_loss": ensemble_holdout_loss,
+        "fold_log_losses": [float(v) for v in fold_losses(weights, [holdout_index])],
+        "weight_fit_folds": int(fold_count - 1),
+        "held_out_validation_fold": int(holdout_index),
+        "held_out_validation_only": True,
         "regularization": ridge,
         "instability_penalty": penalty,
         "retained_only_if_better_than_best_single": True
