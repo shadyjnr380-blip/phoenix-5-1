@@ -141,15 +141,26 @@ def make_scheduled_labels(m15: pd.DataFrame, execution_m1: pd.DataFrame,
 
 
 def _models(seed=41):
+    """Diverse, deliberately regularized candidates for chronological tournament testing."""
     return {
         "logistic": make_pipeline(
             SimpleImputer(strategy="median"), StandardScaler(),
             LogisticRegression(C=.12, max_iter=2000, class_weight="balanced", random_state=seed)
         ),
+        "logistic_strong_regularization": make_pipeline(
+            SimpleImputer(strategy="median"), StandardScaler(),
+            LogisticRegression(C=.025, max_iter=2000, class_weight="balanced", random_state=seed + 1)
+        ),
         "extra_trees": make_pipeline(
             SimpleImputer(strategy="median"),
             ExtraTreesClassifier(n_estimators=350, min_samples_leaf=12, max_features=.75,
                                  class_weight="balanced", n_jobs=-1, random_state=seed)
+        ),
+        "extra_trees_conservative": make_pipeline(
+            SimpleImputer(strategy="median"),
+            ExtraTreesClassifier(n_estimators=500, min_samples_leaf=22, max_features=.55,
+                                 max_depth=10, class_weight="balanced", n_jobs=-1,
+                                 random_state=seed + 2)
         ),
         "random_forest": make_pipeline(
             SimpleImputer(strategy="median"),
@@ -157,11 +168,23 @@ def _models(seed=41):
                                    max_features=.75, class_weight="balanced_subsample",
                                    n_jobs=-1, random_state=seed)
         ),
+        "random_forest_conservative": make_pipeline(
+            SimpleImputer(strategy="median"),
+            RandomForestClassifier(n_estimators=500, max_depth=6, min_samples_leaf=22,
+                                   max_features=.55, class_weight="balanced_subsample",
+                                   n_jobs=-1, random_state=seed + 3)
+        ),
         "hist_gradient": make_pipeline(
             SimpleImputer(strategy="median"),
             HistGradientBoostingClassifier(max_iter=220, learning_rate=.045, max_leaf_nodes=15,
                                             l2_regularization=2.0, min_samples_leaf=30,
                                             random_state=seed)
+        ),
+        "hist_gradient_conservative": make_pipeline(
+            SimpleImputer(strategy="median"),
+            HistGradientBoostingClassifier(max_iter=320, learning_rate=.025, max_leaf_nodes=7,
+                                            l2_regularization=4.0, min_samples_leaf=40,
+                                            random_state=seed + 4)
         )
     }
 
