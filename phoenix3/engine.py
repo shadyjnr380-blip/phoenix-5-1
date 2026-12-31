@@ -806,6 +806,25 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
         report["regime_metrics"][regime] = _metrics(
             returns[te][mask], y[te][mask], test_probs[mask], decision[mask], payout
         )
+
+    # Diagnostic trend-strength slices expose where directional performance
+    # changes without allowing locked-test regimes to alter model selection.
+    trend_efficiency = data["regime_trend_efficiency_20"].to_numpy(dtype=float)[te]
+    if not np.isfinite(trend_efficiency).all():
+        raise ValueError("Locked-test trend regime feature contains non-finite values")
+    trend_order = np.argsort(trend_efficiency, kind="stable")
+    trend_groups = np.array_split(trend_order, 3)
+    report["trend_regime_metrics"] = {}
+    for regime, positions in zip(("low_trend", "medium_trend", "high_trend"), trend_groups):
+        mask = np.zeros(len(te), dtype=bool)
+        mask[positions] = True
+        report["trend_regime_metrics"][regime] = _metrics(
+            returns[te][mask], y[te][mask], test_probs[mask], decision[mask], payout
+        )
+    report["regime_diagnostics_note"] = (
+        "Volatility and trend-strength slices are descriptive locked-test diagnostics only; "
+        "they are not used to select models, tune thresholds, or claim future performance."
+    )
     out = Path(output_dir)
     out.mkdir(parents=True, exist_ok=True)
     artifact_hashes = {}
