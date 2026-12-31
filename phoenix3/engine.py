@@ -222,8 +222,14 @@ def _walk_forward_candidate_score(X, y, folds, model_factory, instability_penalt
         calibrated /= calibrated.sum(axis=1, keepdims=True)
         fold_probabilities.append(calibrated)
         fold_labels.append(y[fold])
-    return _walk_forward_log_loss(fold_probabilities, fold_labels,
-                                  instability_penalty=instability_penalty)
+    result = _walk_forward_log_loss(fold_probabilities, fold_labels,
+                                    instability_penalty=instability_penalty)
+    all_probs = np.concatenate(fold_probabilities, axis=0)
+    all_labels = np.concatenate(fold_labels, axis=0) + 1
+    result["mean_brier_score"] = float(np.mean(
+        (all_probs - np.eye(3)[all_labels]) ** 2
+    ))
+    return result
 
 
 def _walk_forward_log_loss(fold_probabilities, fold_labels, instability_penalty=0.25):
@@ -630,7 +636,6 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
     if len(tournament_folds) != 3 or min(map(len, tournament_folds)) < 6:
         raise ValueError("Insufficient rows for three chronological tournament folds")
     tournament_scorecard = {}
-    model_factories = _models()
     for name in fitted:
         walk = _walk_forward_candidate_score(
             X, y, tournament_folds, lambda name=name: _models()[name]
@@ -640,6 +645,7 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
             "selection_mean_log_loss": walk["mean_log_loss"],
             "selection_log_loss_std": walk["std_log_loss"],
             "selection_fold_log_losses": walk["fold_log_losses"],
+            "selection_brier_score": walk["mean_brier_score"],
             "selection_rows": int(len(tournament_rows)),
             "walk_forward_folds": int(len(tournament_folds)),
             "refit_before_each_fold": True,
