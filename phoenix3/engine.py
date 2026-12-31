@@ -226,15 +226,24 @@ def _flex_policy(selection_probs, min_confidence=0.40, target_side_coverage=0.35
         return {"enabled": False, "reason": "insufficient_selection_rows",
                 "thresholds": {"SELL": None, "BUY": None},
                 "min_directional_margin": float(min_directional_margin)}
+    if not (0.0 <= float(min_confidence) <= 1.0):
+        raise ValueError("FLEX min_confidence must be between zero and one")
+    if not (0.0 < float(target_side_coverage) <= 1.0):
+        raise ValueError("FLEX target_side_coverage must be in (0, 1]")
+    if not (0.0 <= float(min_directional_margin) < 1.0):
+        raise ValueError("FLEX min_directional_margin must be in [0, 1)")
     if not np.isfinite(probs).all() or (probs < 0).any():
         raise ValueError("FLEX selection probabilities must be finite and non-negative")
-    probs = probs / probs.sum(axis=1, keepdims=True)
+    row_sums = probs.sum(axis=1, keepdims=True)
+    if (row_sums <= 0).any():
+        raise ValueError("FLEX selection probability rows must have positive sums")
+    probs = probs / row_sums
     thresholds = {}
     for side, col in (("SELL", 0), ("BUY", 2)):
         # A lower confidence quantile deliberately increases experimental coverage.
         threshold = float(np.quantile(probs[:, col], 1.0 - target_side_coverage))
         thresholds[side] = round(max(float(min_confidence), threshold), 4)
-    return {
+    policy = {
         "enabled": True,
         "thresholds": thresholds,
         "min_directional_margin": float(min_directional_margin),
@@ -243,6 +252,10 @@ def _flex_policy(selection_probs, min_confidence=0.40, target_side_coverage=0.35
         "selection_only": True,
         "experimental": True
     }
+    selected = np.array([_flex_decision(row, policy) for row in probs])
+    policy["selection_signal_count"] = int(np.count_nonzero(selected != "WAIT"))
+    policy["selection_signal_coverage_pct"] = float(100 * policy["selection_signal_count"] / len(selected))
+    return policy
 
 
 def _flex_decision(probabilities, policy):

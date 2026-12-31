@@ -37,3 +37,31 @@ def test_flex_policy_rejects_invalid_probabilities():
         assert "finite" in str(exc)
     else:
         raise AssertionError("invalid probabilities must be rejected")
+
+def test_flex_policy_rejects_zero_sum_probability_rows():
+    probs = np.tile(np.array([[0.5, 0.2, 0.3]]), (40, 1))
+    probs[0] = 0.0
+    try:
+        _flex_policy(probs)
+    except ValueError as exc:
+        assert "positive sums" in str(exc)
+    else:
+        raise AssertionError("zero-sum probabilities must be rejected")
+
+
+def test_flex_policy_rejects_invalid_coverage_configuration():
+    probs = np.tile(np.array([[0.5, 0.2, 0.3]]), (40, 1))
+    try:
+        _flex_policy(probs, target_side_coverage=1.2)
+    except ValueError as exc:
+        assert "target_side_coverage" in str(exc)
+    else:
+        raise AssertionError("invalid coverage must be rejected")
+
+
+def test_flex_policy_reports_selection_frequency_without_claiming_profitability():
+    probs = np.tile(np.array([[0.50, 0.20, 0.30]]), (100, 1))
+    policy = _flex_policy(probs)
+    assert policy["selection_rows"] == 100
+    assert 0 <= policy["selection_signal_coverage_pct"] <= 100
+    assert policy["experimental"] is True
