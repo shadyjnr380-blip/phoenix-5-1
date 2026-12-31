@@ -17,6 +17,7 @@ from .biquote_collector import SCHEMA
 log = logging.getLogger("phoenix3.itick_collector")
 PAIRS = ("EURUSD", "GBPUSD")
 FEED_ID = "ITICK_FOREX_KLINE_V1"
+MODEL_FEED_TYPE = "ITICK_FOREX_KLINE — iTick OHLC; execution-price equivalence to Pocket Option is unverified"
 BASE_URL = os.environ.get("ITICK_API_BASE_URL", "https://api-free.itick.org").rstrip("/")
 RATE_INTERVAL = 16.0  # Free plan: no more than five REST calls per minute.
 
@@ -134,6 +135,19 @@ class ItickCollector:
             rows = db.execute(
                 """SELECT open_time,open,high,low,close,tick_volume FROM execution_m1
                 WHERE feed_id=? AND pair=? ORDER BY open_time""", (FEED_ID, pair)).fetchall()
+        if not rows:
+            return pd.DataFrame(columns=["open","high","low","close","volume"],
+                                index=pd.DatetimeIndex([], tz="UTC", name="timestamp"))
+        frame = pd.DataFrame(rows, columns=["timestamp","open","high","low","close","volume"])
+        frame["timestamp"] = pd.to_datetime(frame["timestamp"], utc=True)
+        return frame.set_index("timestamp").sort_index()
+
+    def load_m15(self, pair):
+        with self.connect() as db:
+            rows = db.execute(
+                """SELECT close_time,open,high,low,close,tick_volume FROM candles_m15
+                WHERE feed_id=? AND pair=? ORDER BY close_time""", (FEED_ID, pair)
+            ).fetchall()
         if not rows:
             return pd.DataFrame(columns=["open","high","low","close","volume"],
                                 index=pd.DatetimeIndex([], tz="UTC", name="timestamp"))
@@ -316,7 +330,7 @@ class ItickCollector:
             report = research(
                 pair, m15, payout=0.50, expiry_bars=1, neutral_move=0.0,
                 output_dir=output,
-                feed_type="ITICK_FOREX_KLINE — iTick OHLC; execution-price equivalence to Pocket Option is unverified",
+                feed_type=MODEL_FEED_TYPE,
                 execution_m1=m1, entry_lead_seconds=60, expiry_minutes=15
             )
             reports[pair] = report.get("test", {})
