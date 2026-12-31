@@ -149,6 +149,24 @@ def _models(seed=41):
     }
 
 
+def _select_model_tournament_winner(scorecard):
+    """Choose solely by candidate-selection log loss; never inspect lockbox fields."""
+    if not isinstance(scorecard, dict) or not scorecard:
+        raise ValueError("Model tournament needs a non-empty scorecard")
+    ranked = []
+    for name, metrics in scorecard.items():
+        if not isinstance(metrics, dict):
+            raise ValueError("Each model tournament entry must be a metric mapping")
+        try:
+            loss = float(metrics["selection_log_loss"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError("Each candidate needs a finite selection_log_loss") from exc
+        if not np.isfinite(loss) or loss < 0:
+            raise ValueError("Candidate selection log loss must be finite and non-negative")
+        ranked.append((loss, str(name)))
+    return min(ranked)[1]
+
+
 def _align_proba(model, X):
     raw = model.predict_proba(X)
     out = np.full((len(X), 3), 1e-6)
@@ -536,10 +554,7 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
             )),
             "selection_rows": int(len(tournament_rows))
         }
-    selected_model = min(
-        tournament_scorecard,
-        key=lambda name: (tournament_scorecard[name]["selection_log_loss"], name)
-    )
+    selected_model = _select_model_tournament_winner(tournament_scorecard)
     names = list(fitted)
     weights = np.array([1.0 if name == selected_model else 0.0 for name in names])
 
