@@ -3,6 +3,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
+import hashlib
+import json
 import os
 import sqlite3
 from contextlib import contextmanager
@@ -13,6 +15,7 @@ import httpx
 
 from .biquote_collector import PAIRS
 from .itick_collector import ItickCollector, MODEL_FEED_TYPE
+from .learning import LearningStore
 
 log = logging.getLogger("phoenix3.telegram")
 # Telegram API URLs contain the bot token. Disable transport request logging
@@ -32,6 +35,7 @@ class PhoenixTelegramBot:
             raise RuntimeError("TELEGRAM_BOT_TOKEN is not configured")
         self.db_path = Path(os.environ.get("PHOENIX_DB_PATH", "/data/phoenix_biquote.sqlite3"))
         self.collector = ItickCollector(db_path=self.db_path)
+        self.learning = LearningStore(self.db_path)
         with self.connect() as db:
             db.execute("""CREATE TABLE IF NOT EXISTS phoenix3_telegram_state (
                 key TEXT PRIMARY KEY, value TEXT NOT NULL
@@ -100,9 +104,13 @@ class PhoenixTelegramBot:
                 pair, m15, model_dir="/data/phoenix3_itick_models",
                 expected_feed_type=MODEL_FEED_TYPE, execution_m1=m1
             )
+            report_data = json.loads(report_path.read_text())
+            fingerprint = json.dumps(report_data.get("artifact_sha256", {}), sort_keys=True)
+            model_version = str(report_data.get("version", "unknown")) + ":" + hashlib.sha256(fingerprint.encode("utf-8")).hexdigest()[:16]
             results.append({
                 "pair": pair,
                 "close_time": m15.index[-1].to_pydatetime(),
+                "model_version": model_version,
                 **prediction,
             })
         return results
@@ -159,6 +167,49 @@ class PhoenixTelegramBot:
             f"EXPIRY: {expiry.strftime('%H:%M UTC')}\n"
             "Paper/manual only."
         )
+
+    def record_learning_forecasts(self, predictions):
+        """Append each pair's completed-candle probabilities to the immutable learning ledger."""
+        for prediction in predictions:
+            required = ("p_sell", "p_wait", "p_buy", "model_version")
+            if not all(key in prediction for key in required):
+                continue
+            probabilities = [float(prediction["p_sell"]), float(prediction["p_wait"]), float(prediction["p_buy"])]
+            class_signal = ("SELL", "WAIT", "BUY")[max(range(3), key=lambda i: probabilities[i])]
+            close_time = prediction["close_time"]
+            forecast_id = self.learning.record_forecast(
+                pair=prediction["pair"], feed_id="ITICK_FOREX_KLINE_V1",
+                candle_time=close_time.isoformat(),
+                expiry_time=(close_time + timedelta(minutes=16)).isoformat(),
+                probabilities=probabilities, signal=class_signal,
+                model_version=prediction["model_version"],
+                features={"directional_forecast": prediction.get("directional_forecast"),
+                          "qualified_signal": prediction.get("qualified_signal")},
+            )
+            log.debug("Learning ledger recorded forecast_id=%s pair=%s", forecast_id, prediction["pair"])
+
+    def settle_learning_forecasts(self):
+        """Verify due outcomes from the scheduled iTick M1 entry and expiry prices."""
+        settled = 0
+        for forecast_id, pair, feed_id, candle_text, expiry_text in self.learning.pending(limit=500):
+            candle = datetime.fromisoformat(candle_text)
+            entry_time = candle + timedelta(minutes=1)
+            expiry_time = datetime.fromisoformat(expiry_text)
+            m1 = self.collector.load_m1(pair)
+            expiry_bar_start = entry_time + timedelta(minutes=14)
+            required = [entry_time + timedelta(minutes=i) for i in range(15)]
+            if not all(ts in m1.index for ts in required):
+                continue
+            entry_price = float(m1.loc[entry_time]["open"])
+            exit_price = float(m1.loc[expiry_bar_start]["close"])
+            outcome = 1 if exit_price > entry_price else (-1 if exit_price < entry_price else 0)
+            if self.learning.resolve_forecast(
+                forecast_id, outcome, verification_source=feed_id,
+                entry_time=entry_time.isoformat(), expiry_time=expiry_time.isoformat(),
+                entry_price=entry_price, exit_price=exit_price,
+            ):
+                settled += 1
+        return settled
 
     def record_forecast(self, prediction):
         close_time = prediction["close_time"]
@@ -362,9 +413,11 @@ class PhoenixTelegramBot:
                         self.set_state("update_offset", offset)
                     owner = self.state("owner_chat_id")
                     if owner:
+                        self.settle_learning_forecasts()
                         await self.settle_due_forecasts(client, owner)
                         results = self.predictions()
                         if results:
+                            self.record_learning_forecasts(results)
                             best = self.best_prediction(results)
                             latest = best["close_time"]
                             candle_key = latest.isoformat()
