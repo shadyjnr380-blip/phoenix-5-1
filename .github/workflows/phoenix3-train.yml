@@ -43,3 +43,5 @@ jobs:
           name: phoenix3-eurusd-m15-research-models-${{ github.run_number }}
           path: models_phoenix3/
           retention-days: 30
+
+# Re-run the full preflight and historical training after the CLI help fix.

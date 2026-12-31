@@ -82,7 +82,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--pairs", nargs="+", choices=["EURUSD"], default=["EURUSD"])
     ap.add_argument("--days", type=int, default=365)
-    ap.add_argument("--payout", type=float, default=0.50, help="Research assumption only; default 50%, not a broker quote")
+    ap.add_argument("--payout", type=float, default=0.50, help="Research assumption only; default 50%%, not a broker quote")
     ap.add_argument("--expiry-bars", type=int, choices=[1], default=1)
     ap.add_argument("--neutral-move", type=float, default=0.0)
     ap.add_argument("--output", default="models_phoenix3")
