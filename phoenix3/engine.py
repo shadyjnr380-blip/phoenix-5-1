@@ -511,7 +511,9 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
             wins = int((signed > 0).sum())
             losses = int((signed < 0).sum())
             decided = wins + losses
-            if decided == 0:
+            # Require at least 30 non-tie outcomes; ties cannot inflate the
+            # effective sample size behind a statistical confidence gate.
+            if decided < 30:
                 continue
             lower = wilson(wins, decided)[0]
             profit = wins * payout - losses
