@@ -687,3 +687,20 @@ def test_metrics_validate_inputs_and_report_payout_break_even():
         _metrics(returns, labels, probs[:, :2], decisions, payout=.50)
     with pytest.raises(ValueError, match="positive sum"):
         _metrics(returns, labels, np.zeros((3, 3)), decisions, payout=.50)
+
+
+def test_metrics_reject_fractional_classes_instead_of_truncating():
+    returns = np.array([0.01, -0.01])
+    probs = np.array([[0.1, 0.1, 0.8], [0.8, 0.1, 0.1]])
+    with pytest.raises(ValueError, match="exact integer classes"):
+        _metrics(returns, np.array([1.0, -0.4]), probs, np.array([1, -1]), 0.8)
+    with pytest.raises(ValueError, match="exact integer classes"):
+        _metrics(returns, np.array([1, -1]), probs, np.array([1.2, -1]), 0.8)
+
+
+def test_metrics_reject_non_numeric_payout_cleanly():
+    returns = np.array([0.01])
+    labels = np.array([1])
+    probs = np.array([[0.1, 0.1, 0.8]])
+    with pytest.raises(ValueError, match="payout must be a finite"):
+        _metrics(returns, labels, probs, np.array([1]), "unknown")
