@@ -178,6 +178,33 @@ def _select_model_tournament_winner(scorecard):
     return min(ranked)[1]
 
 
+def _walk_forward_log_loss(fold_probabilities, fold_labels, instability_penalty=0.25):
+    """Aggregate disjoint chronological fold losses and penalize unstable candidates."""
+    if len(fold_probabilities) < 2 or len(fold_probabilities) != len(fold_labels):
+        raise ValueError("Walk-forward scoring needs matching probability and label folds")
+    losses = []
+    for probabilities, labels in zip(fold_probabilities, fold_labels):
+        p = np.asarray(probabilities, dtype=float)
+        y = np.asarray(labels, dtype=int)
+        if p.ndim != 2 or p.shape != (len(y), 3) or len(y) == 0:
+            raise ValueError("Each walk-forward fold needs aligned N x 3 probabilities and labels")
+        if not np.isfinite(p).all() or (p < 0).any() or not np.isin(y, CLASSES).all():
+            raise ValueError("Walk-forward fold contains invalid probabilities or labels")
+        sums = p.sum(axis=1)
+        if (sums <= 0).any():
+            raise ValueError("Walk-forward probability rows must have positive sums")
+        p = np.clip(p / sums[:, None], 1e-12, 1.0)
+        losses.append(float(-np.mean(np.log(p[np.arange(len(y)), y + 1]))))
+    mean_loss = float(np.mean(losses))
+    std_loss = float(np.std(losses))
+    penalty = float(instability_penalty)
+    if not np.isfinite(penalty) or penalty < 0:
+        raise ValueError("Walk-forward instability penalty must be finite and non-negative")
+    return {"mean_log_loss": mean_loss, "std_log_loss": std_loss,
+            "robust_log_loss": mean_loss + penalty * std_loss,
+            "fold_log_losses": losses}
+
+
 def _align_proba(model, X):
     raw = model.predict_proba(X)
     out = np.full((len(X), 3), 1e-6)
@@ -551,19 +578,27 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
         cp = np.clip(cp, 1e-5, None)
         return cp / cp.sum(axis=1, keepdims=True)
 
+    tournament_folds = [fold for fold in np.array_split(tournament_rows, 3) if len(fold)]
+    if len(tournament_folds) != 3 or min(map(len, tournament_folds)) < 6:
+        raise ValueError("Insufficient rows for three chronological tournament folds")
     tournament_scorecard = {}
     for name in fitted:
-        candidate_probs = calibrated_model(name, tournament_rows)
+        fold_probs = [calibrated_model(name, fold) for fold in tournament_folds]
+        fold_labels = [y[fold] for fold in tournament_folds]
+        walk = _walk_forward_log_loss(fold_probs, fold_labels)
+        candidate_probs = np.concatenate(fold_probs, axis=0)
         truth = y[tournament_rows] + 1
-        candidate_probs = np.clip(candidate_probs, 1e-12, 1.0)
         tournament_scorecard[name] = {
-            "selection_log_loss": float(-np.mean(
-                np.log(candidate_probs[np.arange(len(truth)), truth])
-            )),
+            "selection_log_loss": walk["robust_log_loss"],
+            "selection_mean_log_loss": walk["mean_log_loss"],
+            "selection_log_loss_std": walk["std_log_loss"],
+            "selection_fold_log_losses": walk["fold_log_losses"],
             "selection_brier_score": float(np.mean(
                 (candidate_probs - np.eye(3)[truth]) ** 2
             )),
-            "selection_rows": int(len(tournament_rows))
+            "selection_rows": int(len(tournament_rows)),
+            "walk_forward_folds": int(len(tournament_folds)),
+            "selection_only": True
         }
     selected_model = _select_model_tournament_winner(tournament_scorecard)
     names = list(fitted)
