@@ -24,8 +24,8 @@ from phoenix.data import build_timeframes
 class SmokeTests(unittest.TestCase):
     def test_config_and_pair_files(self):
         cfg = json.loads((ROOT / "config.json").read_text())
-        self.assertEqual(len(cfg["pairs"]), 7)
-        self.assertEqual(len(set(cfg["pairs"])), 7)
+        self.assertEqual(cfg["pairs"], ["EURUSD", "USDCAD", "GBPUSD"])
+        self.assertEqual(len(set(cfg["pairs"])), 3)
         # Market data is intentionally excluded from Git; when supplied locally,
         # each cached file must be present and non-empty.
         for pair in cfg["pairs"]:

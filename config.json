@@ -1,5 +1,9 @@
 {
-  "pairs": ["EURUSD", "GBPUSD", "AUDUSD", "NZDUSD", "USDCAD", "USDCHF", "USDJPY"],
+  "pairs": [
+    "EURUSD",
+    "USDCAD",
+    "GBPUSD"
+  ],
   "history_days": 180,
   "download_batch_days": 5,
   "starting_balance": 10000.0,
@@ -13,6 +17,23 @@
   "session_start_utc": 6,
   "session_end_utc": 20,
   "paper_poll_minutes": 15,
-  "pip_size": {"EURUSD": 0.0001, "GBPUSD": 0.0001, "AUDUSD": 0.0001, "NZDUSD": 0.0001, "USDCAD": 0.0001, "USDCHF": 0.0001, "USDJPY": 0.01},
-  "cost_pips": {"EURUSD": 1.2, "GBPUSD": 1.5, "AUDUSD": 1.4, "NZDUSD": 1.8, "USDCAD": 1.6, "USDCHF": 1.5, "USDJPY": 1.3}
+  "pip_size": {
+    "EURUSD": 0.0001,
+    "GBPUSD": 0.0001,
+    "AUDUSD": 0.0001,
+    "NZDUSD": 0.0001,
+    "USDCAD": 0.0001,
+    "USDCHF": 0.0001,
+    "USDJPY": 0.01
+  },
+  "cost_pips": {
+    "EURUSD": 1.2,
+    "GBPUSD": 1.5,
+    "AUDUSD": 1.4,
+    "NZDUSD": 1.8,
+    "USDCAD": 1.6,
+    "USDCHF": 1.5,
+    "USDJPY": 1.3
+  },
+  "max_live_data_age_minutes": 30
 }
