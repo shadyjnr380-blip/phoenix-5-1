@@ -13,9 +13,10 @@ def test_forecast_journal_and_resolution(tmp_path):
     assert s.resolve_forecast(row[0],1,verification_source="fx-test",
       entry_time="2025-01-01T00:01:00Z",expiry_time="2025-01-01T00:16:00Z",
       entry_price=1.1,exit_price=1.101)
-    assert not s.resolve_forecast(row[0],-1,verification_source="tamper",
-      entry_time="2025-01-01T00:01:00Z",expiry_time="2025-01-01T00:16:00Z",
-      entry_price=1.1,exit_price=1.101)
+    with pytest.raises(ValueError,match="does not match verified entry and exit prices"):
+        s.resolve_forecast(row[0],-1,verification_source="tamper",
+          entry_time="2025-01-01T00:01:00Z",expiry_time="2025-01-01T00:16:00Z",
+          entry_price=1.1,exit_price=1.101)
     m=s.recent_performance("EURUSD","v1")
     assert m["resolved"]==1 and m["accuracy"]==1
 

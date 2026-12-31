@@ -117,7 +117,7 @@ class LearningStore:
         evidence is not a loss, win, or verified outcome: it remains pending.
         """
         if outcome not in {-1,0,1}: raise ValueError("Outcome must be -1, 0, or 1")
-        if not isinstance(verification_source,str) or not verification_source.strip() or verification_source=="UNSPECIFIED":
+        if not isinstance(verification_source,str) or not verification_source.strip() or verification_source.strip().upper()=="UNSPECIFIED":
             return False
         if any(v is None for v in (entry_time,expiry_time,entry_price,exit_price)):
             return False
