@@ -755,3 +755,48 @@ def test_random_benchmark_uses_deterministic_moving_blocks_and_validates_length(
     assert first["sell_signals_matched"] == 4
     with pytest.raises(ValueError, match="block_length"):
         frequency_matched_random(returns, decisions, 0.8, block_length=0)
+
+
+def test_biquote_collector_supports_gbpusd_without_cross_pair_contamination(tmp_path):
+    from phoenix3.biquote_collector import BiquoteM15Collector, parse_biquote_m15, parse_biquote_m1
+    m15_payload = {"symbol":"GBPUSD","interval":"15m","bars":[
+        {"openTime":"2026-12-31T10:00:00Z","open":1.2,"high":1.21,"low":1.19,"close":1.205,"tickVolume":90,"isOpen":False}
+    ]}
+    m1_payload = {"symbol":"GBPUSD","interval":"1m","bars":[
+        {"openTime":"2026-12-31T10:14:00Z","open":1.2,"high":1.21,"low":1.19,"close":1.205,"tickVolume":9,"isOpen":False}
+    ]}
+    db_path = tmp_path / "two-pair.sqlite3"
+    gbp = BiquoteM15Collector(db_path, pair="GBPUSD")
+    eur = BiquoteM15Collector(db_path, pair="EURUSD")
+    assert gbp.store(parse_biquote_m15(m15_payload, "GBPUSD")) == 1
+    assert gbp.store_m1(parse_biquote_m1(m1_payload, "GBPUSD")) == 1
+    assert len(gbp.load()) == 1
+    assert len(gbp.load_m1()) == 1
+    assert eur.load().empty
+    assert eur.load_m1().empty
+
+
+def test_biquote_gbpusd_collector_requests_pair_specific_endpoints(tmp_path):
+    import asyncio
+    import httpx
+    from phoenix3.biquote_collector import BiquoteM15Collector
+    seen = []
+    payloads = {
+        "15m": {"symbol":"GBPUSD","interval":"15m","bars":[
+            {"openTime":"2026-12-31T10:00:00Z","open":1.2,"high":1.21,"low":1.19,"close":1.205,"tickVolume":90,"isOpen":False}
+        ]},
+        "1m": {"symbol":"GBPUSD","interval":"1m","bars":[
+            {"openTime":"2026-12-31T10:14:00Z","open":1.2,"high":1.21,"low":1.19,"close":1.205,"tickVolume":9,"isOpen":False}
+        ]}
+    }
+    async def handler(request):
+        seen.append(request.url.path)
+        return httpx.Response(200, json=payloads[request.url.params["interval"]])
+    async def run():
+        collector = BiquoteM15Collector(tmp_path / "gbp.sqlite3", pair="GBPUSD")
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            return await collector.collect_once(client, now=pd.Timestamp("2026-12-31T10:16:00Z").to_pydatetime())
+    result = asyncio.run(run())
+    assert result["status"] == "healthy"
+    assert len(seen) == 2
+    assert all(path.endswith("/GBPUSD/ohlc") for path in seen)
