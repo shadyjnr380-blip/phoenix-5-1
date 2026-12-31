@@ -936,6 +936,30 @@ def test_training_tournament_includes_diverse_regularized_model_candidates():
     assert candidates["hist_gradient_conservative"][-1].get_params()["class_weight"] == "balanced"
 
 
+def test_oof_ensemble_weights_are_simplex_and_never_worse_than_best_single():
+    from phoenix3.engine import _select_ensemble_weights
+    rng = np.random.default_rng(2026)
+    labels = [rng.choice([-1, 0, 1], size=90, p=[.34, .32, .34]) for _ in range(3)]
+    candidates = {}
+    for name, noise in (("a", .08), ("b", .11), ("c", .14)):
+        folds = []
+        for truth in labels:
+            logits = np.full((len(truth), 3), .2)
+            logits[np.arange(len(truth)), truth + 1] += 1.0
+            logits += rng.normal(0, noise, logits.shape)
+            logits = np.exp(logits - logits.max(axis=1, keepdims=True))
+            folds.append(logits / logits.sum(axis=1, keepdims=True))
+        candidates[name] = folds
+    result = _select_ensemble_weights(candidates, labels)
+    weights = np.array(list(result["weights"].values()))
+    assert np.isfinite(weights).all()
+    assert np.all(weights >= 0) and np.all(weights <= 1)
+    assert np.isclose(weights.sum(), 1.0)
+    assert result["mode"] in {"weighted_ensemble", "best_single_model"}
+    assert result["ensemble_robust_log_loss"] <= result["best_single_robust_log_loss"] + 1e-8
+    assert result["retained_only_if_better_than_best_single"] is True
+
+
 def test_walk_forward_candidate_refits_and_never_uses_future_rows():
     from sklearn.linear_model import LogisticRegression
     rng = np.random.default_rng(23)
