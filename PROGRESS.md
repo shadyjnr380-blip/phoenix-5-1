@@ -51,3 +51,21 @@ Last updated: 2026-12-31
 - No martingale or stake escalation.
 - No live order execution.
 - No automatic model promotion without forward validation and rollback.
+
+
+## Audit update — 2026-12-31
+
+### Research branch findings (static code review; no backtest run)
+- `phoenix3/train_duka.py` appears syntactically invalid at the `research(...)` call: the source contains a literal escaped newline token after `output_dir=out,`, rather than a real line break.
+- The current label function uses `future_close / current_close`. This does NOT represent the required binary trade: enter at the next candle OPEN and settle at the expiry candle CLOSE. Labels must be rebuilt around that execution convention before any result is meaningful.
+- The ordinary-FX downloader fabricates volume as 1.0 when neither volume nor tick_volume exists. This must be removed; unavailable volume must remain unavailable and volume features must be disabled.
+- The trainer currently calibrates each model on the calibration partition and then scores the calibrated probabilities on that same partition to choose ensemble weights. This reuses calibration observations for model weighting and can make weights over-optimistic. Prefer fixed equal weights or an additional independent weighting partition.
+- Existing PHOENIX 3 tests do not cover next-open entry, expiry settlement, gap-crossing labels, payout break-even arithmetic, or a 3-second delayed entry. Add deterministic synthetic tests before trusting reports.
+- `phoenix3/README.md`, OTC-specific code/tests, and an OTC Actions workflow still exist in the branch despite the current no-OTC scope. Do not run them; clean up or disable this path in the isolated research branch.
+- The production Telegram bot is a separate repository and currently uses a rule-based EMA/RSI/ADX score on Biquote 5-minute candles for EURUSD, GBPUSD and USDJPY. It ignores the forming candle and sends alerts, but has no calibrated probability model, no outcome ledger, and no demonstrated 24/7 guarantee. Its scanner sleeps 300 seconds after each scan, so it is not aligned precisely to candle boundaries. No production files were changed.
+
+### Scope and test status
+- Static source review only. No performance backtest or model-training test was run.
+- No selected pair, expiry, or payout has been confirmed by the user yet.
+- No changes to the production bot, production deployment, PR merge, or model promotion.
+- Next engineering work: remove the OTC path from the research branch; correct next-open/expiry labels and ordinary-FX ingestion; eliminate in-sample ensemble-weight selection; add deterministic execution/label tests; run CI. Only then run the user-approved baseline with the confirmed pair/expiry/payout.
