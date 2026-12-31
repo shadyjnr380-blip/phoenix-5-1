@@ -5,6 +5,7 @@ Reviewed public projects:
 - otcharts/pocket-option-api and otcharts/otcharts-python: read-only Pocket Option OTC data API; exact venue/symbol catalogue, historical paging, stream-based live prices, explicit clock handling and rate-limit awareness. The API is independent of Pocket Option and requires its own API key. Historical paging is plan-gated.
 - maincharactermotion/PO-Bot: candidate technical feature ideas include MACD, CCI, Awesome Oscillator and Parabolic SAR. PHOENIX independently implements normalized variants in features.py and tests their incremental value rather than copying code or assuming indicators predict direction.
 - verihold/samples: useful CSV format and handling of Pocket Option OTC candle files, with UTC timestamps and no volume.
+- maincharactermotion/PO-Bot also contains small 1m/5m files named for OTC symbols. They were inspected as a possible historical source, but not copied or used for training because the repository does not provide an explicit data licence and the files are short fragments rather than a sufficiently broad verified archive.
 
 Rejected patterns:
 - Random train_test_split on sequential candles: leaks adjacent market regimes and produces optimistic estimates. PHOENIX uses chronological, purged partitions.
