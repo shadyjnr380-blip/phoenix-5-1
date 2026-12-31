@@ -502,6 +502,9 @@ def test_research_training_entrypoint_accepts_scheduled_execution_data_and_repor
     assert report["entry_lead_seconds"] == 60
     assert report["expiry_minutes"] == 15
     assert set(report["regime_metrics"]) == {"low", "medium", "high"}
+    assert set(report["trend_regime_metrics"]) == {"low_trend", "medium_trend", "high_trend"}
+    assert sum(item["rows"] for item in report["trend_regime_metrics"].values()) == 70
+    assert "descriptive locked-test diagnostics only" in report["regime_diagnostics_note"]
     assert report["test"]["signals"] > 0
 
 def test_training_cli_help_handles_percent_sign():
