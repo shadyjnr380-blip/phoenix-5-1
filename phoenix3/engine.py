@@ -279,6 +279,87 @@ def _flex_decision(probabilities, policy):
     return candidates[0][1]
 
 
+
+def _specialist_feature_groups(feature_names):
+    """Disjoint, auditable feature families for diagnostic specialist models."""
+    groups = {
+        "trend_momentum": [n for n in feature_names if
+            n.startswith(("ret", "ema_", "momentum", "adx_", "plus_di_", "minus_di_", "regime_"))],
+        "candlestick_patterns": [n for n in feature_names if n.startswith("candle_")],
+        "market_structure": [n for n in feature_names if
+            n.startswith(("structure_", "breakout_", "donchian_"))],
+        "oscillators_volatility": [n for n in feature_names if
+            n.startswith(("rsi", "stoch_", "macd_", "cci_", "ao_", "williams_", "bb_", "atr_", "realized_vol", "volatility_"))],
+    }
+    return {name: cols for name, cols in groups.items() if len(cols) >= 4}
+
+
+def _specialist_tournament(data, y, returns, tr, ca, se, te, payout, seed=4103):
+    """Compare feature-family specialists on calibration, selection and locked test.
+
+    Specialists are diagnostic challengers only: they never alter the production
+    ensemble, its thresholds, or signal decisions. Calibration is fitted on the
+    calibration partition; selection and locked-test partitions are read-only.
+    """
+    from sklearn.isotonic import IsotonicRegression
+    scorecard = {}
+    for offset, (name, columns) in enumerate(_specialist_feature_groups(list(data.columns)).items()):
+        model = make_pipeline(
+            SimpleImputer(strategy="median"),
+            HistGradientBoostingClassifier(
+                max_iter=150, learning_rate=.04, max_leaf_nodes=11,
+                l2_regularization=2.5, min_samples_leaf=20,
+                random_state=seed + offset
+            )
+        )
+        x = data[columns].to_numpy()
+        model.fit(x[tr], y[tr])
+        raw_cal = _align_proba(model, x[ca])
+        maps = {}
+        for k in range(3):
+            truth = (y[ca] == CLASSES[k]).astype(int)
+            if truth.min() == truth.max():
+                maps[str(k)] = {"x": [0.0, 1.0], "y": [0.0, 1.0]}
+            else:
+                iso = IsotonicRegression(out_of_bounds="clip").fit(raw_cal[:, k], truth)
+                maps[str(k)] = {"x": iso.X_thresholds_.tolist(), "y": iso.y_thresholds_.tolist()}
+
+        def calibrated(rows):
+            raw = _align_proba(model, x[rows])
+            probs = np.column_stack([
+                np.interp(raw[:, k], maps[str(k)]["x"], maps[str(k)]["y"])
+                for k in range(3)
+            ])
+            probs = np.clip(probs, 1e-5, None)
+            return probs / probs.sum(axis=1, keepdims=True)
+
+        def classification_metrics(rows, probs):
+            truth = y[rows] + 1
+            predicted = probs.argmax(axis=1)
+            base = _metrics(returns[rows], y[rows], probs, np.zeros(len(rows), dtype=int), payout)
+            return {
+                "rows": int(len(rows)),
+                "argmax_accuracy_pct": float(100 * np.mean(predicted == truth)),
+                "brier_score": base["brier_score"],
+                "log_loss": base["log_loss"],
+                "expected_calibration_error_10bin": base["expected_calibration_error_10bin"]
+            }
+
+        selection_probs = calibrated(se)
+        test_probs = calibrated(te)
+        scorecard[name] = {
+            "feature_count": len(columns),
+            "features": columns,
+            "selection": classification_metrics(se, selection_probs),
+            "locked_test": classification_metrics(te, test_probs),
+            "test_used_for_specialist_or_threshold_selection": False
+        }
+    return {
+        "purpose": "Diagnostic specialist comparison; not deployed and not used to change ensemble weights or thresholds.",
+        "selection_partition_only_for_challenger_review": True,
+        "specialists": scorecard
+    }
+
 def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neutral_move=0.0,
              output_dir="models_phoenix3", feed_type="UNSPECIFIED",
              execution_m1: pd.DataFrame | None = None,
@@ -386,8 +467,9 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
     decision[both & (test_probs[:, 0] > test_probs[:, 2])] = -1
     decision[both & (test_probs[:, 2] > test_probs[:, 0])] = 1
 
+    specialist_tournament = _specialist_tournament(data, y, returns, tr, ca, se, te, payout)
     report = {
-        "version": "4.0.0",
+        "version": "4.1.0",
         "pair": pair,
         "feed_type": feed_type,
         "execution": "signal after completed M15 close; entry at M1 open exactly 60 seconds later; settle at M1 close exactly 15 minutes after entry",
@@ -406,6 +488,7 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
         "class_counts": {str(int(k)): int(v) for k, v in zip(*np.unique(y, return_counts=True))},
         "random_seed": 41,
         "ensemble_weights": dict(zip(names, map(float, weights))),
+        "specialist_tournament": specialist_tournament,
         "thresholds": thresholds,
         "flex_policy": flex_policy,
         "flex_test": _metrics(returns[te], y[te], test_probs, flex_codes, payout),

@@ -558,3 +558,54 @@ def test_market_regime_and_structure_features_are_causal_and_present():
     assert before["structure_break_up_20"].dropna().isin([0.0, 1.0]).all()
     assert before["structure_sweep_low_20"].dropna().isin([0.0, 1.0]).all()
 
+
+
+def test_specialist_feature_groups_cover_independent_signal_families():
+    from phoenix3.engine import _specialist_feature_groups
+    names = [
+        "ret1", "ema_gap_8_21", "momentum", "adx_14",
+        "candle_doji", "candle_bullish_engulfing",
+        "structure_break_up_20", "donchian_position_20",
+        "rsi", "stoch_k_14", "macd_atr", "bb_width",
+        "hour_sin"
+    ]
+    groups = _specialist_feature_groups(names)
+    assert set(groups) == {
+        "trend_momentum", "candlestick_patterns",
+        "market_structure", "oscillators_volatility"
+    }
+    assert all(len(columns) >= 4 for columns in groups.values())
+    assert "hour_sin" not in sum(groups.values(), [])
+
+
+def test_specialist_tournament_reports_selection_and_locked_test_without_deploying():
+    from phoenix3.engine import _specialist_tournament
+    rng = np.random.default_rng(19)
+    n = 360
+    data = pd.DataFrame({
+        "ret1": rng.normal(size=n), "ret8": rng.normal(size=n),
+        "ema_gap_8_21": rng.normal(size=n), "momentum": rng.normal(size=n),
+        "adx_14": rng.random(n), "regime_trend_strength": rng.random(n),
+        "candle_doji": rng.integers(0, 2, n), "candle_hammer_shape": rng.integers(0, 2, n),
+        "candle_bullish_engulfing": rng.integers(0, 2, n), "candle_bearish_engulfing": rng.integers(0, 2, n),
+        "structure_break_up_20": rng.integers(0, 2, n), "structure_break_down_20": rng.integers(0, 2, n),
+        "structure_sweep_high_20": rng.integers(0, 2, n), "structure_sweep_low_20": rng.integers(0, 2, n),
+        "rsi": rng.random(n), "stoch_k_14": rng.random(n), "macd_atr": rng.normal(size=n),
+        "bb_width": rng.random(n), "williams_r_14": rng.random(n)
+    })
+    y = rng.choice([-1, 0, 1], size=n)
+    returns = rng.normal(0, .001, size=n)
+    result = _specialist_tournament(
+        data, y, returns, np.arange(0, 180), np.arange(180, 240),
+        np.arange(240, 300), np.arange(300, 360), .8
+    )
+    assert result["selection_partition_only_for_challenger_review"] is True
+    assert set(result["specialists"]) == {
+        "trend_momentum", "candlestick_patterns",
+        "market_structure", "oscillators_volatility"
+    }
+    for specialist in result["specialists"].values():
+        assert specialist["selection"]["rows"] == 60
+        assert specialist["locked_test"]["rows"] == 60
+        assert specialist["test_used_for_specialist_or_threshold_selection"] is False
+        assert 0 <= specialist["locked_test"]["brier_score"] <= 2
