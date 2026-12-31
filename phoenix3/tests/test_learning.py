@@ -94,3 +94,20 @@ def test_forecast_ledger_rejects_scope_schedule_and_conflicting_duplicates(tmp_p
         s.record_forecast(**{**base,"expiry_time":"2026-12-31T10:15:00Z"})
     with pytest.raises(ValueError,match="highest-probability"):
         s.record_forecast(**{**base,"signal":"SELL"})
+
+def test_forecast_state_cannot_be_both_cancelled_and_resolved(tmp_path):
+    s=LearningStore(tmp_path/"state.sqlite")
+    base=dict(pair="EURUSD",feed_id="f",candle_time="2026-12-31T10:00:00Z",
+        expiry_time="2026-12-31T10:16:00Z",probabilities=[.1,.1,.8],
+        signal="BUY",model_version="v1")
+    cancelled=s.record_forecast(**base)
+    assert s.cancel_forecast(cancelled,"scheduled entry invalidated")
+    assert not s.resolve_forecast(cancelled,1,verification_source="f",
+        entry_time="2026-12-31T10:01:00Z",expiry_time="2026-12-31T10:16:00Z",
+        entry_price=1.1,exit_price=1.101)
+    resolved=s.record_forecast(**{**base,"candle_time":"2026-12-31T10:15:00Z",
+        "expiry_time":"2026-12-31T10:31:00Z"})
+    assert s.resolve_forecast(resolved,1,verification_source="f",
+        entry_time="2026-12-31T10:16:00Z",expiry_time="2026-12-31T10:31:00Z",
+        entry_price=1.1,exit_price=1.101)
+    assert not s.cancel_forecast(resolved,"late cancellation")

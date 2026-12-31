@@ -182,6 +182,12 @@ class LearningStore:
             ).fetchone()
             if forecast is None:
                 raise ValueError("Unknown forecast_id")
+            state=db.execute(
+                "SELECT event_type FROM forecast_events WHERE forecast_id=? AND event_type IN ('SIGNAL_CANCELLED','OUTCOME_VERIFIED')",
+                (int(forecast_id),),
+            ).fetchall()
+            if state:
+                return False
             candle=parse_utc(forecast[0],"candle_time")
             recorded_expiry=parse_utc(forecast[1],"forecast expiry_time")
             if entry != candle + timedelta(seconds=60):
@@ -201,7 +207,16 @@ class LearningStore:
         if not isinstance(reason,str) or not reason.strip():
             raise ValueError("Cancellation reason must be non-empty")
         with self.connect() as db:
-            cur=db.execute("""INSERT OR IGNORE INTO forecast_events
+            exists=db.execute("SELECT 1 FROM forecasts WHERE id=?",(int(forecast_id),)).fetchone()
+            if exists is None:
+                raise ValueError("Unknown forecast_id")
+            state=db.execute(
+                "SELECT event_type FROM forecast_events WHERE forecast_id=? AND event_type IN ('SIGNAL_CANCELLED','OUTCOME_VERIFIED')",
+                (int(forecast_id),),
+            ).fetchone()
+            if state:
+                return False
+            cur=db.execute("""INSERT INTO forecast_events
                 (forecast_id,event_type,occurred_at,details_json)
                 VALUES(?,'SIGNAL_CANCELLED',?,?)""",
                 (int(forecast_id),time.time(),json.dumps({"reason":reason},allow_nan=False)))
