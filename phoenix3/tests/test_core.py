@@ -52,7 +52,7 @@ def test_labels_enter_next_candle_open_and_settle_expiry_close():
     assert returns.iloc[0] == pytest.approx(1.8 / 2.0 - 1.0)
     assert labels.iloc[0] == -1
     assert labels.iloc[1] == 1
-    assert labels.iloc[2] == -1
+    assert labels.iloc[2] == 0
     assert np.isnan(labels.iloc[3])
 
 
