@@ -235,6 +235,7 @@ def _walk_forward_candidate_score(X, y, folds, model_factory, instability_penalt
     result["mean_brier_score"] = float(np.mean(
         (all_probs - np.eye(3)[all_labels]) ** 2
     ))
+    result["fold_rows"] = [int(len(labels)) for labels in fold_labels]
     return result
 
 
@@ -651,6 +652,7 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
             "selection_mean_log_loss": walk["mean_log_loss"],
             "selection_log_loss_std": walk["std_log_loss"],
             "selection_fold_log_losses": walk["fold_log_losses"],
+            "selection_fold_rows": walk["fold_rows"],
             "selection_brier_score": walk["mean_brier_score"],
             "selection_rows": int(len(tournament_rows)),
             "walk_forward_folds": int(len(tournament_folds)),
