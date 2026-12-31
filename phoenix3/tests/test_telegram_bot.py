@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 import pandas as pd
 
 from phoenix3.telegram_bot import PhoenixTelegramBot
+from phoenix3.itick_collector import _metric_snapshot
 
 
 class FakeCollector:
@@ -108,3 +109,17 @@ def test_forecast_settles_from_entry_open_to_expiry_bar_close(tmp_path):
 def test_transport_loggers_are_disabled_to_protect_telegram_token():
     assert logging.getLogger("httpx").disabled is True
     assert logging.getLogger("httpcore").disabled is True
+
+
+
+def test_metric_snapshot_preserves_separate_validation_tracks():
+    metrics = {
+        "rows": 100, "signals": 25, "coverage_pct": 25.0,
+        "accuracy_pct_excluding_ties": 54.0, "wins": 27, "losses": 23,
+        "brier_score": 0.19, "internal_debug": "must not leak",
+    }
+    snapshot = _metric_snapshot(metrics)
+    assert snapshot["rows"] == 100
+    assert snapshot["signals"] == 25
+    assert snapshot["accuracy_pct_excluding_ties"] == 54.0
+    assert "internal_debug" not in snapshot
