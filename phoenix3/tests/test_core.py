@@ -105,8 +105,8 @@ def test_metrics_use_binary_trade_direction_and_ties_as_zero_pnl():
 
 
 def test_purged_partitions_lock_newest_calendar_month():
-    idx = pd.date_range("2025-01-01", periods=2000, freq="15min", tz="UTC")
-    p = purged_partitions(2000, 8, idx)
+    idx = pd.date_range("2025-01-01", periods=6000, freq="15min", tz="UTC")
+    p = purged_partitions(6000, 8, idx)
     assert p["train"][-1] < p["calibration"][0]
     assert p["calibration"][-1] < p["selection"][0]
     assert p["selection"][-1] < p["test"][0]
