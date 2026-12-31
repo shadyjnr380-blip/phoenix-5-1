@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import sqlite3
 from contextlib import contextmanager
@@ -12,14 +13,14 @@ import pandas as pd
 
 FEED_ID = "BIQUOTE_MID_V1"
 PAIR = "EURUSD"
-INTERVAL = "15m"
+M15_INTERVAL = "15m"
+M1_INTERVAL = "1m"
 API_URL = "https://biquote.io/api/EURUSD/ohlc"
 
 
-def parse_biquote_m15(payload: dict) -> pd.DataFrame:
-    """Parse closed, non-backfilled EURUSD M15 mid-price bars."""
-    if payload.get("symbol") != PAIR or payload.get("interval") != INTERVAL:
-        raise ValueError("Biquote response must be EURUSD / 15m")
+def _parse_bars(payload: dict, interval: str, timestamp_shift_minutes: int) -> pd.DataFrame:
+    if payload.get("symbol") != PAIR or payload.get("interval") != interval:
+        raise ValueError(f"Biquote response must be EURUSD / {interval}")
     bars = payload.get("bars")
     if not isinstance(bars, list):
         raise ValueError("Biquote response is missing its bars list")
@@ -28,7 +29,9 @@ def parse_biquote_m15(payload: dict) -> pd.DataFrame:
         if bar.get("isOpen", False) or bar.get("backfilled", False):
             continue
         opened = pd.to_datetime(bar.get("openTime"), utc=True, errors="coerce")
-        if pd.isna(opened) or opened.minute % 15 or opened.second or opened.microsecond:
+        if pd.isna(opened) or opened.second or opened.microsecond:
+            continue
+        if interval == "15m" and opened.minute % 15:
             continue
         values = {}
         for key in ("open", "high", "low", "close"):
@@ -47,48 +50,48 @@ def parse_biquote_m15(payload: dict) -> pd.DataFrame:
             tick_volume = float(tick_volume) if tick_volume is not None else np.nan
         except (TypeError, ValueError):
             tick_volume = np.nan
-        rows.append({
-            "timestamp": opened + pd.Timedelta(minutes=15),
-            **values,
-            "volume": tick_volume,
-        })
+        rows.append({"timestamp": opened + pd.Timedelta(minutes=timestamp_shift_minutes),
+                     **values, "volume": tick_volume})
     if not rows:
-        return pd.DataFrame(columns=["open", "high", "low", "close", "volume"],
+        return pd.DataFrame(columns=["open","high","low","close","volume"],
                             index=pd.DatetimeIndex([], tz="UTC", name="timestamp"))
     frame = pd.DataFrame(rows).set_index("timestamp").sort_index()
     return frame[~frame.index.duplicated(keep="last")]
 
 
+def parse_biquote_m15(payload: dict) -> pd.DataFrame:
+    """Completed M15 bars indexed by UTC bar-close time."""
+    return _parse_bars(payload, M15_INTERVAL, 15)
+
+
+def parse_biquote_m1(payload: dict) -> pd.DataFrame:
+    """Completed M1 bars indexed by UTC bar-open time for execution labels."""
+    return _parse_bars(payload, M1_INTERVAL, 0)
+
+
 SCHEMA = """
-CREATE TABLE IF NOT EXISTS candles (
-    feed_id TEXT NOT NULL,
-    pair TEXT NOT NULL,
-    open_time TEXT NOT NULL,
-    close_time TEXT NOT NULL,
-    open REAL NOT NULL,
-    high REAL NOT NULL,
-    low REAL NOT NULL,
-    close REAL NOT NULL,
-    tick_volume REAL,
-    PRIMARY KEY(feed_id, pair, open_time)
+CREATE TABLE IF NOT EXISTS candles_m15 (
+ feed_id TEXT NOT NULL, pair TEXT NOT NULL, open_time TEXT NOT NULL, close_time TEXT NOT NULL,
+ open REAL NOT NULL, high REAL NOT NULL, low REAL NOT NULL, close REAL NOT NULL, tick_volume REAL,
+ PRIMARY KEY(feed_id,pair,open_time)
 );
-CREATE INDEX IF NOT EXISTS idx_candles_close ON candles(feed_id, pair, close_time);
+CREATE INDEX IF NOT EXISTS idx_candles_m15_close ON candles_m15(feed_id,pair,close_time);
+CREATE TABLE IF NOT EXISTS execution_m1 (
+ feed_id TEXT NOT NULL, pair TEXT NOT NULL, open_time TEXT NOT NULL,
+ open REAL NOT NULL, high REAL NOT NULL, low REAL NOT NULL, close REAL NOT NULL, tick_volume REAL,
+ PRIMARY KEY(feed_id,pair,open_time)
+);
+CREATE INDEX IF NOT EXISTS idx_execution_m1_open ON execution_m1(feed_id,pair,open_time);
 CREATE TABLE IF NOT EXISTS collection_health (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    checked_at TEXT NOT NULL,
-    feed_id TEXT NOT NULL,
-    status TEXT NOT NULL,
-    bars_received INTEGER NOT NULL,
-    bars_inserted INTEGER NOT NULL,
-    latest_close_time TEXT,
-    age_seconds REAL,
-    details TEXT NOT NULL
+ id INTEGER PRIMARY KEY AUTOINCREMENT, checked_at TEXT NOT NULL, feed_id TEXT NOT NULL,
+ status TEXT NOT NULL, bars_received INTEGER NOT NULL, bars_inserted INTEGER NOT NULL,
+ latest_close_time TEXT, age_seconds REAL, details TEXT NOT NULL
 );
 """
 
 
 class BiquoteM15Collector:
-    """Idempotent collector. The database path must be on persistent storage."""
+    """Collect M15 features and M1 scheduled-entry/expiry prices."""
 
     def __init__(self, db_path="phoenix_biquote.sqlite3", timeout=20):
         self.db_path = Path(db_path)
@@ -116,35 +119,62 @@ class BiquoteM15Collector:
             for close_time, row in frame.iterrows():
                 open_time = close_time - pd.Timedelta(minutes=15)
                 cur = db.execute(
-                    """INSERT OR IGNORE INTO candles
+                    """INSERT OR IGNORE INTO candles_m15
                     (feed_id,pair,open_time,close_time,open,high,low,close,tick_volume)
                     VALUES(?,?,?,?,?,?,?,?,?)""",
-                    (FEED_ID, PAIR, open_time.isoformat(), close_time.isoformat(),
-                     float(row.open), float(row.high), float(row.low), float(row.close),
-                     None if pd.isna(row.volume) else float(row.volume))
-                )
+                    (FEED_ID,PAIR,open_time.isoformat(),close_time.isoformat(),
+                     float(row.open),float(row.high),float(row.low),float(row.close),
+                     None if pd.isna(row.volume) else float(row.volume)))
+                inserted += cur.rowcount
+        return inserted
+
+    def store_m1(self, frame: pd.DataFrame) -> int:
+        inserted = 0
+        with self.connect() as db:
+            for open_time, row in frame.iterrows():
+                cur = db.execute(
+                    """INSERT OR IGNORE INTO execution_m1
+                    (feed_id,pair,open_time,open,high,low,close,tick_volume)
+                    VALUES(?,?,?,?,?,?,?,?)""",
+                    (FEED_ID,PAIR,open_time.isoformat(),float(row.open),float(row.high),
+                     float(row.low),float(row.close),None if pd.isna(row.volume) else float(row.volume)))
                 inserted += cur.rowcount
         return inserted
 
     def load(self, limit=None) -> pd.DataFrame:
         if limit is not None and int(limit) < 1:
             raise ValueError("limit must be a positive integer")
-        query = """SELECT close_time,open,high,low,close,tick_volume
-                   FROM candles WHERE feed_id=? AND pair=? ORDER BY close_time"""
-        params = [FEED_ID, PAIR]
+        query = "SELECT close_time,open,high,low,close,tick_volume FROM candles_m15 WHERE feed_id=? AND pair=? ORDER BY close_time"
+        params = [FEED_ID,PAIR]
         if limit is not None:
-            query = """SELECT close_time,open,high,low,close,tick_volume
-                       FROM candles WHERE feed_id=? AND pair=?
-                       ORDER BY close_time DESC LIMIT ?"""
+            query = "SELECT close_time,open,high,low,close,tick_volume FROM candles_m15 WHERE feed_id=? AND pair=? ORDER BY close_time DESC LIMIT ?"
             params.append(int(limit))
         with self.connect() as db:
-            rows = db.execute(query, params).fetchall()
+            rows = db.execute(query,params).fetchall()
         rows.reverse()
         if not rows:
             return pd.DataFrame(columns=["open","high","low","close","volume"],
-                                index=pd.DatetimeIndex([], tz="UTC", name="timestamp"))
-        frame = pd.DataFrame(rows, columns=["timestamp","open","high","low","close","volume"])
-        frame["timestamp"] = pd.to_datetime(frame["timestamp"], utc=True)
+                                index=pd.DatetimeIndex([],tz="UTC",name="timestamp"))
+        frame = pd.DataFrame(rows,columns=["timestamp","open","high","low","close","volume"])
+        frame["timestamp"] = pd.to_datetime(frame["timestamp"],utc=True)
+        return frame.set_index("timestamp").sort_index()
+
+    def load_m1(self, limit=None) -> pd.DataFrame:
+        if limit is not None and int(limit) < 1:
+            raise ValueError("limit must be a positive integer")
+        query = "SELECT open_time,open,high,low,close,tick_volume FROM execution_m1 WHERE feed_id=? AND pair=? ORDER BY open_time"
+        params = [FEED_ID,PAIR]
+        if limit is not None:
+            query = "SELECT open_time,open,high,low,close,tick_volume FROM execution_m1 WHERE feed_id=? AND pair=? ORDER BY open_time DESC LIMIT ?"
+            params.append(int(limit))
+        with self.connect() as db:
+            rows = db.execute(query,params).fetchall()
+        rows.reverse()
+        if not rows:
+            return pd.DataFrame(columns=["open","high","low","close","volume"],
+                                index=pd.DatetimeIndex([],tz="UTC",name="timestamp"))
+        frame = pd.DataFrame(rows,columns=["timestamp","open","high","low","close","volume"])
+        frame["timestamp"] = pd.to_datetime(frame["timestamp"],utc=True)
         return frame.set_index("timestamp").sort_index()
 
     def record_health(self, status, received, inserted, latest_close, age, details):
@@ -153,10 +183,9 @@ class BiquoteM15Collector:
                 """INSERT INTO collection_health
                 (checked_at,feed_id,status,bars_received,bars_inserted,latest_close_time,age_seconds,details)
                 VALUES(?,?,?,?,?,?,?,?)""",
-                (datetime.now(timezone.utc).isoformat(), FEED_ID, status, int(received),
-                 int(inserted), latest_close.isoformat() if latest_close is not None else None,
-                 float(age) if age is not None else None, json.dumps(details, allow_nan=False))
-            )
+                (datetime.now(timezone.utc).isoformat(),FEED_ID,status,int(received),int(inserted),
+                 latest_close.isoformat() if latest_close is not None else None,
+                 float(age) if age is not None else None,json.dumps(details,allow_nan=False)))
 
     async def collect_once(self, client=None, now=None):
         now = now or datetime.now(timezone.utc)
@@ -164,23 +193,53 @@ class BiquoteM15Collector:
         if owns_client:
             client = httpx.AsyncClient(timeout=self.timeout)
         try:
-            response = await client.get(API_URL, params={"interval": INTERVAL, "limit": 192})
-            response.raise_for_status()
-            frame = parse_biquote_m15(response.json())
-            inserted = self.store(frame)
-            latest = frame.index[-1] if not frame.empty else None
-            age = (now - latest.to_pydatetime()).total_seconds() if latest is not None else None
-            status = "healthy" if age is not None and 0 <= age <= 1200 else "stale"
-            details = {"pair": PAIR, "interval": INTERVAL, "price_basis": "mid",
-                       "backfilled_excluded": True, "feed_id": FEED_ID}
-            self.record_health(status, len(frame), inserted, latest, age, details)
-            return {"status": status, "received": len(frame), "inserted": inserted,
-                    "latest_close_time": latest.isoformat() if latest is not None else None,
-                    "age_seconds": age, "feed_id": FEED_ID}
+            r15 = await client.get(API_URL,params={"interval":M15_INTERVAL,"limit":192})
+            r15.raise_for_status()
+            r1 = await client.get(API_URL,params={"interval":M1_INTERVAL,"limit":300})
+            r1.raise_for_status()
+            m15 = parse_biquote_m15(r15.json())
+            m1 = parse_biquote_m1(r1.json())
+            inserted15, inserted1 = self.store(m15), self.store_m1(m1)
+            latest15 = m15.index[-1] if not m15.empty else None
+            latest1_close = m1.index[-1] + pd.Timedelta(minutes=1) if not m1.empty else None
+            age15 = (now-latest15.to_pydatetime()).total_seconds() if latest15 is not None else None
+            age1 = (now-latest1_close.to_pydatetime()).total_seconds() if latest1_close is not None else None
+            healthy = (age15 is not None and 0 <= age15 <= 1200 and
+                       age1 is not None and 0 <= age1 <= 180)
+            status = "healthy" if healthy else "stale"
+            details = {"pair":PAIR,"feed_id":FEED_ID,"price_basis":"mid",
+                       "m15_received":len(m15),"m15_inserted":inserted15,
+                       "m1_received":len(m1),"m1_inserted":inserted1,
+                       "m1_latest_close_age_seconds":age1,"backfilled_excluded":True}
+            self.record_health(status,len(m15)+len(m1),inserted15+inserted1,latest15,age15,details)
+            return {"status":status,"feed_id":FEED_ID,
+                    "m15_received":len(m15),"m15_inserted":inserted15,
+                    "m1_received":len(m1),"m1_inserted":inserted1,
+                    "latest_m15_close_time":latest15.isoformat() if latest15 is not None else None,
+                    "latest_m1_close_time":latest1_close.isoformat() if latest1_close is not None else None,
+                    "m15_age_seconds":age15,"m1_age_seconds":age1}
         except Exception as exc:
-            self.record_health("error", 0, 0, None, None,
-                               {"error_type": type(exc).__name__, "error": str(exc)})
+            self.record_health("error",0,0,None,None,
+                               {"error_type":type(exc).__name__,"error":str(exc)})
             raise
         finally:
             if owns_client:
                 await client.aclose()
+
+    async def run_forever(self, interval_seconds=60, stop_event=None):
+        if interval_seconds < 15:
+            raise ValueError("Collector interval must be at least 15 seconds")
+        while stop_event is None or not stop_event.is_set():
+            try:
+                await self.collect_once()
+            except Exception:
+                pass
+            if stop_event is not None and stop_event.is_set():
+                break
+            if stop_event is None:
+                await asyncio.sleep(interval_seconds)
+            else:
+                try:
+                    await asyncio.wait_for(stop_event.wait(),timeout=interval_seconds)
+                except asyncio.TimeoutError:
+                    pass

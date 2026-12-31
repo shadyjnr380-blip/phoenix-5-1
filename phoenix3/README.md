@@ -55,3 +55,6 @@ Run a collection pass from an always-on worker:
     print(asyncio.run(collector.collect_once()))
 
 The collector is idempotent; repeated passes do not duplicate candles. The SQLite file must be on persistent storage. A free ephemeral web-service filesystem is not sufficient for continuous learning. The Biquote M15 history is a rolling 192-bar window, not a long historical archive. A feed-specific model must be trained and validated on this exact feed before it is used; Dukascopy BID models are rejected when the expected feed identity does not match.
+
+    
+The collector captures both M15 feature candles and M1 execution candles for the 60-second scheduled entry and 15-minute settlement. Use collector.load() for M15 features and collector.load_m1() for M1 execution prices. The worker can run collector.run_forever(interval_seconds=60) on an always-on host.

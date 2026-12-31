@@ -144,3 +144,11 @@ Last updated: 2026-12-31
 - Walk-forward split purging was increased to two M15 bars to cover the 16-minute signal-to-settlement horizon.
 - Added tests proving exact entry/expiry prices, missing-minute rejection, and fixed timing contract.
 - This corrects a material mismatch in the earlier research-label convention. Previous M15 next-open label results, if any, must not be used as evidence for the 60-second scheduled-entry strategy.
+
+    
+## Dual-timeframe collection — 2026-12-31
+- Extended the Biquote collector to persist both completed M15 feature candles and completed M1 execution candles with exact UTC timestamps and a shared feed identity.
+- M15 bars are indexed at close time; M1 bars retain open time. This matches the 60-second entry and 15-minute settlement label contract.
+- Added a continuous polling loop with health logging and retry-on-next-cycle behaviour, plus separate M15/M1 load methods.
+- Added tests for M1 parser semantics, idempotent M1 storage, and joint M15/M1 collection.
+- Collection is not deployed; it requires an always-on worker and persistent disk. Feed equivalence to Pocket Option remains unverified.

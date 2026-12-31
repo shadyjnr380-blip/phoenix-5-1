@@ -278,20 +278,26 @@ def test_biquote_collector_marks_fresh_data_healthy(tmp_path):
     import asyncio
     import httpx
     from phoenix3.biquote_collector import BiquoteM15Collector
-    payload = {
-        "symbol":"EURUSD","interval":"15m",
-        "bars":[{"openTime":"2026-12-31T10:00:00Z","open":1.1,"high":1.2,"low":1.0,"close":1.15,"tickVolume":120,"isOpen":False}]
+    payloads = {
+        "15m": {"symbol":"EURUSD","interval":"15m","bars":[
+            {"openTime":"2026-12-31T10:00:00Z","open":1.1,"high":1.2,"low":1.0,"close":1.15,"tickVolume":120,"isOpen":False}
+        ]},
+        "1m": {"symbol":"EURUSD","interval":"1m","bars":[
+            {"openTime":"2026-12-31T10:14:00Z","open":1.1,"high":1.2,"low":1.0,"close":1.15,"tickVolume":12,"isOpen":False}
+        ]}
     }
     async def handler(request):
-        return httpx.Response(200, json=payload)
+        return httpx.Response(200, json=payloads[request.url.params["interval"]])
     async def run():
         collector = BiquoteM15Collector(tmp_path / "feed.sqlite3")
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
             return await collector.collect_once(client, now=pd.Timestamp("2026-12-31T10:16:00Z").to_pydatetime())
     result = asyncio.run(run())
     assert result["status"] == "healthy"
-    assert result["received"] == 1
-    assert result["inserted"] == 1
+    assert result["m15_received"] == 1
+    assert result["m15_inserted"] == 1
+    assert result["m1_received"] == 1
+    assert result["m1_inserted"] == 1
 
 
 def test_scheduled_labels_use_exact_60_second_entry_and_15_minute_expiry():
@@ -338,3 +344,32 @@ def test_scheduled_labels_reject_different_timing_contract():
     }, index=m1_index)
     with pytest.raises(ValueError, match="fixed to 60-second"):
         make_scheduled_labels(m15, m1, entry_lead_seconds=30)
+
+
+def test_biquote_m1_parser_preserves_bar_open_time():
+    from phoenix3.biquote_collector import parse_biquote_m1
+    payload = {
+        "symbol":"EURUSD","interval":"1m",
+        "bars":[
+            {"openTime":"2026-12-31T10:14:00Z","open":1.1,"high":1.2,"low":1.0,"close":1.15,"tickVolume":12,"isOpen":False},
+            {"openTime":"2026-12-31T10:15:00Z","open":1.1,"high":1.2,"low":1.0,"close":1.15,"tickVolume":12,"isOpen":True},
+            {"openTime":"2026-12-31T10:13:00Z","open":1.1,"high":1.2,"low":1.0,"close":1.15,"tickVolume":12,"backfilled":True}
+        ]
+    }
+    frame = parse_biquote_m1(payload)
+    assert len(frame) == 1
+    assert frame.index[0] == pd.Timestamp("2026-12-31T10:14:00Z")
+
+
+def test_biquote_collector_stores_m1_execution_bars_idempotently(tmp_path):
+    from phoenix3.biquote_collector import BiquoteM15Collector, parse_biquote_m1
+    payload = {"symbol":"EURUSD","interval":"1m","bars":[
+        {"openTime":"2026-12-31T10:14:00Z","open":1.1,"high":1.2,"low":1.0,"close":1.15,"tickVolume":12,"isOpen":False}
+    ]}
+    frame = parse_biquote_m1(payload)
+    store = BiquoteM15Collector(tmp_path / "feed.sqlite3")
+    assert store.store_m1(frame) == 1
+    assert store.store_m1(frame) == 0
+    loaded = store.load_m1()
+    assert len(loaded) == 1
+    assert loaded.index[0] == pd.Timestamp("2026-12-31T10:14:00Z")
