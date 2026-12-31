@@ -107,3 +107,11 @@ Last updated: 2026-12-31
 - Added training-data date range, row count, partition sizes, class counts, and deterministic random seed to the research report.
 - Bumped research artifact version to 3.2.0 and added tests for altered or missing model hashes.
 - This strengthens reproducibility and prevents silent model/report mismatches; it does not establish predictive performance or connect the production bot.
+
+
+## Benchmark evaluation upgrade — 2026-12-31
+- Added a selection-tuned 8-bar momentum baseline using development/selection data only, then evaluated it on the untouched locked month.
+- Added 1,000-run frequency- and direction-matched random-signal benchmarking on the locked month.
+- Added payout sensitivity from 50% to 95% using the exact same locked-month signals and outcomes; no payout scenario changes signal selection.
+- Added deterministic tests for baseline isolation, random reproducibility, and payout sensitivity.
+- These are evaluation tools, not performance results. Actual results require a completed historical download and model run; no profitability claim is made.

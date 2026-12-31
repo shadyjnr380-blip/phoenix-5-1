@@ -12,6 +12,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 from .features import FEATURES
 from .validation import purged_partitions, wilson
+from .benchmarks import payout_sensitivity, frequency_matched_random, momentum_baseline
 
 CLASSES = np.array([-1, 0, 1])  # SELL, WAIT/neutral, BUY
 
@@ -255,6 +256,12 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
         "test_end": str(data.index[te[-1]]),
         "test_used_for_training_or_selection": False,
         "test": _metrics(returns[te], y[te], test_probs, decision, payout),
+        "payout_sensitivity": payout_sensitivity(returns[te], decision),
+        "frequency_matched_random_baseline": frequency_matched_random(returns[te], decision, payout),
+        "momentum_baseline": momentum_baseline(
+            data["ret8"].to_numpy()[se], returns[se],
+            data["ret8"].to_numpy()[te], returns[te], payout
+        ),
         "warning": "Feed-specific research only; excludes broker spread, execution delay and slippage unless present in source data. Not a guarantee."
     }
     out = Path(output_dir)

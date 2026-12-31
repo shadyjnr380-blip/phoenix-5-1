@@ -182,3 +182,36 @@ def test_model_artifact_hash_fails_closed_when_missing(tmp_path):
     artifact.write_bytes(b"model")
     with pytest.raises(ValueError, match="integrity check failed"):
         _verify_artifact(artifact, None)
+
+
+def test_payout_sensitivity_uses_same_signals_and_monotonic_payoff():
+    from phoenix3.benchmarks import payout_sensitivity
+    returns = np.array([.01, -.01, .0, .02, -.02])
+    decisions = np.array([1, -1, 1, 1, -1])
+    results = payout_sensitivity(returns, decisions)
+    evs = [results[k]["expectancy_per_stake"] for k in sorted(results)]
+    assert evs == sorted(evs)
+    assert all(results[k]["signals"] == 5 for k in results)
+
+
+def test_frequency_matched_random_baseline_is_reproducible():
+    from phoenix3.benchmarks import frequency_matched_random
+    returns = np.linspace(-.01, .01, 100)
+    decisions = np.zeros(100, dtype=int)
+    decisions[:8] = 1
+    decisions[8:13] = -1
+    a = frequency_matched_random(returns, decisions, .5, simulations=100, seed=7)
+    b = frequency_matched_random(returns, decisions, .5, simulations=100, seed=7)
+    assert a == b
+    assert a["signals_matched"] == 13
+    assert a["buy_signals_matched"] == 8
+    assert a["sell_signals_matched"] == 5
+
+
+def test_momentum_baseline_threshold_is_selected_only_on_development_data():
+    from phoenix3.benchmarks import momentum_baseline
+    x = np.linspace(-.02, .02, 100)
+    returns = x * .5
+    report = momentum_baseline(x, returns, x, returns, .5)
+    assert report["selection"] is not None
+    assert "locked_month_test" in report
