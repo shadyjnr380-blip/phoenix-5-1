@@ -29,7 +29,7 @@ jobs:
           cache: pip
       - name: Install isolated PHOENIX 3 dependencies
         run: |
-          pip install -r phoenix3/requirements.txt dukascopy-python
+          pip install -r phoenix3/requirements.txt dukascopy-python pytest
       - name: Preflight research tests
         run: |
           python -m compileall -q phoenix3
