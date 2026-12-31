@@ -205,6 +205,10 @@ class ItickCollector:
                 if earliest is None:
                     log.warning("iTick historical pagination returned no bars; stopping safely")
                     break
+                if earliest >= cursor:
+                    raise RuntimeError(
+                        "iTick ignored the historical end-time cursor; refusing to loop over duplicate latest bars"
+                    )
                 cursor = earliest - 60_000  # Move back one full minute; API rounds et to minute boundaries.
                 if pd.to_datetime(earliest, unit="ms", utc=True).to_pydatetime() <= target:
                     break
