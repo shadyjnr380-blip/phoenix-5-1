@@ -6,6 +6,7 @@ import os
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from contextlib import contextmanager
 
 import httpx
 import numpy as np
@@ -40,10 +41,18 @@ class ItickCollector:
                 completed INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL
             )""")
 
+    @contextmanager
     def connect(self):
         db = sqlite3.connect(self.db_path, timeout=30)
-        db.execute("PRAGMA journal_mode=WAL")
-        return db
+        try:
+            db.execute("PRAGMA journal_mode=WAL")
+            yield db
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+        finally:
+            db.close()
 
     async def _throttle(self):
         loop = asyncio.get_running_loop()
