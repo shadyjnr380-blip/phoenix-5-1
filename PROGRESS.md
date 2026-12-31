@@ -121,3 +121,11 @@ Last updated: 2026-12-31
 - Added multiclass log loss, 10-bin expected calibration error, and confidence-bin counts/accuracy to locked-month metrics.
 - Added low/medium/high realized-volatility regime metrics on the untouched test month.
 - These diagnostics help expose overconfidence and regime concentration; they do not prove the model has an edge.
+
+
+## Feed-consistent collection foundation — 2026-12-31
+- Added a read-only EUR/USD M15 Biquote collector with UTC bar-close timestamps, closed-bar-only filtering, backfilled-bar exclusion, idempotent SQLite storage, and collection health records.
+- Added parser/storage tests and explicit feed identity BIQUOTE_MID_V1.
+- Inference now requires the caller to provide the expected feed identity; model/report/feed mismatches fail closed.
+- The collector is not yet deployed or continuously running. The SQLite database must be hosted on persistent storage. Biquote M15 history is a rolling 192-bar window, so the collector must accumulate a long same-feed history before a credible Biquote-trained model can be validated.
+- Biquote mid-price data is still not proven equal to Pocket Option executable prices. No live trading or production model connection is enabled.

@@ -312,7 +312,7 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
     return report
 
 
-def predict_latest(pair: str, candles: pd.DataFrame, model_dir="models_phoenix3"):
+def predict_latest(pair: str, candles: pd.DataFrame, model_dir="models_phoenix3", expected_feed_type=None):
     """Return a calibrated shadow signal. WAIT when no validated threshold exists."""
     from joblib import load
     from .features import make_features
@@ -324,6 +324,8 @@ def predict_latest(pair: str, candles: pd.DataFrame, model_dir="models_phoenix3"
     report = json.loads((root / f"{pair}_report.json").read_text())
     if report.get("pair") != pair or report.get("expiry_bars") != 1:
         raise ValueError("Model report does not match EURUSD / 15-minute scope")
+    if not expected_feed_type or report.get("feed_type") != expected_feed_type:
+        raise ValueError("Model/feed identity mismatch; inference is blocked until exact feed provenance matches")
     f = make_features(candles).dropna(subset=FEATURES)
     if f.empty:
         raise ValueError("No complete feature row available")

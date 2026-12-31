@@ -40,3 +40,18 @@ python -m phoenix3.train_duka --pairs EURUSD --days 365 --expiry-bars 1
 The current research prototype contains logistic regression, ExtraTrees and histogram gradient boosting candidates; EMA/RSI/ATR/price-action features; and separate chronological partitions. Deterministic execution/label tests currently pass, but no trading-performance backtest has been run. Training defaults to a 50% research payout assumption, clearly identified as unverified; there is no scheduled automatic retraining. See the repository `PROGRESS.md` for the exact status.
 
 All results are feed-specific. No model can promise 100% accuracy or guaranteed profits.
+
+
+## Feed-consistent paper-data collector
+
+The Biquote collector stores EUR/USD M15 closed bars with a separate feed identity, BIQUOTE_MID_V1. It excludes the currently forming candle and bars marked as backfilled, because backfilled bars may use a different price basis. It stores mid-price OHLC and tick counts in SQLite and uses bar-close timestamps for the research engine.
+
+Run a collection pass from an always-on worker:
+
+    import asyncio
+    from phoenix3.biquote_collector import BiquoteM15Collector
+
+    collector = BiquoteM15Collector("/persistent/path/phoenix_biquote.sqlite3")
+    print(asyncio.run(collector.collect_once()))
+
+The collector is idempotent; repeated passes do not duplicate candles. The SQLite file must be on persistent storage. A free ephemeral web-service filesystem is not sufficient for continuous learning. The Biquote M15 history is a rolling 192-bar window, not a long historical archive. A feed-specific model must be trained and validated on this exact feed before it is used; Dukascopy BID models are rejected when the expected feed identity does not match.

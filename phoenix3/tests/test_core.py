@@ -226,3 +226,41 @@ def test_metrics_include_log_loss_and_calibration_diagnostics():
     assert metrics["log_loss"] > 0
     assert 0 <= metrics["expected_calibration_error_10bin"] <= 1
     assert isinstance(metrics["calibration_bins"], list)
+
+
+def test_biquote_parser_keeps_only_closed_non_backfilled_mid_bars():
+    from phoenix3.biquote_collector import parse_biquote_m15, FEED_ID
+    payload = {
+        "symbol": "EURUSD", "interval": "15m",
+        "bars": [
+            {"openTime":"2026-12-31T10:00:00Z","open":1.1,"high":1.2,"low":1.0,"close":1.15,"tickVolume":120,"isOpen":False},
+            {"openTime":"2026-12-31T10:15:00Z","open":1.1,"high":1.2,"low":1.0,"close":1.15,"tickVolume":120,"isOpen":True},
+            {"openTime":"2026-12-31T09:45:00Z","open":1.1,"high":1.2,"low":1.0,"close":1.15,"tickVolume":120,"backfilled":True},
+        ]
+    }
+    frame = parse_biquote_m15(payload)
+    assert len(frame) == 1
+    assert frame.index[0] == pd.Timestamp("2026-12-31T10:15:00Z")
+    assert frame.iloc[0]["volume"] == 120
+    assert FEED_ID == "BIQUOTE_MID_V1"
+
+
+def test_biquote_parser_rejects_wrong_pair_or_timeframe():
+    from phoenix3.biquote_collector import parse_biquote_m15
+    with pytest.raises(ValueError, match="EURUSD / 15m"):
+        parse_biquote_m15({"symbol":"GBPUSD","interval":"15m","bars":[]})
+
+
+def test_biquote_collector_storage_is_idempotent(tmp_path):
+    from phoenix3.biquote_collector import BiquoteM15Collector, parse_biquote_m15
+    payload = {
+        "symbol":"EURUSD","interval":"15m",
+        "bars":[{"openTime":"2026-12-31T10:00:00Z","open":1.1,"high":1.2,"low":1.0,"close":1.15,"tickVolume":120,"isOpen":False}]
+    }
+    frame = parse_biquote_m15(payload)
+    store = BiquoteM15Collector(tmp_path / "feed.sqlite3")
+    assert store.store(frame) == 1
+    assert store.store(frame) == 0
+    loaded = store.load()
+    assert len(loaded) == 1
+    assert loaded.index[0] == pd.Timestamp("2026-12-31T10:15:00Z")
