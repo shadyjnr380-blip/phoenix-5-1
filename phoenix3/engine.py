@@ -696,6 +696,87 @@ def _specialist_tournament(data, y, returns, tr, ca, se, te, payout, seed=4103):
         "specialists": scorecard
     }
 
+def _feature_quality_diagnostics(data, train_rows, correlation_limit=0.97, max_pairs=25):
+    """Report weak/redundant features using training rows only."""
+    x = data.iloc[np.asarray(train_rows, dtype=int)]
+    rows = []
+    for name in x.columns:
+        values = pd.to_numeric(x[name], errors="coerce")
+        finite = values.dropna()
+        rows.append({
+            "feature": str(name),
+            "missing_pct_train": float(100 * values.isna().mean()),
+            "unique_values_train": int(finite.nunique()),
+            "std_train": float(finite.std()) if len(finite) > 1 else 0.0,
+        })
+    corr = x.corr(method="spearman").abs()
+    pairs = []
+    names = list(corr.columns)
+    for i, left in enumerate(names):
+        for right in names[i + 1:]:
+            value = corr.loc[left, right]
+            if pd.notna(value) and float(value) >= correlation_limit:
+                pairs.append({"feature_a": str(left), "feature_b": str(right),
+                              "absolute_spearman_correlation": float(value)})
+    pairs.sort(key=lambda item: item["absolute_spearman_correlation"], reverse=True)
+    return {
+        "scope": "training_partition_only",
+        "feature_count": int(len(x.columns)),
+        "features": rows,
+        "high_correlation_pairs": pairs[:max_pairs],
+        "correlation_limit": float(correlation_limit),
+        "note": "Diagnostics only; no feature is automatically removed."
+    }
+
+
+def _hard_negative_diagnostics(y, probabilities, timestamps=None, top_n=12):
+    """Find confident directional errors on a development-only review slice."""
+    truth = np.asarray(y, dtype=int)
+    probs = np.asarray(probabilities, dtype=float)
+    if truth.ndim != 1 or probs.shape != (len(truth), 3):
+        raise ValueError("Hard-negative inputs must be aligned N labels and N x 3 probabilities")
+    if not np.isfinite(probs).all() or (probs < 0).any() or not np.isin(truth, CLASSES).all():
+        raise ValueError("Hard-negative inputs contain invalid labels or probabilities")
+    probs = probs / probs.sum(axis=1, keepdims=True)
+    predicted = np.where(probs[:, 2] >= probs[:, 0], 1, -1)
+    confidence = np.maximum(probs[:, 0], probs[:, 2])
+    wrong = (predicted != truth) & (truth != 0)
+    # Neutral outcomes are also difficult for a directional policy, but are
+    # counted separately rather than incorrectly labelled as directional losses.
+    neutral_false_positives = truth == 0
+    hard = wrong & (confidence >= 0.60)
+    bins = {}
+    for label, low, high in (("0.50-0.60", .50, .60), ("0.60-0.70", .60, .70),
+                             ("0.70-0.80", .70, .80), ("0.80-1.00", .80, 1.01)):
+        mask = wrong & (confidence >= low) & (confidence < high)
+        bins[label] = int(mask.sum())
+    examples = []
+    order = np.flatnonzero(hard)
+    order = order[np.argsort(-confidence[order], kind="stable")][:max(0, int(top_n))]
+    for i in order:
+        examples.append({
+            "row": int(i),
+            "timestamp": str(timestamps[i]) if timestamps is not None else None,
+            "actual_class": int(truth[i]),
+            "predicted_direction": "BUY" if predicted[i] == 1 else "SELL",
+            "directional_confidence": float(confidence[i]),
+            "p_sell": float(probs[i, 0]),
+            "p_wait": float(probs[i, 1]),
+            "p_buy": float(probs[i, 2])
+        })
+    return {
+        "scope": "development_policy_selection_slice_only",
+        "rows_reviewed": int(len(truth)),
+        "directional_errors": int(wrong.sum()),
+        "high_confidence_directional_errors_at_least_60pct": int(hard.sum()),
+        "neutral_outcomes_with_directional_prediction": int(neutral_false_positives.sum()),
+        "high_confidence_errors_by_confidence_band": bins,
+        "examples": examples,
+        "training_reweighting_applied": False,
+        "note": "Review evidence only. These rows are not fed back into fitting or threshold tuning."
+    }
+
+
 def _validated_side_metrics(returns, y, probabilities, decisions, side_code, payout):
     """Validate one qualified direction on the untouched locked test only."""
     decisions = np.asarray(decisions, dtype=int)
@@ -955,6 +1036,28 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
         report["trend_regime_metrics"][regime] = _metrics(
             returns[te][mask], y[te][mask], test_probs[mask], decision[mask], payout
         )
+    # A joint trend/volatility grid exposes interactions hidden by one-dimensional
+    # slices. It is strictly descriptive and remains isolated from selection.
+    trend_values = data["regime_trend_efficiency_20"].to_numpy(dtype=float)[te]
+    vol_values = data["realized_vol"].to_numpy(dtype=float)[te]
+    trend_edges = np.quantile(trend_values, [1/3, 2/3])
+    vol_edges = np.quantile(vol_values, [1/3, 2/3])
+    trend_bins = np.digitize(trend_values, trend_edges, right=True)
+    vol_bins = np.digitize(vol_values, vol_edges, right=True)
+    report["joint_regime_metrics"] = {}
+    for ti, trend_name in enumerate(("low_trend", "medium_trend", "high_trend")):
+        for vi, vol_name in enumerate(("low_volatility", "medium_volatility", "high_volatility")):
+            mask = (trend_bins == ti) & (vol_bins == vi)
+            key = f"{trend_name}__{vol_name}"
+            report["joint_regime_metrics"][key] = {
+                "rows": int(mask.sum()),
+                "metrics": _metrics(returns[te][mask], y[te][mask],
+                                    test_probs[mask], decision[mask], payout) if mask.any() else None
+            }
+    report["feature_quality_diagnostics"] = _feature_quality_diagnostics(data, tr)
+    report["hard_negative_review"] = _hard_negative_diagnostics(
+        y[policy_rows], selection_probs, timestamps=data.index[policy_rows]
+    )
     report["regime_diagnostics_note"] = (
         "Volatility and trend-strength slices are descriptive locked-test diagnostics only; "
         "they are not used to select models, tune thresholds, or claim future performance."
