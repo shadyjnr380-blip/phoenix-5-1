@@ -185,12 +185,6 @@ class ItickCollector:
                         first = int(frame.index[0].timestamp() * 1000)
                         earliest = first if earliest is None else min(earliest, first)
                 page_count += 1
-                for pair in PAIRS:
-                    self.build_m15(pair)
-                    m1 = self.load_m1(pair)
-                    oldest = m1.index[0].to_pydatetime() if not m1.empty else None
-                    done = oldest is not None and oldest <= target
-                    self.record_history(pair, oldest, target, done)
                 log.info("iTick historical page=%d inserted_m1=%d cursor=%s",
                          page_count, inserted, cursor)
                 if earliest is None:
@@ -209,6 +203,8 @@ class ItickCollector:
                     n15 = db.execute(
                         "SELECT COUNT(*) FROM candles_m15 WHERE feed_id=? AND pair=?",
                         (FEED_ID,pair)).fetchone()[0]
+                oldest = m1.index[0].to_pydatetime() if not m1.empty else None
+                self.record_history(pair, oldest, target, oldest is not None and oldest <= target)
                 summary[pair] = {"m1_rows": len(m1), "m15_rows": n15,
                                  "oldest_m1": m1.index[0].isoformat() if not m1.empty else None}
                 if n15 < 1500:
@@ -248,6 +244,10 @@ class ItickCollector:
     async def run_forever(self):
         async with httpx.AsyncClient(timeout=30.0) as client:
             await self.backfill(client)
+            try:
+                await asyncio.to_thread(self.train_and_validate)
+            except Exception:
+                log.exception("iTick data is archived but model validation did not pass")
             while True:
                 try:
                     await self.collect_latest(client)
