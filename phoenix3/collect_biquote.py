@@ -13,6 +13,7 @@ from .itick_collector import ItickCollector
 
 async def run_itick():
     try:
+        await asyncio.sleep(15)  # Leave a full quota interval after the auth probe.
         collector = ItickCollector()
         async with httpx.AsyncClient(timeout=30.0) as client:
             await collector.backfill(client)
