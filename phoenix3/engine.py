@@ -384,8 +384,8 @@ def predict_latest(pair: str, candles: pd.DataFrame, model_dir="models_phoenix3"
     """Return a calibrated shadow signal. WAIT when no validated threshold exists."""
     from joblib import load
     from .features import make_features
-    if pair != "EURUSD":
-        raise ValueError("PHOENIX scope is EURUSD only")
+    if pair not in SUPPORTED_PAIRS:
+        raise ValueError("Unsupported pair " + pair + "; PHOENIX supports " + ", ".join(SUPPORTED_PAIRS))
     candles = candles.sort_index().copy()
     _validate_m15(candles)
     root = Path(model_dir)

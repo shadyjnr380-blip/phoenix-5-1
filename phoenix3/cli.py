@@ -1,14 +1,14 @@
 from __future__ import annotations
 import argparse, json
 import pandas as pd
-from .engine import research
+from .engine import research, SUPPORTED_PAIRS
 
 def main():
     ap=argparse.ArgumentParser(description="PHOENIX 3 independent research engine")
     ap.add_argument("command",choices=["research"])
     ap.add_argument("--csv",required=True,help="M15 feature candles CSV")
     ap.add_argument("--m1-csv",required=True,help="M1 execution candles CSV for 60s lead and exact 15m expiry")
-    ap.add_argument("--pair",required=True,choices=["EURUSD"])
+    ap.add_argument("--pair",required=True,choices=SUPPORTED_PAIRS)
     ap.add_argument("--expiry-bars",type=int,choices=[1],default=1)
     ap.add_argument("--payout",type=float,required=True)
     ap.add_argument("--neutral-move",type=float,default=0.0)
