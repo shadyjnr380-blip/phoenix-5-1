@@ -431,7 +431,7 @@ def test_research_training_entrypoint_accepts_scheduled_execution_data_and_repor
     )
     feature_frame["realized_vol"] = np.linspace(.001, .003, len(candles))
     feature_frame["ret8"] = np.linspace(-.002, .002, len(candles))
-    monkeypatch.setattr(feature_module, "make_features", lambda _: feature_frame.copy())
+    monkeypatch.setattr(feature_module, "make_features", lambda *_args, **_kwargs: feature_frame.copy())
     monkeypatch.setattr(engine, "purged_partitions", lambda n, horizon, timestamps: {
         "train": np.arange(0, 100),
         "calibration": np.arange(100, 160),
