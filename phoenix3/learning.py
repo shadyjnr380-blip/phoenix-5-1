@@ -248,10 +248,16 @@ class LearningStore:
                 (pair,model_version,int(limit))).fetchall()
         if not rows: return {"resolved":0,"accuracy":None,"brier":None}
         active=[r for r in rows if r[0]!="WAIT"]
-        wins=sum((r[0]=="BUY" and r[1]==1) or (r[0]=="SELL" and r[1]==-1) for r in active)
+        decisive=[r for r in active if r[1] in (-1,1)]
+        wins=sum((r[0]=="BUY" and r[1]==1) or (r[0]=="SELL" and r[1]==-1) for r in decisive)
+        ties=sum(r[1]==0 for r in active)
         brier=np.mean([((r[2]-(r[1]==-1))**2+(r[3]-(r[1]==0))**2+(r[4]-(r[1]==1))**2)/3 for r in rows])
+        accuracy=wins/len(decisive) if decisive else None
         return {"resolved":len(rows),"signals":len(active),
-                "accuracy":wins/len(active) if active else None,"brier":float(brier)}
+                "decisive_signals":len(decisive),"ties":ties,"wins":wins,
+                "accuracy":accuracy,
+                "accuracy_pct_excluding_ties":accuracy*100 if accuracy is not None else None,
+                "brier":float(brier)}
 
     def register_model(self, version, validation, parent=None, status="candidate"):
         if status not in {"candidate","champion","rejected","archived"}: raise ValueError("Invalid status")
@@ -274,11 +280,25 @@ def population_stability_index(reference, current, bins=10):
 
 def promotion_decision(champion, challenger, min_signals=100):
     """Conservative gate: candidate must beat champion on untouched evidence."""
-    required={"signals","expectancy_per_stake","brier_score","accuracy_wilson_95_pct"}
+    required={"signals","expectancy_per_stake","brier_score","accuracy_wilson_95_pct","accuracy_pct_excluding_ties"}
     if not required.issubset(champion) or not required.issubset(challenger):
         return {"promote":False,"reason":"Missing evaluation evidence"}
+    numeric=("expectancy_per_stake","brier_score","accuracy_pct_excluding_ties")
+    for label,metrics in (("champion",champion),("challenger",challenger)):
+        try:
+            values=[float(metrics[key]) for key in numeric]
+            interval=metrics["accuracy_wilson_95_pct"]
+            bounds=[float(interval[0]),float(interval[1])]
+        except (TypeError,ValueError,IndexError,KeyError):
+            return {"promote":False,"reason":f"Invalid {label} evaluation evidence"}
+        if not np.isfinite(values+bounds).all() or not (0<=values[2]<=100) or not (0<=values[1]<=1) or bounds[0]>bounds[1] or bounds[0]<0 or bounds[1]>1:
+            return {"promote":False,"reason":f"Invalid {label} evaluation evidence"}
     if challenger["signals"]<min_signals:
         return {"promote":False,"reason":"Insufficient out-of-sample signals"}
+    if challenger["accuracy_pct_excluding_ties"]<60.0:
+        return {"promote":False,"reason":"Observed out-of-sample win rate is below 60%"}
+    if challenger["accuracy_wilson_95_pct"][0]<=0.50:
+        return {"promote":False,"reason":"Win-rate confidence lower bound does not clear 50%"}
     if challenger["expectancy_per_stake"]<=champion["expectancy_per_stake"]:
         return {"promote":False,"reason":"No improvement in payout-adjusted expectancy"}
     if challenger["brier_score"]>=champion["brier_score"]:
