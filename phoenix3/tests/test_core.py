@@ -960,6 +960,33 @@ def test_oof_ensemble_weights_are_simplex_and_never_worse_than_best_single():
     assert result["retained_only_if_better_than_best_single"] is True
 
 
+
+def test_ensemble_weights_do_not_learn_from_final_validation_fold():
+    from phoenix3.engine import _select_ensemble_weights
+    rng = np.random.default_rng(20261231)
+    labels = [rng.choice([-1, 0, 1], size=80) for _ in range(3)]
+    candidates = {}
+    for name in ("a", "b", "c"):
+        candidates[name] = []
+        for truth in labels:
+            p = rng.uniform(.1, 1.0, size=(len(truth), 3))
+            p /= p.sum(axis=1, keepdims=True)
+            candidates[name].append(p)
+    first = _select_ensemble_weights(candidates, labels)
+    changed = {name: [fold.copy() for fold in folds]
+               for name, folds in candidates.items()}
+    changed_labels = [fold.copy() for fold in labels]
+    # Corrupt only the last validation fold. Learned weights must remain unchanged.
+    changed_labels[-1] = -changed_labels[-1]
+    for name in changed:
+        changed[name][-1] = changed[name][-1][:, ::-1]
+    second = _select_ensemble_weights(changed, changed_labels)
+    assert first["weights"] == second["weights"]
+    assert first["weight_fit_folds"] == 2
+    assert first["held_out_validation_fold"] == 2
+    assert first["held_out_validation_only"] is True
+
+
 def test_walk_forward_candidate_refits_and_never_uses_future_rows():
     from sklearn.linear_model import LogisticRegression
     rng = np.random.default_rng(23)
