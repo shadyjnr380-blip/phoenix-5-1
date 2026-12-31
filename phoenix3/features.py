@@ -65,6 +65,6 @@ def make_features(m15: pd.DataFrame) -> pd.DataFrame:
     f["volume_change"] = x.volume.pct_change().replace([np.inf,-np.inf],np.nan)
     hour = x.index.hour+x.index.minute/60
     f["hour_sin"],f["hour_cos"] = np.sin(2*np.pi*hour/24),np.cos(2*np.pi*hour/24)
-    wd = x.index.dayofweek
+    wd = x.index.day_of_week
     f["weekday_sin"],f["weekday_cos"] = np.sin(2*np.pi*wd/5),np.cos(2*np.pi*wd/5)
     return f.replace([np.inf,-np.inf],np.nan)
