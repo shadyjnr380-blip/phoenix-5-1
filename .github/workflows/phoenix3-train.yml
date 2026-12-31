@@ -1,11 +1,8 @@
 name: PHOENIX 3 two-pair research, evaluation and deployment packaging
 # 0.80 is a research assumption, not a live Pocket Option quote.
+# Legacy Dukascopy-only research. Kept manual so it cannot run or package
+# a mismatched feed automatically while PHOENIX 3 uses the iTick pipeline.
 on:
-  push:
-    branches: [phoenix-3-research]
-    paths:
-      - ".github/workflows/phoenix3-train.yml"
-      - "phoenix3/**"
   workflow_dispatch:
     inputs:
       days:
