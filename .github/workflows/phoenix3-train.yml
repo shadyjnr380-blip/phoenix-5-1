@@ -30,6 +30,11 @@ jobs:
       - name: Install isolated PHOENIX 3 dependencies
         run: |
           pip install -r phoenix3/requirements.txt dukascopy-python
+      - name: Preflight research tests
+        run: |
+          python -m compileall -q phoenix3
+          python -m pytest -q phoenix3/tests
+          python -m phoenix3.train_duka --help
       - name: Download and train EUR/USD M15 model
         run: |
           python -m phoenix3.train_duka --pairs EURUSD --days "${{ inputs.days || '730' }}" --payout 0.50 --expiry-bars 1
