@@ -17,14 +17,14 @@ async def run_itick():
         collector = ItickCollector()
         async with httpx.AsyncClient(timeout=30.0) as client:
             await verify_itick_auth(client)
-            await asyncio.sleep(15)
+            await asyncio.sleep(16)
             history_check = await verify_itick_history_window(client, days=collector.days)
             if not history_check["historical_page_verified"]:
                 raise RuntimeError(
                     "iTick free endpoint did not return a useful historical page; "
                     "keeping Biquote as the active fallback"
                 )
-            await asyncio.sleep(15)
+            await asyncio.sleep(16)
             await collector.backfill(client)
             try:
                 await asyncio.to_thread(collector.train_and_validate)
@@ -39,7 +39,7 @@ async def run_itick():
                     logging.getLogger("phoenix3.collect_biquote").exception(
                         "iTick live collection failed; retrying"
                     )
-                await asyncio.sleep(15.0)
+                await asyncio.sleep(16.0)
     except Exception:
         logging.getLogger("phoenix3.collect_biquote").exception(
             "iTick pipeline did not start; continuing with Biquote fallback"
