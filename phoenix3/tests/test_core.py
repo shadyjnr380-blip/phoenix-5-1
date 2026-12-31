@@ -1,5 +1,6 @@
 import numpy as np
 import pandas as pd
+import pytest
 
 from phoenix3.features import make_features, FEATURES
 from phoenix3.engine import make_labels, _metrics
@@ -113,8 +114,6 @@ def test_wilson_interval():
     lo, hi = wilson(80, 100)
     assert lo < .8 < hi
 
-
-import pytest
 
 
 def test_m15_aggregation_does_not_fabricate_missing_volume():
