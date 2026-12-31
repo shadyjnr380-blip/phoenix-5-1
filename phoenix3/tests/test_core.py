@@ -800,3 +800,31 @@ def test_biquote_gbpusd_collector_requests_pair_specific_endpoints(tmp_path):
     assert result["status"] == "healthy"
     assert len(seen) == 2
     assert all(path.endswith("/GBPUSD/ohlc") for path in seen)
+
+
+
+def test_locked_test_side_validation_requires_60_percent_and_positive_expectancy():
+    import numpy as np
+    from phoenix3.engine import _validated_side_metrics
+
+    returns = np.array([0.001] * 70 + [-0.001] * 30)
+    y = np.where(returns > 0, 1, -1)
+    probabilities = np.tile([0.25, 0.25, 0.50], (100, 1))
+    decisions = np.ones(100, dtype=int)
+    result = _validated_side_metrics(returns, y, probabilities, decisions, 1, 0.50)
+    assert result["validated"] is True
+    assert result["validated_win_rate_pct"] == 70.0
+    assert result["signals"] == 100
+
+
+def test_locked_test_side_validation_rejects_sub_60_percent():
+    import numpy as np
+    from phoenix3.engine import _validated_side_metrics
+
+    returns = np.array([0.001] * 55 + [-0.001] * 45)
+    y = np.where(returns > 0, 1, -1)
+    probabilities = np.tile([0.25, 0.25, 0.50], (100, 1))
+    decisions = np.ones(100, dtype=int)
+    result = _validated_side_metrics(returns, y, probabilities, decisions, 1, 0.50)
+    assert result["validated"] is False
+    assert result["validated_win_rate_pct"] is None
