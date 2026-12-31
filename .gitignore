@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+models/
+phoenix.log
+reports/paper_signals.csv
+data/*.csv
+.env
