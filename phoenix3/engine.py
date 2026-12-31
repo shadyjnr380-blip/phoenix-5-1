@@ -159,6 +159,26 @@ def _align_proba(model, X):
 
 
 def _metrics(actual_returns, y, p, chosen, payout):
+    actual_returns = np.asarray(actual_returns, dtype=float)
+    y = np.asarray(y, dtype=int)
+    p = np.asarray(p, dtype=float)
+    chosen = np.asarray(chosen, dtype=int)
+    if not np.isfinite(payout) or not 0 < float(payout) <= 1:
+        raise ValueError("payout must be a finite net return fraction in (0, 1]")
+    if actual_returns.ndim != 1 or y.ndim != 1 or chosen.ndim != 1:
+        raise ValueError("returns, labels, and decisions must be one-dimensional")
+    if not (len(actual_returns) == len(y) == len(chosen)) or len(y) == 0:
+        raise ValueError("returns, labels, and decisions must have equal non-zero lengths")
+    if not np.isfinite(actual_returns).all():
+        raise ValueError("actual returns must be finite")
+    if not np.isin(y, CLASSES).all() or not np.isin(chosen, CLASSES).all():
+        raise ValueError("labels and decisions must use only SELL=-1, WAIT=0, BUY=1")
+    if p.shape != (len(y), 3) or not np.isfinite(p).all() or (p < 0).any():
+        raise ValueError("probabilities must be a finite non-negative N x 3 matrix")
+    row_sums = p.sum(axis=1)
+    if (row_sums <= 0).any():
+        raise ValueError("each probability row must have a positive sum")
+    p = p / row_sums[:, None]
     mask = chosen != 0
     n = int(mask.sum())
     trade_returns = np.asarray(actual_returns)[mask]
