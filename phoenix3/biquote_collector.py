@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -16,6 +17,7 @@ PAIR = "EURUSD"
 M15_INTERVAL = "15m"
 M1_INTERVAL = "1m"
 API_URL = "https://biquote.io/api/EURUSD/ohlc"
+log = logging.getLogger("phoenix3.biquote_collector")
 
 
 def _parse_bars(payload: dict, interval: str, timestamp_shift_minutes: int) -> pd.DataFrame:
@@ -233,7 +235,7 @@ class BiquoteM15Collector:
             try:
                 await self.collect_once()
             except Exception:
-                pass
+                log.exception("Biquote collection cycle failed; will retry")
             if stop_event is not None and stop_event.is_set():
                 break
             if stop_event is None:

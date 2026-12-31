@@ -58,3 +58,10 @@ The collector is idempotent; repeated passes do not duplicate candles. The SQLit
 
     
 The collector captures both M15 feature candles and M1 execution candles for the 60-second scheduled entry and 15-minute settlement. Use collector.load() for M15 features and collector.load_m1() for M1 execution prices. The worker can run collector.run_forever(interval_seconds=60) on an always-on host.
+
+    
+Run the collector worker as a long-running process with:
+
+    PHOENIX_DB_PATH=/persistent/path/phoenix_biquote.sqlite3 python -m phoenix3.collect_biquote
+
+The worker retries failed collection cycles and records their status in SQLite. Set PHOENIX_DB_PATH to a persistent mounted disk; the default local path is only for development.

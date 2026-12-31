@@ -158,3 +158,9 @@ Last updated: 2026-12-31
 - Tightened M15 and M1 validation to require exact UTC minute-grid alignment, not just the correct median interval.
 - Added M1 OHLC envelope checks so malformed execution prices are rejected before labelling.
 - Added a regression test for off-grid timestamps.
+
+
+## Collector worker entrypoint — 2026-12-31
+- Added a runnable long-lived worker entrypoint (python -m phoenix3.collect_biquote) with environment-configurable persistent database path and collection interval.
+- Collection failures are logged and retried on the next cycle while health records remain in SQLite.
+- This worker has not been deployed or started on a persistent host.
