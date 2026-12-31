@@ -73,3 +73,20 @@ def test_pending_uses_timestamp_comparison_and_excludes_cancelled(tmp_path):
     assert s.cancel_forecast(cancelled,"entry conditions invalidated")
     pending=s.pending()
     assert [row[0] for row in pending]==[active]
+
+def test_forecast_ledger_rejects_scope_schedule_and_conflicting_duplicates(tmp_path):
+    s=LearningStore(tmp_path/"strict.sqlite")
+    base=dict(pair="EURUSD",feed_id="feed",candle_time="2026-12-31T10:00:00Z",
+        expiry_time="2026-12-31T10:16:00Z",probabilities=[.1,.1,.8],
+        signal="BUY",model_version="v1",features={"rsi":55.0})
+    forecast_id=s.record_forecast(**base)
+    assert s.record_forecast(**base)==forecast_id
+    conflict={**base,"probabilities":[.8,.1,.1],"signal":"SELL"}
+    with pytest.raises(ValueError,match="Conflicting duplicate"):
+        s.record_forecast(**conflict)
+    with pytest.raises(ValueError,match="EURUSD only"):
+        s.record_forecast(**{**base,"pair":"GBPUSD"})
+    with pytest.raises(ValueError,match="16 minutes"):
+        s.record_forecast(**{**base,"expiry_time":"2026-12-31T10:15:00Z"})
+    with pytest.raises(ValueError,match="highest-probability"):
+        s.record_forecast(**{**base,"signal":"SELL"})

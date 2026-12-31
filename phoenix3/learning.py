@@ -88,20 +88,54 @@ class LearningStore:
         p=np.asarray(probabilities,dtype=float)
         if p.shape!=(3,) or not np.isfinite(p).all() or (p<0).any() or not np.isclose(p.sum(),1,atol=1e-5):
             raise ValueError("Probabilities must be three finite values summing to one")
-        if signal not in {"BUY","SELL","WAIT"}: raise ValueError("Invalid signal")
-        if not all(isinstance(v,str) and v.strip() for v in (pair,feed_id,candle_time,expiry_time,model_version)):
-            raise ValueError("Forecast identity and timestamps must be non-empty strings")
+        if pair != "EURUSD":
+            raise ValueError("PHOENIX ledger accepts EURUSD only")
+        if signal not in {"BUY","SELL","WAIT"}:
+            raise ValueError("Invalid signal")
+        expected_signal=("SELL","WAIT","BUY")[int(np.argmax(p))]
+        if signal != expected_signal:
+            raise ValueError("Signal must match the highest-probability class")
+        if not all(isinstance(v,str) and v.strip() for v in (feed_id,model_version)):
+            raise ValueError("Feed identity and model version must be non-empty")
+        from datetime import datetime, timedelta, timezone
+        def parse_utc(value, name):
+            if not isinstance(value,str) or not value.strip():
+                raise ValueError(f"{name} must be an ISO-8601 timestamp")
+            try:
+                parsed=datetime.fromisoformat(value.replace("Z","+00:00"))
+            except ValueError as exc:
+                raise ValueError(f"{name} must be an ISO-8601 timestamp") from exc
+            if parsed.tzinfo is None:
+                raise ValueError(f"{name} must include a timezone")
+            return parsed.astimezone(timezone.utc)
+        candle=parse_utc(candle_time,"candle_time")
+        expiry=parse_utc(expiry_time,"expiry_time")
+        if candle.second or candle.microsecond or candle.minute % 15:
+            raise ValueError("Signal candle close must align to an exact M15 boundary")
+        if expiry != candle + timedelta(minutes=16):
+            raise ValueError("Forecast expiry must be exactly 16 minutes after M15 signal close")
+        if features is not None and not isinstance(features,dict):
+            raise ValueError("features must be a JSON object")
+        feature_json=json.dumps(features,allow_nan=False,sort_keys=True) if features is not None else None
+        candle_text=candle.isoformat()
+        expiry_text=expiry.isoformat()
         with self.connect() as db:
             db.execute("""INSERT OR IGNORE INTO forecasts
             (created_at,pair,feed_id,candle_time,expiry_time,p_sell,p_wait,p_buy,
              signal,model_version,feature_json)
             VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
-            (time.time(),pair,feed_id,candle_time,expiry_time,*map(float,p),
-             signal,model_version,json.dumps(features,allow_nan=False) if features is not None else None))
-            row=db.execute("""SELECT id FROM forecasts
-                WHERE pair=? AND feed_id=? AND candle_time=? AND model_version=?""",
-                (pair,feed_id,candle_time,model_version)).fetchone()
+            (time.time(),pair,feed_id,candle_text,expiry_text,*map(float,p),
+             signal,model_version,feature_json))
+            row=db.execute("""SELECT id,p_sell,p_wait,p_buy,signal,expiry_time,feature_json
+                FROM forecasts WHERE pair=? AND feed_id=? AND candle_time=? AND model_version=?""",
+                (pair,feed_id,candle_text,model_version)).fetchone()
+            if row is None:
+                raise RuntimeError("Forecast insert failed without a retrievable ledger record")
             forecast_id=int(row[0])
+            recorded=np.asarray(row[1:4],dtype=float)
+            if (not np.allclose(recorded,p,rtol=0,atol=1e-12) or row[4]!=signal
+                    or row[5]!=expiry_text or row[6]!=feature_json):
+                raise ValueError("Conflicting duplicate forecast; immutable ledger record preserved")
             db.execute("""INSERT OR IGNORE INTO forecast_events
                 (forecast_id,event_type,occurred_at,details_json)
                 VALUES(?,'SIGNAL_RECORDED',?,?)""",
