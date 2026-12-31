@@ -1,0 +1,79 @@
+from __future__ import annotations
+import argparse, importlib, time
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+import pandas as pd
+from .engine import research
+
+INSTRUMENTS={
+ "EURUSD":"INSTRUMENT_FX_MAJORS_EUR_USD",
+ "GBPUSD":"INSTRUMENT_FX_MAJORS_GBP_USD",
+ "USDJPY":"INSTRUMENT_FX_MAJORS_USD_JPY",
+ "USDCHF":"INSTRUMENT_FX_MAJORS_USD_CHF",
+ "AUDUSD":"INSTRUMENT_FX_MAJORS_AUD_USD",
+ "USDCAD":"INSTRUMENT_FX_MAJORS_USD_CAD",
+ "NZDUSD":"INSTRUMENT_FX_MAJORS_NZD_USD",
+}
+
+def download_m1(pair, days):
+    import dukascopy_python.compat as duka
+    instruments=importlib.import_module("dukascopy_python.compat.instruments")
+    instrument=getattr(instruments,INSTRUMENTS[pair])
+    end=datetime.now(timezone.utc).replace(second=0,microsecond=0)
+    start=end-timedelta(days=days)
+    chunks=[]; cursor=start
+    while cursor<end:
+        stop=min(cursor+timedelta(days=5),end)
+        error=None
+        for attempt in range(3):
+            try:
+                part=duka.fetch(instrument,duka.INTERVAL_MIN_1,duka.OFFER_SIDE_BID,cursor,stop)
+                if part is not None and len(part): chunks.append(part.copy())
+                error=None; break
+            except Exception as exc:
+                error=exc
+                time.sleep(2*(attempt+1))
+        if error is not None: raise RuntimeError(f"{pair} download failed for {cursor}: {error}")
+        cursor=stop
+        time.sleep(.15)
+    if not chunks: raise RuntimeError(f"{pair}: no market data returned")
+    x=pd.concat(chunks).sort_index()
+    x.index=pd.to_datetime(x.index,utc=True,errors="coerce")
+    x=x.loc[~x.index.isna()]
+    x=x[~x.index.duplicated(keep="last")]
+    x.columns=[str(c).lower() for c in x.columns]
+    for c in ("open","high","low","close"):
+        x[c]=pd.to_numeric(x[c],errors="coerce")
+    if "volume" not in x:
+        x["volume"]=pd.to_numeric(x.get("tick_volume",1.0),errors="coerce")
+    x["volume"]=pd.to_numeric(x["volume"],errors="coerce").fillna(0)
+    x=x.dropna(subset=["open","high","low","close"])
+    return x[["open","high","low","close","volume"]]
+
+def to_m15(m1):
+    x=m1.copy()
+    x.index=x.index+pd.Timedelta(minutes=1)
+    g=x.resample("15min",label="right",closed="right")
+    out=g.agg({"open":"first","high":"max","low":"min","close":"last","volume":"sum"})
+    counts=g.close.count()
+    return out.loc[counts==15].dropna()
+
+def main():
+    ap=argparse.ArgumentParser()
+    ap.add_argument("--pairs",nargs="+",default=["EURUSD","GBPUSD","USDJPY","USDCAD"])
+    ap.add_argument("--days",type=int,default=365)
+    ap.add_argument("--payout",type=float,default=.80)
+    ap.add_argument("--expiry-bars",type=int,default=1)
+    ap.add_argument("--output",default="models_phoenix3")
+    a=ap.parse_args()
+    if not 180<=a.days<=2000: raise ValueError("Training history must be 180–2,000 days")
+    out=Path(a.output); out.mkdir(parents=True,exist_ok=True)
+    for pair in a.pairs:
+        if pair not in INSTRUMENTS: raise ValueError(f"Unsupported pair: {pair}")
+        m1=download_m1(pair,a.days)
+        m15=to_m15(m1)
+        m15.to_csv(out/f"{pair}_source_m15.csv",index_label="timestamp")
+        report=research(pair,m15,payout=a.payout,expiry_bars=a.expiry_bars,
+                        neutral_move=.00005,output_dir=out)
+        print(pair,report["test"])
+if __name__=="__main__": main()
