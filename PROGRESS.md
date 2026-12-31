@@ -164,3 +164,9 @@ Last updated: 2026-12-31
 - Added a runnable long-lived worker entrypoint (python -m phoenix3.collect_biquote) with environment-configurable persistent database path and collection interval.
 - Collection failures are logged and retried on the next cycle while health records remain in SQLite.
 - This worker has not been deployed or started on a persistent host.
+
+
+## Model schedule compatibility guard — 2026-12-31
+- Bumped the model artifact version to 3.3.0 after changing label semantics to exact 60-second scheduled entry and 15-minute M1 settlement.
+- Inference now rejects older artifacts that do not declare the exact schedule, in addition to feed identity and SHA-256 checks.
+- This prevents earlier next-M15-open models from being mistaken for models trained for the requested schedule.

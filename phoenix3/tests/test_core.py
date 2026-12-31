@@ -268,7 +268,7 @@ def test_biquote_collector_storage_is_idempotent(tmp_path):
 
 def test_predictor_rejects_model_feed_mismatch(tmp_path):
     from phoenix3.engine import predict_latest
-    report = {"pair":"EURUSD","expiry_bars":1,"feed_type":"DUKASCOPY_BID"}
+    report = {"pair":"EURUSD","expiry_bars":1,"entry_lead_seconds":60,"expiry_minutes":15,"feed_type":"DUKASCOPY_BID"}
     (tmp_path / "EURUSD_report.json").write_text(__import__("json").dumps(report))
     with pytest.raises(ValueError, match="feed identity mismatch"):
         predict_latest("EURUSD", sample(), model_dir=tmp_path, expected_feed_type="BIQUOTE_MID_V1")
@@ -386,3 +386,11 @@ def test_scheduled_label_validators_reject_off_grid_timestamps():
     }, index=m1_index)
     with pytest.raises(ValueError, match="15-minute boundaries"):
         make_scheduled_labels(m15, m1)
+
+
+def test_predictor_rejects_old_label_schedule_artifacts(tmp_path):
+    from phoenix3.engine import predict_latest
+    report = {"pair":"EURUSD","expiry_bars":1,"feed_type":"DUKASCOPY_BID"}
+    (tmp_path / "EURUSD_report.json").write_text(__import__("json").dumps(report))
+    with pytest.raises(ValueError, match="60-second entry"):
+        predict_latest("EURUSD", sample(), model_dir=tmp_path, expected_feed_type="DUKASCOPY_BID")
