@@ -740,7 +740,7 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
         "random_seed": 41,
         "ensemble_weights": dict(zip(names, map(float, weights))),
         "model_tournament": {
-            "selection_method": "lowest calibrated multiclass log loss",
+            "selection_method": "three-fold expanding-window calibrated log loss with instability penalty",
             "candidate_selection_rows": int(len(tournament_rows)),
             "policy_threshold_selection_rows": int(len(policy_rows)),
             "purged_rows_between_slices": int(split - len(tournament_rows)),
