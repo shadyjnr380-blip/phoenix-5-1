@@ -727,3 +727,11 @@ def test_random_benchmark_rejects_invalid_simulation_count():
     from phoenix3.benchmarks import frequency_matched_random
     with pytest.raises(ValueError, match="positive integer"):
         frequency_matched_random(np.array([0.01, -0.01]), np.array([1, -1]), 0.8, simulations=0)
+
+
+def test_metrics_reject_probability_rows_that_overflow_normalization():
+    returns = np.array([0.01])
+    labels = np.array([1])
+    probs = np.array([[1e308, 1e308, 1e308]])
+    with pytest.raises(ValueError, match="finite positive sum"):
+        _metrics(returns, labels, probs, np.array([1]), 0.8)
