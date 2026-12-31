@@ -134,17 +134,21 @@ class PhoenixTelegramBot:
         if scheduled and now > entry + timedelta(seconds=45):
             return ""
         label = best["pair"][:3] + "/" + best["pair"][3:]
+        signal = str(best.get("qualified_signal", "WAIT")).upper()
+        if signal not in ("BUY", "SELL"):
+            return (
+                "PHOENIX 3\n"
+                f"PAIR: {label}\n"
+                "SIGNAL: WAIT\n"
+                "No trade this time. Wait for the next alert."
+            )
         return (
-            "PHOENIX 3 • PAPER FORECAST\n"
-            f"Selected pair: {label}\n"
-            f"Direction: {best.get('directional_forecast', 'WAIT')}\n"
-            f"Qualified trade: {best.get('qualified_signal', 'WAIT')}\n"
-            f"Relative confidence: {float(best.get('forecast_confidence', 0))*100:.1f}%\n"
-            f"Model agreement: {float(best.get('consensus_agreement_pct', 0)):.0f}%\n"
-            f"{timing}: {entry.strftime('%H:%M:%S UTC')}\n"
-            f"15-minute expiry: {expiry.strftime('%H:%M:%S UTC')}\n"
-            f"Completed M15 candle: {latest.strftime('%Y-%m-%d %H:%M UTC')}\n"
-            "Manual/paper only • No trades are executed automatically."
+            "PHOENIX 3\n"
+            f"PAIR: {label}\n"
+            f"SIGNAL: {signal}\n"
+            f"ENTRY: {entry.strftime('%H:%M UTC')}\n"
+            f"EXPIRY: {expiry.strftime('%H:%M UTC')}\n"
+            "Paper/manual only."
         )
 
     def record_forecast(self, prediction):
