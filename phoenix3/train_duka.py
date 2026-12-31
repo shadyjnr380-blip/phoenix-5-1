@@ -74,6 +74,6 @@ def main():
         m15=to_m15(m1)
         m15.to_csv(out/f"{pair}_source_m15.csv",index_label="timestamp")
         report=research(pair,m15,payout=a.payout,expiry_bars=a.expiry_bars,
-                        neutral_move=.00005,output_dir=out)
+                        neutral_move=.00005,output_dir=out,\n                        feed_type="DUKASCOPY_BID — NOT POCKET OPTION OTC")
         print(pair,report["test"])
 if __name__=="__main__": main()
