@@ -304,5 +304,7 @@ def make_features(m15: pd.DataFrame, execution_m1: pd.DataFrame | None = None) -
     wd=x.index.day_of_week
     f["weekday_sin"],f["weekday_cos"]=np.sin(2*np.pi*wd/5),np.cos(2*np.pi*wd/5)
     micro=_m1_microstructure_features(x,execution_m1,atr)
-    f[micro.columns]=micro
+    # Concatenate the aligned feature block once to avoid repeated DataFrame
+    # column insertion and fragmentation during long historical retraining.
+    f=pd.concat([f,micro],axis=1)
     return f.replace([np.inf,-np.inf],np.nan)
