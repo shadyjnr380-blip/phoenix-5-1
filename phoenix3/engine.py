@@ -213,6 +213,61 @@ def _metrics(actual_returns, y, p, chosen, payout):
     }
 
 
+
+def _flex_policy(selection_probs, min_confidence=0.40, target_side_coverage=0.35,
+                 min_directional_margin=0.015, min_rows=30):
+    """Build a deliberately permissive, explicitly experimental policy from selection data only.
+
+    The policy targets opportunity frequency, not profitability. It never reads locked-test
+    labels/returns and is kept separate from the qualified threshold gate.
+    """
+    probs = np.asarray(selection_probs, dtype=float)
+    if probs.ndim != 2 or probs.shape[1] != 3 or len(probs) < min_rows:
+        return {"enabled": False, "reason": "insufficient_selection_rows",
+                "thresholds": {"SELL": None, "BUY": None},
+                "min_directional_margin": float(min_directional_margin)}
+    if not np.isfinite(probs).all() or (probs < 0).any():
+        raise ValueError("FLEX selection probabilities must be finite and non-negative")
+    probs = probs / probs.sum(axis=1, keepdims=True)
+    thresholds = {}
+    for side, col in (("SELL", 0), ("BUY", 2)):
+        # A lower confidence quantile deliberately increases experimental coverage.
+        threshold = float(np.quantile(probs[:, col], 1.0 - target_side_coverage))
+        thresholds[side] = round(max(float(min_confidence), threshold), 4)
+    return {
+        "enabled": True,
+        "thresholds": thresholds,
+        "flex_policy": flex_policy,
+        "flex_test": _metrics(returns[te], y[te], test_probs, flex_codes, payout),
+        "min_directional_margin": float(min_directional_margin),
+        "target_side_coverage": float(target_side_coverage),
+        "selection_rows": int(len(probs)),
+        "selection_only": True,
+        "experimental": True
+    }
+
+
+def _flex_decision(probabilities, policy):
+    """Return a permissive FLEX direction without changing QUALIFIED decisions."""
+    p = np.asarray(probabilities, dtype=float)
+    if p.shape != (3,) or not np.isfinite(p).all() or p.sum() <= 0:
+        raise ValueError("FLEX requires three finite class probabilities")
+    p = p / p.sum()
+    if not policy or not policy.get("enabled"):
+        return "WAIT"
+    margin = float(policy.get("min_directional_margin", 0.015))
+    thresholds = policy.get("thresholds", {})
+    candidates = []
+    if thresholds.get("SELL") is not None and p[0] >= thresholds["SELL"] and p[0] >= p[2] and p[0] - p[1] >= margin:
+        candidates.append((float(p[0]), "SELL"))
+    if thresholds.get("BUY") is not None and p[2] >= thresholds["BUY"] and p[2] >= p[0] and p[2] - p[1] >= margin:
+        candidates.append((float(p[2]), "BUY"))
+    if not candidates:
+        return "WAIT"
+    candidates.sort(reverse=True)
+    return candidates[0][1]
+
+
 def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neutral_move=0.0,
              output_dir="models_phoenix3", feed_type="UNSPECIFIED",
              execution_m1: pd.DataFrame | None = None,
@@ -305,7 +360,10 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
                         "n": n, "wilson_low": lower}
         thresholds[side] = best
 
+    flex_policy = _flex_policy(selection_probs)
     test_probs = calibrated_ensemble(te)
+    flex_decisions = np.array([_flex_decision(row, flex_policy) for row in test_probs])
+    flex_codes = np.where(flex_decisions == "BUY", 1, np.where(flex_decisions == "SELL", -1, 0))
     decision = np.zeros(len(te), dtype=int)
     sell_threshold = thresholds["SELL"]["threshold"] if thresholds["SELL"] else 2.0
     buy_threshold = thresholds["BUY"]["threshold"] if thresholds["BUY"] else 2.0
@@ -318,7 +376,7 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
     decision[both & (test_probs[:, 2] > test_probs[:, 0])] = 1
 
     report = {
-        "version": "3.3.0",
+        "version": "4.0.0",
         "pair": pair,
         "feed_type": feed_type,
         "execution": "signal after completed M15 close; entry at M1 open exactly 60 seconds later; settle at M1 close exactly 15 minutes after entry",
@@ -375,7 +433,7 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
         "timestamp": data.index[te].astype(str), "actual_class": y[te],
         "actual_return_entry_next_open_to_expiry_close": returns[te],
         "p_sell": test_probs[:, 0], "p_wait": test_probs[:, 1], "p_buy": test_probs[:, 2],
-        "decision": decision
+        "decision": decision, "flex_decision": flex_codes
     }).to_csv(out / f"{pair}_oos.csv", index=False)
     return report
 
@@ -418,6 +476,7 @@ def predict_latest(pair: str, candles: pd.DataFrame, model_dir="models_phoenix3"
         cp /= cp.sum()
         probs[0] += report["ensemble_weights"][name] * cp
     p = probs[0]
+    flex_decision = _flex_decision(p, report.get("flex_policy"))
     decision = "WAIT"
     candidates = []
     for key, col, side in (("SELL", 0, "SELL"), ("BUY", 2, "BUY")):
@@ -429,7 +488,10 @@ def predict_latest(pair: str, candles: pd.DataFrame, model_dir="models_phoenix3"
         if len(candidates) == 1 or (candidates[0][0] - candidates[1][0]) >= 0.02:
             decision = candidates[0][1]
     return {
-        "pair": pair, "signal": decision, "p_sell": float(p[0]),
+        "pair": pair, "signal": decision, "qualified_signal": decision,
+        "flex_signal": flex_decision,
+        "recommended_signal": flex_decision if flex_decision != "WAIT" else decision,
+        "p_sell": float(p[0]),
         "p_wait": float(p[1]), "p_buy": float(p[2]),
         "thresholds": report["thresholds"], "feed_type": report["feed_type"],
         "entry_lead_seconds": report["entry_lead_seconds"], "expiry_minutes": report["expiry_minutes"],

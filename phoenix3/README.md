@@ -1,4 +1,4 @@
-# PHOENIX 3 — ordinary-FX research only
+# PHOENIX 4.0 Pro — ordinary-FX research brain
 
 PHOENIX 3 is an isolated research engine for EUR/USD and GBP/USD, using standard non-OTC FX data. Each pair is researched independently. It does not place orders and does not replace PHOENIX 5.1/2.0 or the production Telegram bot.
 
@@ -65,3 +65,17 @@ Run the collector worker as a long-running process with:
     PHOENIX_DB_PATH=/persistent/path/phoenix_biquote.sqlite3 python -m phoenix3.collect_biquote
 
 The worker retries failed collection cycles and records their status in SQLite. Set PHOENIX_DB_PATH to a persistent mounted disk; the default local path is only for development.
+
+
+## PHOENIX 4.0 Pro decision tiers
+
+PHOENIX 4.0 keeps two separate decision paths:
+
+- **QUALIFIED** preserves the conservative selection gate: minimum sample count, positive development expectancy, and a Wilson lower confidence bound above the supplied payout break-even. The locked month is never used to choose this gate.
+- **FLEX** is an explicitly experimental opportunity tier. Its directional confidence cutoffs are derived only from the chronological selection partition using a target-side-coverage quantile. It does not claim profitability and does not weaken or overwrite QUALIFIED. It is reported separately in `flex_test` and `flex_decision`.
+
+FLEX is designed to reduce excessive silence while retaining a directional-vs-neutral margin. It cannot guarantee one or two signals in every 20-minute window: markets may be flat, uncertain, closed, or missing valid candles. The engine evaluates completed M15 signal candles, so its native opportunity cadence remains tied to that timeframe. Do not manufacture entries to satisfy a frequency target.
+
+The inference response exposes `qualified_signal`, `flex_signal`, and `recommended_signal`. Existing `signal` remains the QUALIFIED result for backward compatibility. FLEX must remain labelled experimental in any later user interface or bot integration.
+
+Version 4.0 does not claim 100x runtime speed. Performance improvements must be benchmarked on the actual host and representative datasets before any speed multiplier is advertised.
