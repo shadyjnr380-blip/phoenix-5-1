@@ -15,7 +15,16 @@ async def run_itick():
     try:
         collector = ItickCollector()
         async with httpx.AsyncClient(timeout=30.0) as client:
-            await collector.backfill(client)
+            while True:
+                try:
+                    await collector.backfill(client)
+                    break
+                except Exception as exc:
+                    logging.getLogger("phoenix3.collect_biquote").error(
+                        "iTick backfill interrupted (%s); resuming from the last saved candle in 60 seconds",
+                        type(exc).__name__
+                    )
+                    await asyncio.sleep(60)
             try:
                 await asyncio.to_thread(collector.train_and_validate)
             except Exception:
