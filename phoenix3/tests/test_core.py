@@ -394,3 +394,54 @@ def test_predictor_rejects_old_label_schedule_artifacts(tmp_path):
     (tmp_path / "EURUSD_report.json").write_text(__import__("json").dumps(report))
     with pytest.raises(ValueError, match="60-second entry"):
         predict_latest("EURUSD", sample(), model_dir=tmp_path, expected_feed_type="DUKASCOPY_BID")
+
+def test_research_training_entrypoint_accepts_scheduled_execution_data_and_reports_regimes(tmp_path, monkeypatch):
+    import phoenix3.engine as engine
+    import phoenix3.features as feature_module
+
+    candles = sample(300)
+    m1_index = pd.date_range(candles.index[0] + pd.Timedelta(minutes=1),
+                             candles.index[-1] + pd.Timedelta(minutes=15), freq="min")
+    execution_m1 = pd.DataFrame({
+        "open": np.ones(len(m1_index)),
+        "high": np.ones(len(m1_index)) * 1.02,
+        "low": np.ones(len(m1_index)) * .99,
+        "close": np.ones(len(m1_index)) * 1.01,
+    }, index=m1_index)
+
+    feature_frame = pd.DataFrame(
+        {name: np.zeros(len(candles), dtype=float) for name in FEATURES},
+        index=candles.index,
+    )
+    feature_frame["realized_vol"] = np.linspace(.001, .003, len(candles))
+    feature_frame["ret8"] = np.linspace(-.002, .002, len(candles))
+    monkeypatch.setattr(feature_module, "make_features", lambda _: feature_frame.copy())
+    monkeypatch.setattr(engine, "purged_partitions", lambda n, horizon, timestamps: {
+        "train": np.arange(0, 100),
+        "calibration": np.arange(100, 160),
+        "selection": np.arange(160, 230),
+        "test": np.arange(230, 300),
+    })
+
+    class ConstantModel:
+        def fit(self, x, y):
+            self.classes_ = np.array([-1, 0, 1])
+            return self
+        def predict_proba(self, x):
+            return np.tile([.1, .1, .8], (len(x), 1))
+
+    monkeypatch.setattr(engine, "_models", lambda: {
+        "test_a": ConstantModel(), "test_b": ConstantModel(), "test_c": ConstantModel()
+    })
+    monkeypatch.setattr(engine, "dump", lambda model, path: None)
+    monkeypatch.setattr(engine, "_artifact_sha256", lambda path: "test-hash")
+
+    report = engine.research(
+        "EURUSD", candles, payout=.50, output_dir=tmp_path,
+        feed_type="UNIT_TEST_FEED", execution_m1=execution_m1,
+        entry_lead_seconds=60, expiry_minutes=15,
+    )
+    assert report["entry_lead_seconds"] == 60
+    assert report["expiry_minutes"] == 15
+    assert set(report["regime_metrics"]) == {"low", "medium", "high"}
+    assert report["test"]["signals"] > 0

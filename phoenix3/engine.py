@@ -213,7 +213,9 @@ def _metrics(actual_returns, y, p, chosen, payout):
 
 
 def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neutral_move=0.0,
-             output_dir="models_phoenix3", feed_type="UNSPECIFIED"):
+             output_dir="models_phoenix3", feed_type="UNSPECIFIED",
+             execution_m1: pd.DataFrame | None = None,
+             entry_lead_seconds=60, expiry_minutes=15):
     if pair != "EURUSD":
         raise ValueError("PHOENIX scope is EURUSD only")
     if expiry_bars != 1:
@@ -340,6 +342,7 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
         "test_start": str(data.index[te[0]]),
         "test_end": str(data.index[te[-1]]),
         "test_used_for_training_or_selection": False,
+        "regime_metrics": {},
         "test": _metrics(returns[te], y[te], test_probs, decision, payout),
         "payout_sensitivity": payout_sensitivity(returns[te], decision),
         "frequency_matched_random_baseline": frequency_matched_random(returns[te], decision, payout),
