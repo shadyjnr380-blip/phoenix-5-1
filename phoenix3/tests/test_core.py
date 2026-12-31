@@ -1,39 +1,117 @@
 import numpy as np
 import pandas as pd
+
 from phoenix3.features import make_features, FEATURES
-from phoenix3.engine import make_labels
+from phoenix3.engine import make_labels, _metrics
 from phoenix3.validation import purged_partitions, wilson
 
+
 def sample(n=2200):
-    rng=np.random.default_rng(7)
-    idx=pd.date_range("2025-01-01",periods=n,freq="15min",tz="UTC")
-    r=rng.normal(0,0.0004,n)
-    close=1.1*np.exp(np.cumsum(r))
-    op=np.r_[close[0],close[:-1]]
-    wiggle=np.abs(rng.normal(0,0.0002,n))
-    return pd.DataFrame({"open":op,"high":np.maximum(op,close)+wiggle,
-       "low":np.minimum(op,close)-wiggle,"close":close,
-       "volume":rng.integers(10,1000,n)},index=idx)
+    rng = np.random.default_rng(7)
+    idx = pd.date_range("2025-01-01", periods=n, freq="15min", tz="UTC")
+    r = rng.normal(0, 0.0004, n)
+    close = 1.1 * np.exp(np.cumsum(r))
+    op = np.r_[close[0], close[:-1]]
+    wiggle = np.abs(rng.normal(0, 0.0002, n))
+    return pd.DataFrame({
+        "open": op,
+        "high": np.maximum(op, close) + wiggle,
+        "low": np.minimum(op, close) - wiggle,
+        "close": close,
+        "volume": rng.integers(10, 1000, n)
+    }, index=idx)
+
 
 def test_features_are_finite_after_warmup():
-    f=make_features(sample())
+    f = make_features(sample())
     assert set(FEATURES).issubset(f.columns)
-    assert f.dropna().shape[0]>1000
+    assert f.dropna().shape[0] > 1000
 
-def test_labels_use_future_close_and_neutral_class():
-    c=pd.Series([1.0,1.1,.9,.9])
-    y=make_labels(c,1,0.01)
-    assert y.iloc[0]==1
-    assert y.iloc[1]==-1
-    assert y.iloc[2]==0
-    assert np.isnan(y.iloc[-1])
+
+def test_features_do_not_repaint_past_rows():
+    candles = sample()
+    before = make_features(candles)
+    changed = candles.copy()
+    changed.iloc[-1, changed.columns.get_loc("high")] *= 1.03
+    changed.iloc[-1, changed.columns.get_loc("low")] *= .97
+    changed.iloc[-1, changed.columns.get_loc("close")] *= 1.02
+    after = make_features(changed)
+    pd.testing.assert_series_equal(before.iloc[-20], after.iloc[-20], check_names=False)
+
+
+def test_labels_enter_next_candle_open_and_settle_expiry_close():
+    idx = pd.date_range("2026-01-01", periods=4, freq="15min", tz="UTC")
+    candles = pd.DataFrame({
+        "open":  [1.0, 2.0, 1.0, 1.0],
+        "high":  [1.1, 2.1, 1.3, 1.1],
+        "low":   [.9, 1.7, .9, .9],
+        "close": [1.0, 1.8, 1.2, 1.0],
+    }, index=idx)
+    labels, returns = make_labels(candles, expiry_bars=1, neutral_move=0.0)
+    # Row 0 enters at 2.0 (next open), not 1.0 (signal candle close).
+    assert returns.iloc[0] == pytest.approx(1.8 / 2.0 - 1.0)
+    assert labels.iloc[0] == -1
+    assert labels.iloc[1] == 1
+    assert labels.iloc[2] == -1
+    assert np.isnan(labels.iloc[3])
+
+
+def test_expiry_uses_requested_future_candle_close():
+    idx = pd.date_range("2026-01-01", periods=5, freq="15min", tz="UTC")
+    candles = pd.DataFrame({
+        "open": [1.0, 2.0, 3.0, 1.0, 1.0],
+        "high": [1.1, 2.1, 3.1, 1.1, 1.1],
+        "low": [.9, 1.9, 2.9, .9, .9],
+        "close": [1.0, 2.0, 3.3, 1.0, 1.0],
+    }, index=idx)
+    labels, returns = make_labels(candles, expiry_bars=2, neutral_move=0.0)
+    # Signal on row 0: entry at row 1 open (2.0), expiry at row 2 close (3.3).
+    assert returns.iloc[0] == pytest.approx(3.3 / 2.0 - 1.0)
+    assert labels.iloc[0] == 1
+
+
+def test_labels_discard_missing_candle_gap():
+    idx = pd.to_datetime([
+        "2026-01-01T00:00:00Z",
+        "2026-01-01T00:15:00Z",
+        "2026-01-01T00:45:00Z",
+        "2026-01-01T01:00:00Z",
+    ])
+    candles = pd.DataFrame({
+        "open": [1.0, 1.0, 1.0, 1.0],
+        "high": [1.1, 1.1, 1.1, 1.1],
+        "low": [.9, .9, .9, .9],
+        "close": [1.0, 1.1, 1.1, 1.1],
+    }, index=idx)
+    labels, returns = make_labels(candles, expiry_bars=1, neutral_move=0.0)
+    assert np.isnan(labels.iloc[1])
+    assert np.isnan(returns.iloc[1])
+
+
+def test_metrics_use_binary_trade_direction_and_ties_as_zero_pnl():
+    actual_returns = np.array([.01, -.01, 0.0, -.02])
+    y = np.array([1, -1, 0, -1])
+    probs = np.tile([.1, .1, .8], (4, 1))
+    chosen = np.ones(4, dtype=int)
+    metrics = _metrics(actual_returns, y, probs, chosen, payout=.80)
+    assert metrics["wins"] == 1
+    assert metrics["losses"] == 2
+    assert metrics["ties"] == 1
+    assert metrics["net_profit_stakes"] == pytest.approx(-1.2)
+    assert metrics["expectancy_per_stake"] == pytest.approx(-.3)
+    assert metrics["longest_losing_streak"] == 2
+
 
 def test_purged_partitions_are_ordered_and_disjoint():
-    p=purged_partitions(2000,8)
+    p = purged_partitions(2000, 8)
     assert p["train"][-1] < p["calibration"][0]
     assert p["calibration"][-1] < p["selection"][0]
     assert p["selection"][-1] < p["test"][0]
 
+
 def test_wilson_interval():
-    lo,hi=wilson(80,100)
-    assert lo<.8<hi
+    lo, hi = wilson(80, 100)
+    assert lo < .8 < hi
+
+
+import pytest
