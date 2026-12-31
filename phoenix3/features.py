@@ -61,8 +61,8 @@ def make_features(m15: pd.DataFrame) -> pd.DataFrame:
     f["momentum"] = x.close.pct_change(8)/(vol*np.sqrt(8))
     f["breakout_up"] = (x.close-x.high.shift(1).rolling(20).max())/atr
     f["breakout_down"] = (x.low.shift(1).rolling(20).min()-x.close)/atr
-    f["volume_z"] = (x.volume-vmean)/vstd
-    f["volume_change"] = x.volume.pct_change().replace([np.inf,-np.inf],np.nan)
+    f["volume_z"] = ((x.volume-vmean)/vstd).fillna(0)
+    f["volume_change"] = x.volume.pct_change().replace([np.inf,-np.inf],np.nan).fillna(0)
     hour = x.index.hour+x.index.minute/60
     f["hour_sin"],f["hour_cos"] = np.sin(2*np.pi*hour/24),np.cos(2*np.pi*hour/24)
     wd = x.index.day_of_week
