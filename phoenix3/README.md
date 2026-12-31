@@ -79,3 +79,8 @@ FLEX is designed to reduce excessive silence while retaining a directional-vs-ne
 The inference response exposes `qualified_signal`, `flex_signal`, and `recommended_signal`. Existing `signal` remains the QUALIFIED result for backward compatibility. FLEX must remain labelled experimental in any later user interface or bot integration.
 
 Version 4.0 does not claim 100x runtime speed. Performance improvements must be benchmarked on the actual host and representative datasets before any speed multiplier is advertised.
+
+
+## Automated research and deployment packaging
+
+Every PHOENIX 3 workflow run validates the code, trains EURUSD and GBPUSD independently, then verifies both locked out-of-sample reports and model SHA-256 hashes. Only when both pair jobs succeed does the final job create `phoenix3-deployment-bundle.zip` with the two model sets, pair reports, OOS outputs, and a combined review. The bundle is a research/paper package only: Dukascopy BID data is not verified Pocket Option execution pricing, and packaging does not approve live trading. The workflow is registered on the repository default branch but only runs for pushes to `phoenix-3-research`.
