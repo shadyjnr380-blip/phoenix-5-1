@@ -1,0 +1,284 @@
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+import sqlite3
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import httpx
+import numpy as np
+import pandas as pd
+
+from .biquote_collector import SCHEMA
+
+log = logging.getLogger("phoenix3.itick_collector")
+PAIRS = ("EURUSD", "GBPUSD")
+FEED_ID = "ITICK_FOREX_KLINE_V1"
+BASE_URL = os.environ.get("ITICK_API_BASE_URL", "https://api-free.itick.org").rstrip("/")
+RATE_INTERVAL = 12.5  # Free plan: no more than five REST calls per minute.
+
+
+class ItickCollector:
+    """iTick-only M1 archive, locally aggregated M15 features and paper research."""
+
+    def __init__(self, db_path=None, days=None):
+        self.db_path = Path(db_path or os.environ.get("PHOENIX_DB_PATH", "/data/phoenix_biquote.sqlite3"))
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self.days = int(days or os.environ.get("ITICK_HISTORY_DAYS", "60"))
+        if not 30 <= self.days <= 180:
+            raise ValueError("ITICK_HISTORY_DAYS must be between 30 and 180")
+        self.token = os.environ.get("ITICK_API_TOKEN", "").strip()
+        if not self.token:
+            raise RuntimeError("ITICK_API_TOKEN is not configured")
+        self._last_request = 0.0
+        with self.connect() as db:
+            db.executescript(SCHEMA)
+            db.execute("""CREATE TABLE IF NOT EXISTS itick_history_state (
+                pair TEXT PRIMARY KEY, oldest_timestamp TEXT, target_start TEXT,
+                completed INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL
+            )""")
+
+    def connect(self):
+        db = sqlite3.connect(self.db_path, timeout=30)
+        db.execute("PRAGMA journal_mode=WAL")
+        return db
+
+    async def _throttle(self):
+        loop = asyncio.get_running_loop()
+        now = loop.time()
+        wait = RATE_INTERVAL - (now - self._last_request)
+        if self._last_request and wait > 0:
+            await asyncio.sleep(wait)
+        self._last_request = loop.time()
+
+    async def _request(self, client, et_ms=None, limit=500):
+        await self._throttle()
+        params = {"region": "GB", "codes": ",".join(PAIRS), "kType": "1", "limit": str(limit)}
+        if et_ms is not None:
+            params["et"] = str(int(et_ms))
+        response = await client.get(
+            f"{BASE_URL}/forex/klines", params=params,
+            headers={"accept": "application/json", "token": self.token},
+        )
+        response.raise_for_status()
+        payload = response.json()
+        if not isinstance(payload, dict) or payload.get("code") != 0:
+            raise RuntimeError(
+                f"iTick K-line API rejected request: code={payload.get('code') if isinstance(payload, dict) else 'invalid'} "
+                f"message={payload.get('msg') if isinstance(payload, dict) else 'invalid response'}"
+            )
+        data = payload.get("data")
+        if not isinstance(data, dict):
+            raise RuntimeError("iTick batch K-line response has an unexpected data shape")
+        return data
+
+    @staticmethod
+    def _bars_frame(rows, now):
+        if not isinstance(rows, list):
+            raise ValueError("iTick pair K-line payload must be a list")
+        parsed = []
+        for bar in rows:
+            try:
+                ts = pd.to_datetime(int(bar["t"]), unit="ms", utc=True)
+                vals = {k: float(bar[field]) for k, field in
+                        (("open", "o"), ("high", "h"), ("low", "l"), ("close", "c"))}
+                vol = float(bar["v"]) if bar.get("v") is not None else np.nan
+            except (KeyError, TypeError, ValueError, OverflowError):
+                continue
+            if ts.second or ts.microsecond or ts + pd.Timedelta(minutes=1) > pd.Timestamp(now):
+                continue  # Exclude the current, incomplete minute.
+            if not np.isfinite(list(vals.values())).all() or min(vals.values()) <= 0:
+                continue
+            if vals["high"] < max(vals["open"], vals["low"], vals["close"]):
+                continue
+            if vals["low"] > min(vals["open"], vals["high"], vals["close"]):
+                continue
+            parsed.append({"timestamp": ts, **vals, "volume": vol})
+        if not parsed:
+            return pd.DataFrame(columns=["open", "high", "low", "close", "volume"],
+                                index=pd.DatetimeIndex([], tz="UTC", name="timestamp"))
+        frame = pd.DataFrame(parsed).set_index("timestamp").sort_index()
+        return frame[~frame.index.duplicated(keep="last")]
+
+    def store_m1(self, pair, frame):
+        inserted = 0
+        with self.connect() as db:
+            for ts, row in frame.iterrows():
+                cur = db.execute(
+                    """INSERT OR IGNORE INTO execution_m1
+                    (feed_id,pair,open_time,open,high,low,close,tick_volume)
+                    VALUES(?,?,?,?,?,?,?,?)""",
+                    (FEED_ID, pair, ts.isoformat(), float(row.open), float(row.high),
+                     float(row.low), float(row.close),
+                     None if pd.isna(row.volume) else float(row.volume)))
+                inserted += cur.rowcount
+        return inserted
+
+    def load_m1(self, pair):
+        with self.connect() as db:
+            rows = db.execute(
+                """SELECT open_time,open,high,low,close,tick_volume FROM execution_m1
+                WHERE feed_id=? AND pair=? ORDER BY open_time""", (FEED_ID, pair)).fetchall()
+        if not rows:
+            return pd.DataFrame(columns=["open","high","low","close","volume"],
+                                index=pd.DatetimeIndex([], tz="UTC", name="timestamp"))
+        frame = pd.DataFrame(rows, columns=["timestamp","open","high","low","close","volume"])
+        frame["timestamp"] = pd.to_datetime(frame["timestamp"], utc=True)
+        return frame.set_index("timestamp").sort_index()
+
+    def build_m15(self, pair):
+        m1 = self.load_m1(pair)
+        if m1.empty:
+            return 0
+        # iTick M1 timestamps are bar starts. Build only complete UTC M15 bars.
+        grouped = m1.resample("15min", label="right", closed="left")
+        m15 = grouped.agg({
+            "open": "first", "high": "max", "low": "min", "close": "last",
+            "volume": lambda x: x.sum(min_count=1)
+        })
+        counts = grouped["close"].count()
+        m15 = m15.loc[counts == 15].dropna(subset=["open","high","low","close"])
+        inserted = 0
+        with self.connect() as db:
+            for close_time, row in m15.iterrows():
+                open_time = close_time - pd.Timedelta(minutes=15)
+                cur = db.execute(
+                    """INSERT OR IGNORE INTO candles_m15
+                    (feed_id,pair,open_time,close_time,open,high,low,close,tick_volume)
+                    VALUES(?,?,?,?,?,?,?,?,?)""",
+                    (FEED_ID,pair,open_time.isoformat(),close_time.isoformat(),
+                     float(row.open),float(row.high),float(row.low),float(row.close),
+                     None if pd.isna(row.volume) else float(row.volume)))
+                inserted += cur.rowcount
+        return inserted
+
+    def record_history(self, pair, oldest, target, completed):
+        with self.connect() as db:
+            db.execute(
+                """INSERT INTO itick_history_state(pair,oldest_timestamp,target_start,completed,updated_at)
+                VALUES(?,?,?,?,?) ON CONFLICT(pair) DO UPDATE SET
+                oldest_timestamp=excluded.oldest_timestamp,target_start=excluded.target_start,
+                completed=excluded.completed,updated_at=excluded.updated_at""",
+                (pair, oldest.isoformat() if oldest is not None else None,
+                 target.isoformat(), int(completed), datetime.now(timezone.utc).isoformat()))
+
+    async def backfill(self, client=None):
+        """Resume-safe backward M1 pagination; batch endpoint covers both pairs per call."""
+        owns_client = client is None
+        if owns_client:
+            client = httpx.AsyncClient(timeout=30.0)
+        try:
+            now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+            target = now - timedelta(days=self.days)
+            cursor = int(now.timestamp() * 1000)
+            page_count = 0
+            while True:
+                data = await self._request(client, et_ms=cursor, limit=500)
+                earliest = None
+                inserted = 0
+                for pair in PAIRS:
+                    frame = self._bars_frame(data.get(pair, []), now)
+                    if not frame.empty:
+                        inserted += self.store_m1(pair, frame)
+                        first = int(frame.index[0].timestamp() * 1000)
+                        earliest = first if earliest is None else min(earliest, first)
+                page_count += 1
+                for pair in PAIRS:
+                    self.build_m15(pair)
+                    m1 = self.load_m1(pair)
+                    oldest = m1.index[0].to_pydatetime() if not m1.empty else None
+                    done = oldest is not None and oldest <= target
+                    self.record_history(pair, oldest, target, done)
+                log.info("iTick historical page=%d inserted_m1=%d cursor=%s",
+                         page_count, inserted, cursor)
+                if earliest is None:
+                    log.warning("iTick historical pagination returned no bars; stopping safely")
+                    break
+                cursor = earliest - 1
+                if pd.to_datetime(earliest, unit="ms", utc=True).to_pydatetime() <= target:
+                    break
+                if page_count >= 2000:
+                    raise RuntimeError("iTick backfill safety page limit reached")
+            summary = {}
+            for pair in PAIRS:
+                m1 = self.load_m1(pair)
+                self.build_m15(pair)
+                with self.connect() as db:
+                    n15 = db.execute(
+                        "SELECT COUNT(*) FROM candles_m15 WHERE feed_id=? AND pair=?",
+                        (FEED_ID,pair)).fetchone()[0]
+                summary[pair] = {"m1_rows": len(m1), "m15_rows": n15,
+                                 "oldest_m1": m1.index[0].isoformat() if not m1.empty else None}
+                if n15 < 1500:
+                    raise RuntimeError(f"{pair} has only {n15} complete M15 bars; need at least 1500")
+            log.info("iTick historical backfill complete summary=%s", summary)
+            return summary
+        finally:
+            if owns_client:
+                await client.aclose()
+
+    async def collect_latest(self, client=None):
+        owns_client = client is None
+        if owns_client:
+            client = httpx.AsyncClient(timeout=20.0)
+        try:
+            data = await self._request(client, limit=3)
+            now = datetime.now(timezone.utc)
+            result = {}
+            for pair in PAIRS:
+                frame = self._bars_frame(data.get(pair, []), now)
+                inserted = self.store_m1(pair, frame)
+                m15_inserted = self.build_m15(pair)
+                m1 = self.load_m1(pair)
+                latest = m1.index[-1] if not m1.empty else None
+                age = (pd.Timestamp(now) - latest - pd.Timedelta(minutes=1)).total_seconds() if latest is not None else None
+                status = "healthy" if age is not None and 0 <= age <= 180 else "stale"
+                result[pair] = {"status": status, "m1_inserted": inserted,
+                                "m15_inserted": m15_inserted, "latest_m1_open": latest.isoformat() if latest is not None else None,
+                                "age_seconds": age}
+                log.info("iTick live pair=%s status=%s m1_inserted=%d m15_inserted=%d age_seconds=%s",
+                         pair, status, inserted, m15_inserted, round(age,1) if age is not None else None)
+            return result
+        finally:
+            if owns_client:
+                await client.aclose()
+
+    async def run_forever(self):
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            await self.backfill(client)
+            while True:
+                try:
+                    await self.collect_latest(client)
+                except Exception:
+                    log.exception("iTick live collection failed; will retry")
+                await asyncio.sleep(RATE_INTERVAL)
+
+    def train_and_validate(self, output_dir="/data/phoenix3_itick_models"):
+        from .engine import research
+        output = Path(output_dir)
+        output.mkdir(parents=True, exist_ok=True)
+        reports = {}
+        for pair in PAIRS:
+            m1 = self.load_m1(pair)
+            with self.connect() as db:
+                rows = db.execute(
+                    """SELECT close_time,open,high,low,close,tick_volume FROM candles_m15
+                    WHERE feed_id=? AND pair=? ORDER BY close_time""", (FEED_ID,pair)).fetchall()
+            m15 = pd.DataFrame(rows, columns=["timestamp","open","high","low","close","volume"])
+            m15["timestamp"] = pd.to_datetime(m15["timestamp"], utc=True)
+            m15 = m15.set_index("timestamp").sort_index()
+            if len(m15) < 1500 or len(m1) < 20000:
+                raise RuntimeError(f"{pair} lacks sufficient iTick M15/M1 data for model validation")
+            m1.to_csv(output / f"{pair}_source_m1.csv", index_label="timestamp")
+            m15.to_csv(output / f"{pair}_source_m15.csv", index_label="timestamp")
+            report = research(
+                pair, m15, payout=0.50, expiry_bars=1, neutral_move=0.0,
+                output_dir=output,
+                feed_type="ITICK_FOREX_KLINE — iTick OHLC; execution-price equivalence to Pocket Option is unverified",
+                execution_m1=m1, entry_lead_seconds=60, expiry_minutes=15
+            )
+            reports[pair] = report.get("test", {})
+            log.info("iTick model research completed pair=%s locked_test=%s", pair, reports[pair])
+        return reports
