@@ -653,3 +653,19 @@ def test_predict_latest_always_returns_directional_forecast_with_specialist_vote
     assert result["specialist_votes"] == {"one":"BUY","two":"BUY","three":"SELL"}
     assert result["consensus_votes"] == {"BUY":2,"SELL":1}
     assert result["signal"] == "WAIT"
+
+
+def test_opportunity_cadence_measures_one_signal_per_two_m15_bars():
+    from phoenix3.engine import _opportunity_cadence
+    result = _opportunity_cadence(np.array([1, 0, 0, -1, 0, 0]), window_bars=2)
+    assert result["complete_windows"] == 3
+    assert result["windows_with_at_least_one_signal"] == 2
+    assert result["window_coverage_pct"] == pytest.approx(200 / 3)
+    assert result["signals"] == 2
+    assert result["guaranteed"] is False
+
+
+def test_opportunity_cadence_rejects_invalid_window():
+    from phoenix3.engine import _opportunity_cadence
+    with pytest.raises(ValueError, match="positive window size"):
+        _opportunity_cadence(np.array([1, 0]), window_bars=0)
