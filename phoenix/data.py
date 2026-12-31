@@ -41,9 +41,14 @@ def fetch_dukas(pair, start, end):
 def download_pair(pair, days, batch_days=5):
     """Download M1 candles in bounded batches; cache raw candles locally."""
     import logging
+    if pair not in INSTRUMENT_NAMES:
+        raise ValueError(f"Unsupported pair: {pair}")
+    if days <= 0 or batch_days <= 0:
+        raise ValueError("days and batch_days must be positive")
     end = datetime.now(timezone.utc).replace(second=0, microsecond=0)
     start = end - timedelta(days=int(days))
     chunks = []
+    failed_batches = []
     cursor = start
     while cursor < end:
         chunk_end = min(cursor + timedelta(days=batch_days), end)
@@ -60,8 +65,14 @@ def download_pair(pair, days, batch_days=5):
                 logging.warning("%s download batch failed (%s/3): %s", pair, attempt+1, exc)
                 time.sleep(2 * (attempt + 1))
         if last_error is not None:
-            logging.warning("%s batch skipped: %s to %s", pair, cursor, chunk_end)
+            failed_batches.append((cursor, chunk_end, str(last_error)))
         cursor = chunk_end
+
+    if failed_batches:
+        raise RuntimeError(
+            f"{pair}: refusing to save incomplete history; "
+            f"{len(failed_batches)} batch(es) failed"
+        )
 
     if not chunks:
         raise RuntimeError(f"No Dukascopy data returned for {pair}. Check network/package/instrument.")
@@ -84,7 +95,11 @@ def load_pair(pair, days, batch_days=5, refresh=True):
 
 def to_timeframe(m1, minutes):
     """M1 input timestamps are candle-open times; output index marks candle close."""
-    x = m1.copy()
+    if not isinstance(minutes, int) or minutes <= 0:
+        raise ValueError("minutes must be a positive integer")
+    if m1 is None or m1.empty:
+        return pd.DataFrame(columns=["open","high","low","close"])
+    x = clean_ohlc(m1).sort_index()
     x.index = x.index + pd.Timedelta(minutes=1)
     rule = f"{minutes}min"
     out = x.resample(rule, label="right", closed="right").agg({
