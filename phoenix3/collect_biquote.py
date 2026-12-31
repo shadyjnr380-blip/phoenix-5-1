@@ -9,6 +9,7 @@ import httpx
 from .biquote_collector import BiquoteM15Collector, PAIRS
 from .itick_probe import verify_itick_auth, verify_itick_history_window
 from .itick_collector import ItickCollector
+from .telegram_bot import run_telegram_bot
 
 
 async def run_itick():
@@ -62,6 +63,11 @@ async def main():
     tasks = [collector.run_forever(interval_seconds=interval) for collector in collectors]
     if itick_enabled:
         tasks.append(run_itick())
+    if os.environ.get("TELEGRAM_BOT_TOKEN"):
+        logger.info("Telegram integration enabled; waiting for private chat /start")
+        tasks.append(run_telegram_bot())
+    else:
+        logger.warning("TELEGRAM_BOT_TOKEN is absent; Telegram integration is built but inactive")
     await asyncio.gather(*tasks)
 
 
