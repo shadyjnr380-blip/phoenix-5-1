@@ -72,7 +72,7 @@ def to_m15(m1):
     grouped = x.resample("15min", label="right", closed="right")
     out = grouped.agg({
         "open": "first", "high": "max", "low": "min",
-        "close": "last", "volume": "sum"
+        "close": "last", "volume": lambda values: values.sum(min_count=1)
     })
     counts = grouped.close.count()
     return out.loc[counts == 15].dropna(subset=["open", "high", "low", "close"])
