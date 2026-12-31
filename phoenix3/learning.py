@@ -110,17 +110,56 @@ class LearningStore:
 
     def resolve_forecast(self, forecast_id, outcome, *, verification_source="UNSPECIFIED",
                          entry_time=None, expiry_time=None, entry_price=None, exit_price=None):
+        """Append an outcome only when its scheduled execution can be verified.
+
+        A forecast is formed at a completed M15 candle. PHOENIX enters 60
+        seconds later and settles 15 minutes after entry. Missing execution
+        evidence is not a loss, win, or verified outcome: it remains pending.
+        """
         if outcome not in {-1,0,1}: raise ValueError("Outcome must be -1, 0, or 1")
+        if not isinstance(verification_source,str) or not verification_source.strip() or verification_source=="UNSPECIFIED":
+            return False
+        if any(v is None for v in (entry_time,expiry_time,entry_price,exit_price)):
+            return False
         for name, price in (("entry_price",entry_price),("exit_price",exit_price)):
-            if price is not None and (not np.isfinite(float(price)) or float(price)<=0):
+            if not np.isfinite(float(price)) or float(price)<=0:
                 raise ValueError(f"{name} must be finite and positive")
-        details={"entry_time":entry_time,"expiry_time":expiry_time,
-                 "entry_price":entry_price,"exit_price":exit_price}
+        from datetime import datetime, timedelta
+        def parse_utc(value, name):
+            if not isinstance(value,str) or not value.strip():
+                raise ValueError(f"{name} must be an ISO-8601 timestamp")
+            try:
+                parsed=datetime.fromisoformat(value.replace("Z","+00:00"))
+            except ValueError as exc:
+                raise ValueError(f"{name} must be an ISO-8601 timestamp") from exc
+            if parsed.tzinfo is None:
+                raise ValueError(f"{name} must include a timezone")
+            return parsed.astimezone(__import__("datetime").timezone.utc)
+        entry=parse_utc(entry_time,"entry_time")
+        expiry=parse_utc(expiry_time,"expiry_time")
+        entry_price=float(entry_price); exit_price=float(exit_price)
+        price_outcome=1 if exit_price>entry_price else (-1 if exit_price<entry_price else 0)
+        if int(outcome)!=price_outcome:
+            raise ValueError("Outcome does not match verified entry and exit prices")
         with self.connect() as db:
+            forecast=db.execute(
+                "SELECT candle_time,expiry_time FROM forecasts WHERE id=?",
+                (int(forecast_id),),
+            ).fetchone()
+            if forecast is None:
+                raise ValueError("Unknown forecast_id")
+            candle=parse_utc(forecast[0],"candle_time")
+            recorded_expiry=parse_utc(forecast[1],"forecast expiry_time")
+            if entry != candle + timedelta(seconds=60):
+                raise ValueError("Entry timestamp must be exactly 60 seconds after signal candle close")
+            if expiry != entry + timedelta(minutes=15) or expiry != recorded_expiry:
+                raise ValueError("Expiry timestamp must be exactly 15 minutes after scheduled entry and match forecast")
+            details={"entry_time":entry.isoformat(),"expiry_time":expiry.isoformat(),
+                     "entry_price":entry_price,"exit_price":exit_price}
             cur=db.execute("""INSERT OR IGNORE INTO forecast_events
                 (forecast_id,event_type,occurred_at,outcome,verification_source,details_json)
                 VALUES(?,'OUTCOME_VERIFIED',?,?,?,?)""",
-                (int(forecast_id),time.time(),int(outcome),str(verification_source),
+                (int(forecast_id),time.time(),int(outcome),verification_source.strip(),
                  json.dumps(details,allow_nan=False)))
             return cur.rowcount==1
 

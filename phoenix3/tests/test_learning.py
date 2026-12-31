@@ -4,12 +4,18 @@ from phoenix3.learning import LearningStore, population_stability_index, promoti
 
 def test_forecast_journal_and_resolution(tmp_path):
     s=LearningStore(tmp_path/"learn.sqlite")
-    s.record_forecast(pair="EURUSD",feed_id="fx-test",candle_time="t1",expiry_time="2099-01-01",
-      probabilities=[.1,.2,.7],signal="BUY",model_version="v1",features={"rsi":.6})
+    s.record_forecast(pair="EURUSD",feed_id="fx-test",candle_time="2025-01-01T00:00:00Z",
+      expiry_time="2025-01-01T00:16:00Z",probabilities=[.1,.2,.7],signal="BUY",
+      model_version="v1",features={"rsi":.6})
     with s.connect() as db:
         row=db.execute("SELECT id FROM forecasts").fetchone()
-    assert s.resolve_forecast(row[0],1)
-    assert not s.resolve_forecast(row[0],-1)
+    assert not s.resolve_forecast(row[0],1,verification_source="fx-test")
+    assert s.resolve_forecast(row[0],1,verification_source="fx-test",
+      entry_time="2025-01-01T00:01:00Z",expiry_time="2025-01-01T00:16:00Z",
+      entry_price=1.1,exit_price=1.101)
+    assert not s.resolve_forecast(row[0],-1,verification_source="tamper",
+      entry_time="2025-01-01T00:01:00Z",expiry_time="2025-01-01T00:16:00Z",
+      entry_price=1.1,exit_price=1.101)
     m=s.recent_performance("EURUSD","v1")
     assert m["resolved"]==1 and m["accuracy"]==1
 

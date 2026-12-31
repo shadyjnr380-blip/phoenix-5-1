@@ -14,5 +14,4 @@ jobs:
           python-version: '3.11'
           cache: pip
       - run: pip install -r phoenix3/requirements.txt pytest
-      - run: pip install --no-deps -e .
       - run: python -m pytest -q phoenix3/tests
