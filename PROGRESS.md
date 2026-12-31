@@ -68,3 +68,12 @@ Last updated: 2026-12-31
 - No secrets in source control or chat.
 - No automatic model promotion.
 - No production merge or deployment without explicit approval.
+
+
+## Calendar lockbox implementation update — 2026-12-31
+- Replaced the percentage-based final test partition with a date-based lockbox: the newest calendar month is held out completely; earlier data is divided chronologically into train/calibration/selection blocks with the label horizon purged at each boundary and before the lockbox.
+- Research reports now identify the held-out month explicitly as `locked_month`.
+- Added a deterministic test proving the newest calendar month is absent from train/calibration/selection and is the only test partition.
+- Latest PHOENIX 3 research workflow passed on code commit `b2bed58c3a5c530853d904948b7a8e7cb3c03f06`: 13 tests passed.
+- Main repository PHOENIX checks passed on the same code commit.
+- Still no performance backtest, no pair/expiry/payout confirmation, and no broker-feed validation. A passing unit-test suite is not a trading-performance result.
