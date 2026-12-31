@@ -36,6 +36,6 @@ python -m phoenix3.train_duka --pairs EURUSD GBPUSD USDJPY --days 365 --payout 0
 
 ## Model design
 
-The current research prototype contains logistic regression, ExtraTrees and histogram gradient boosting candidates; EMA/RSI/ATR/price-action features; and separate chronological partitions. Static review has identified defects that must be fixed before any backtest is trusted. See the repository `PROGRESS.md`.
+The current research prototype contains logistic regression, ExtraTrees and histogram gradient boosting candidates; EMA/RSI/ATR/price-action features; and separate chronological partitions. Deterministic execution/label tests currently pass, but no trading-performance backtest has been run. See the repository `PROGRESS.md` for the exact status.
 
 All results are feed-specific. No model can promise 100% accuracy or guaranteed profits.
