@@ -19,7 +19,7 @@ PAIRS = ("EURUSD", "GBPUSD")
 FEED_ID = "ITICK_FOREX_KLINE_V1"
 MODEL_FEED_TYPE = "ITICK_FOREX_KLINE — iTick OHLC; execution-price equivalence to Pocket Option is unverified"
 BASE_URL = os.environ.get("ITICK_API_BASE_URL", "https://api-free.itick.org").rstrip("/")
-RATE_INTERVAL = 16.0  # Free plan: no more than five REST calls per minute.
+RATE_INTERVAL = 13.5  # Free plan: no more than five REST calls per minute.
 
 
 class ItickCollector:
