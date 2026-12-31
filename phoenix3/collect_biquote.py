@@ -4,6 +4,8 @@ import asyncio
 import logging
 import os
 
+import httpx
+
 from .biquote_collector import BiquoteM15Collector, PAIRS
 from .itick_probe import verify_itick_auth
 from .itick_collector import ItickCollector
@@ -12,7 +14,7 @@ from .itick_collector import ItickCollector
 async def run_itick():
     try:
         collector = ItickCollector()
-        async with __import__("httpx").AsyncClient(timeout=30.0) as client:
+        async with httpx.AsyncClient(timeout=30.0) as client:
             await collector.backfill(client)
             try:
                 await asyncio.to_thread(collector.train_and_validate)
