@@ -207,7 +207,8 @@ def _select_model_tournament_winner(scorecard):
     return min(ranked)[1]
 
 
-def _walk_forward_candidate_score(X, y, folds, model_factory, instability_penalty=0.25):
+def _walk_forward_candidate_score(X, y, folds, model_factory, instability_penalty=0.25,
+                                  return_oof=False):
     """Refit and recalibrate a candidate using only data before each validation fold."""
     from sklearn.isotonic import IsotonicRegression
     X = np.asarray(X, dtype=float)
@@ -282,8 +283,9 @@ def _walk_forward_candidate_score(X, y, folds, model_factory, instability_penalt
         (all_probs - np.eye(3)[all_labels]) ** 2
     ))
     result["fold_rows"] = [int(len(labels)) for labels in fold_labels]
-    result["fold_probabilities"] = fold_probabilities
-    result["fold_labels"] = fold_labels
+    if return_oof:
+        result["fold_probabilities"] = fold_probabilities
+        result["fold_labels"] = fold_labels
     return result
 
 
@@ -784,7 +786,8 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
     common_fold_labels = None
     for name in fitted:
         walk = _walk_forward_candidate_score(
-            X, y, tournament_folds, lambda name=name: _models()[name]
+            X, y, tournament_folds, lambda name=name: _models()[name],
+            return_oof=True
         )
         candidate_oof[name] = walk["fold_probabilities"]
         if common_fold_labels is None:
