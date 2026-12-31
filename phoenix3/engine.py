@@ -188,14 +188,37 @@ def _walk_forward_candidate_score(X, y, folds, model_factory, instability_penalt
     """Refit and recalibrate a candidate using only data before each validation fold."""
     from sklearn.isotonic import IsotonicRegression
     X = np.asarray(X, dtype=float)
-    y = np.asarray(y, dtype=int)
-    if X.ndim != 2 or len(X) != len(y) or not folds:
+    raw_y = np.asarray(y)
+    if X.ndim != 2 or X.shape[0] != len(raw_y) or not folds:
         raise ValueError("Walk-forward candidate inputs must be aligned and non-empty")
+    if not np.isfinite(X).all() and np.isinf(X).any():
+        raise ValueError("Walk-forward features must not contain infinite values")
+    try:
+        numeric_y = raw_y.astype(float)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Walk-forward labels must be numeric SELL=-1, WAIT=0, BUY=1") from exc
+    if (not np.isfinite(numeric_y).all()
+            or not np.equal(numeric_y, np.rint(numeric_y)).all()
+            or not np.isin(numeric_y, CLASSES).all()):
+        raise ValueError("Walk-forward labels must be exact classes SELL=-1, WAIT=0, BUY=1")
+    y = numeric_y.astype(int)
     fold_probabilities, fold_labels = [], []
+    previous_end = -1
     for fold in folds:
-        fold = np.asarray(fold, dtype=int)
-        if fold.ndim != 1 or len(fold) < 1 or np.any(np.diff(fold) <= 0):
-            raise ValueError("Walk-forward folds must contain increasing row indices")
+        raw_fold = np.asarray(fold)
+        try:
+            numeric_fold = raw_fold.astype(float)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Walk-forward folds must contain integer row indices") from exc
+        if (raw_fold.ndim != 1 or len(raw_fold) < 1
+                or not np.isfinite(numeric_fold).all()
+                or not np.equal(numeric_fold, np.rint(numeric_fold)).all()):
+            raise ValueError("Walk-forward folds must contain integer row indices")
+        fold = numeric_fold.astype(int)
+        if (np.any(np.diff(fold) <= 0) or fold[0] <= previous_end
+                or fold[0] < 0 or fold[-1] >= len(y)):
+            raise ValueError("Walk-forward folds must be ordered, disjoint, and within the data")
+        previous_end = int(fold[-1])
         start = int(fold[0])
         history_end = start - 2  # purge the two-bar label horizon before validation
         history = np.arange(max(0, history_end), dtype=int)
