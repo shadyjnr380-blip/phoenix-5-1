@@ -148,9 +148,18 @@ def test_m15_aggregation_does_not_fabricate_missing_volume():
     assert m15["volume"].isna().all()
 
 
-def test_research_rejects_pairs_outside_eurusd_scope():
-    with pytest.raises(ValueError, match="EURUSD only"):
-        research("GBPUSD", sample(), payout=0.8)
+def test_research_rejects_unsupported_cross_pair():
+    with pytest.raises(ValueError, match="Unsupported pair"):
+        research("EURGBP", sample(), payout=0.8)
+
+
+def test_three_major_pairs_are_supported_by_research_engine():
+    from phoenix3.engine import SUPPORTED_PAIRS
+    from phoenix3.train_duka import INSTRUMENTS
+    assert SUPPORTED_PAIRS == ("EURUSD", "GBPUSD", "USDJPY")
+    assert set(SUPPORTED_PAIRS) == set(INSTRUMENTS)
+    assert INSTRUMENTS["GBPUSD"] == "INSTRUMENT_FX_MAJORS_GBP_USD"
+    assert INSTRUMENTS["USDJPY"] == "INSTRUMENT_FX_MAJORS_USD_JPY"
 
 
 def test_research_rejects_non_15_minute_expiry():
@@ -158,9 +167,9 @@ def test_research_rejects_non_15_minute_expiry():
         research("EURUSD", sample(), payout=0.8, expiry_bars=2)
 
 
-def test_predictor_rejects_pairs_outside_eurusd_scope(tmp_path):
-    with pytest.raises(ValueError, match="EURUSD only"):
-        predict_latest("USDJPY", sample(), model_dir=tmp_path)
+def test_predictor_rejects_unsupported_cross_pair(tmp_path):
+    with pytest.raises(ValueError, match="Unsupported pair"):
+        predict_latest("EURGBP", sample(), model_dir=tmp_path)
 
     
 def test_engine_rejects_non_m15_candle_spacing():

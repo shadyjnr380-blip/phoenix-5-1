@@ -15,6 +15,7 @@ from .validation import purged_partitions, wilson
 from .benchmarks import payout_sensitivity, frequency_matched_random, momentum_baseline
 
 CLASSES = np.array([-1, 0, 1])  # SELL, WAIT/neutral, BUY
+SUPPORTED_PAIRS = ("EURUSD", "GBPUSD", "USDJPY")
 
 
 def _artifact_sha256(path):
@@ -216,8 +217,8 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
              output_dir="models_phoenix3", feed_type="UNSPECIFIED",
              execution_m1: pd.DataFrame | None = None,
              entry_lead_seconds=60, expiry_minutes=15):
-    if pair != "EURUSD":
-        raise ValueError("PHOENIX scope is EURUSD only")
+    if pair not in SUPPORTED_PAIRS:
+        raise ValueError(f"Unsupported pair {pair}; PHOENIX supports {", ".join(SUPPORTED_PAIRS)}")
     if expiry_bars != 1:
         raise ValueError("PHOENIX expiry is fixed to 15 minutes (one M15 bar)")
     if not np.isfinite(payout) or not 0 < payout <= 1:
@@ -390,7 +391,7 @@ def predict_latest(pair: str, candles: pd.DataFrame, model_dir="models_phoenix3"
     root = Path(model_dir)
     report = json.loads((root / f"{pair}_report.json").read_text())
     if report.get("pair") != pair or report.get("expiry_bars") != 1:
-        raise ValueError("Model report does not match EURUSD / 15-minute scope")
+        raise ValueError("Model report does not match requested pair / 15-minute scope")
     if report.get("entry_lead_seconds") != 60 or report.get("expiry_minutes") != 15:
         raise ValueError("Model report does not match the 60-second entry / 15-minute expiry schedule")
     if not expected_feed_type or report.get("feed_type") != expected_feed_type:

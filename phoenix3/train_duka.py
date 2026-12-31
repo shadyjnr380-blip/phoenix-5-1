@@ -10,13 +10,18 @@ from .engine import research
 
 INSTRUMENTS = {
     "EURUSD": "INSTRUMENT_FX_MAJORS_EUR_USD",
+    "GBPUSD": "INSTRUMENT_FX_MAJORS_GBP_USD",
+    "USDJPY": "INSTRUMENT_FX_MAJORS_USD_JPY",
 }
 
 
 def download_m1(pair, days):
     import dukascopy_python.compat as duka
     instruments = importlib.import_module("dukascopy_python.compat.instruments")
-    instrument = getattr(instruments, INSTRUMENTS[pair])
+    try:
+        instrument = getattr(instruments, INSTRUMENTS[pair])
+    except AttributeError as exc:
+        raise RuntimeError(f"Dukascopy instrument constant unavailable for {pair}: {INSTRUMENTS[pair]}") from exc
     end = datetime.now(timezone.utc).replace(second=0, microsecond=0)
     start = end - timedelta(days=days)
     chunks = []
@@ -80,7 +85,7 @@ def to_m15(m1):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--pairs", nargs="+", choices=["EURUSD"], default=["EURUSD"])
+    ap.add_argument("--pairs", nargs="+", choices=sorted(INSTRUMENTS), default=["EURUSD"])
     ap.add_argument("--days", type=int, default=365)
     ap.add_argument("--payout", type=float, default=0.50, help="Research assumption only; default 50%%, not a broker quote")
     ap.add_argument("--expiry-bars", type=int, choices=[1], default=1)
