@@ -97,7 +97,7 @@ def test_forecast_settles_from_entry_open_to_expiry_bar_close(tmp_path):
     with bot.connect() as db:
         row = db.execute(
             "SELECT entry_price,exit_price,forced_result,qualified_result,settled_at,notified_at "
-            "FROM phoenix3_forecast_results"
+            "FROM phoenix3_forecast_results_v2"
         ).fetchone()
     assert row[0] == 1.1
     assert row[1] == 1.101
