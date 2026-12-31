@@ -218,7 +218,7 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
              execution_m1: pd.DataFrame | None = None,
              entry_lead_seconds=60, expiry_minutes=15):
     if pair not in SUPPORTED_PAIRS:
-        raise ValueError(f"Unsupported pair {pair}; PHOENIX supports {", ".join(SUPPORTED_PAIRS)}")
+        raise ValueError("Unsupported pair " + pair + "; PHOENIX supports " + ", ".join(SUPPORTED_PAIRS))
     if expiry_bars != 1:
         raise ValueError("PHOENIX expiry is fixed to 15 minutes (one M15 bar)")
     if not np.isfinite(payout) or not 0 < payout <= 1:
