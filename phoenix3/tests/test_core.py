@@ -611,3 +611,39 @@ def test_specialist_tournament_reports_selection_and_locked_test_without_deployi
         assert specialist["locked_test"]["rows"] == 60
         assert specialist["test_used_for_specialist_or_threshold_selection"] is False
         assert 0 <= specialist["locked_test"]["brier_score"] <= 2
+
+
+def test_predict_latest_always_returns_directional_forecast_with_specialist_votes(tmp_path, monkeypatch):
+    import json
+    from joblib import dump
+    import phoenix3.engine as engine
+    candles = sample(260)
+    m1_index = pd.date_range(candles.index[-1] - pd.Timedelta(minutes=30),
+                             candles.index[-1] + pd.Timedelta(minutes=15), freq="min")
+    m1 = pd.DataFrame({
+        "open": np.ones(len(m1_index)), "high": np.ones(len(m1_index))*1.01,
+        "low": np.ones(len(m1_index))*.99, "close": np.ones(len(m1_index))
+    }, index=m1_index)
+    class VoteModel:
+        def __init__(self, probs): self.probs=np.asarray(probs); self.classes_=np.array([-1,0,1])
+        def predict_proba(self, x): return np.tile(self.probs, (len(x),1))
+    names=["one","two","three"]
+    hashes={}
+    for i,name in enumerate(names):
+        path=tmp_path/f"EURUSD_{name}.joblib"
+        dump(VoteModel([.1,.1,.8] if i<2 else [.8,.1,.1]),path)
+        hashes[name]=engine._artifact_sha256(path)
+    maps={name:{str(k):{"x":[0.0,1.0],"y":[0.0,1.0]} for k in range(3)} for name in names}
+    report={"pair":"EURUSD","expiry_bars":1,"entry_lead_seconds":60,"expiry_minutes":15,
+            "feed_type":"TEST","ensemble_weights":{n:1/3 for n in names},
+            "artifact_sha256":hashes,"calibration_maps":maps,
+            "flex_policy":{"enabled":False},"thresholds":{"BUY":None,"SELL":None}}
+    (tmp_path/"EURUSD_report.json").write_text(json.dumps(report))
+    monkeypatch.setattr(engine, "make_features", lambda *a,**k: pd.DataFrame(
+        {name:np.ones(len(candles)) for name in engine.FEATURES},index=candles.index))
+    result=engine.predict_latest("EURUSD",candles,model_dir=tmp_path,
+                                 expected_feed_type="TEST",execution_m1=m1)
+    assert result["directional_forecast"] in {"BUY","SELL"}
+    assert set(result["specialist_votes"].values()) <= {"BUY","SELL"}
+    assert sum(result["consensus_votes"].values()) == 3
+    assert result["signal"] == "WAIT"

@@ -573,6 +573,28 @@ def predict_latest(pair: str, candles: pd.DataFrame, model_dir="models_phoenix3"
         probs[0] += report["ensemble_weights"][name] * cp
     p = probs[0]
     flex_decision = _flex_decision(p, report.get("flex_policy"))
+    # Every model contributes a transparent directional vote. WAIT remains a
+    # separate trade-quality label; it must not suppress the market forecast.
+    specialist_votes = {}
+    for name in names:
+        raw = _align_proba(load(root / f"{pair}_{name}.joblib"), x)[0]
+        cp = np.array([
+            np.interp(raw[k], report["calibration_maps"][name][str(k)]["x"],
+                      report["calibration_maps"][name][str(k)]["y"])
+            for k in range(3)
+        ])
+        cp = np.clip(cp, 1e-5, None)
+        cp /= cp.sum()
+        specialist_votes[name] = "BUY" if cp[2] >= cp[0] else "SELL"
+    buy_votes = sum(v == "BUY" for v in specialist_votes.values())
+    sell_votes = sum(v == "SELL" for v in specialist_votes.values())
+    if buy_votes == sell_votes:
+        directional_forecast = "BUY" if p[2] >= p[0] else "SELL"
+    else:
+        directional_forecast = "BUY" if buy_votes > sell_votes else "SELL"
+    directional_confidence = float(max(p[0], p[2]))
+    consensus_count = max(buy_votes, sell_votes)
+    consensus_pct = float(100 * consensus_count / max(1, len(specialist_votes)))
     decision = "WAIT"
     candidates = []
     for key, col, side in (("SELL", 0, "SELL"), ("BUY", 2, "BUY")):
@@ -587,6 +609,12 @@ def predict_latest(pair: str, candles: pd.DataFrame, model_dir="models_phoenix3"
         "pair": pair, "signal": decision, "qualified_signal": decision,
         "flex_signal": flex_decision,
         "recommended_signal": flex_decision if flex_decision != "WAIT" else decision,
+        "directional_forecast": directional_forecast,
+        "forecast_confidence": directional_confidence,
+        "specialist_votes": specialist_votes,
+        "consensus_votes": {"BUY": buy_votes, "SELL": sell_votes},
+        "consensus_agreement_pct": consensus_pct,
+        "forecast_status": "CONSENSUS_FORECAST" if consensus_count >= 2 else "LOW_CONSENSUS_FORECAST",
         "p_sell": float(p[0]),
         "p_wait": float(p[1]), "p_buy": float(p[2]),
         "thresholds": report["thresholds"], "feed_type": report["feed_type"],
