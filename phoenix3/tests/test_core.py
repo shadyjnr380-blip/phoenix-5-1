@@ -445,3 +445,13 @@ def test_research_training_entrypoint_accepts_scheduled_execution_data_and_repor
     assert report["expiry_minutes"] == 15
     assert set(report["regime_metrics"]) == {"low", "medium", "high"}
     assert report["test"]["signals"] > 0
+
+def test_training_cli_help_handles_percent_sign():
+    import subprocess
+    import sys
+    result = subprocess.run(
+        [sys.executable, "-m", "phoenix3.train_duka", "--help"],
+        capture_output=True, text=True, check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "50%" in result.stdout
