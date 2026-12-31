@@ -3,7 +3,7 @@ import numpy as np
 import pandas as pd
 
 FEATURES = [
-    "ret1","ret2","ret4","ret8","ret16","ret32",
+    "ret1","ret2","ret4","ret8","ret16","ret32","ret64","ret96","ret192",
     "range_atr","body_atr","upper_wick_atr","lower_wick_atr",
     "atr_pct","realized_vol","volatility_ratio",
     "ema_gap_8_21","ema_gap_21_55","ema_slope",
@@ -130,12 +130,14 @@ def make_features(m15: pd.DataFrame, execution_m1: pd.DataFrame | None = None) -
     ema8=x.close.ewm(span=8,adjust=False,min_periods=8).mean()
     ema21=x.close.ewm(span=21,adjust=False,min_periods=21).mean()
     ema55=x.close.ewm(span=55,adjust=False,min_periods=55).mean()
+    ema200=x.close.ewm(span=200,adjust=False,min_periods=200).mean()
     up=ret.clip(lower=0).ewm(alpha=1/14,adjust=False).mean()
     dn=(-ret.clip(upper=0)).ewm(alpha=1/14,adjust=False).mean()
     rsi=100-100/(1+up/dn.replace(0,np.nan))
     vol=ret.rolling(32,min_periods=16).std()
     f=pd.DataFrame(index=x.index)
     for n in (1,2,4,8,16,32): f[f"ret{n}"]=x.close.pct_change(n)
+    for n in (64,96,192): f[f"ret{n}"]=x.close.pct_change(n)
     f["range_atr"]=(x.high-x.low)/atr
     f["body_atr"]=(x.close-x.open)/atr
     f["upper_wick_atr"]=(x.high-x[["open","close"]].max(axis=1))/atr
@@ -146,6 +148,8 @@ def make_features(m15: pd.DataFrame, execution_m1: pd.DataFrame | None = None) -
     f["ema_gap_8_21"]=(ema8-ema21)/atr
     f["ema_gap_21_55"]=(ema21-ema55)/atr
     f["ema_slope"]=ema21.diff(4)/atr
+    f["ema_gap_55_200"]=(ema55-ema200)/atr
+    f["ema_slope_55"]=ema55.diff(16)/atr
     rsi01=rsi/100
     f["rsi"]=rsi01
     f["rsi_slope_3"]=rsi01.diff(3)
@@ -189,6 +193,9 @@ def make_features(m15: pd.DataFrame, execution_m1: pd.DataFrame | None = None) -
     abs_path = x.close.diff().abs()
     path20 = abs_path.rolling(20, min_periods=20).sum().replace(0, np.nan)
     f["regime_trend_efficiency_20"] = (x.close - x.close.shift(20)).abs() / path20
+    path96 = abs_path.rolling(96, min_periods=96).sum().replace(0, np.nan)
+    f["regime_trend_efficiency_96"] = (x.close - x.close.shift(96)).abs() / path96
+    f["regime_volatility_ratio_96"] = vol / vol.rolling(96, min_periods=48).median().replace(0, np.nan)
     vol_base = vol.rolling(96, min_periods=48).median().replace(0, np.nan)
     f["regime_volatility_ratio_20"] = vol / vol_base
     f["regime_directional_bias"] = np.sign(x.close - x.close.shift(20))
@@ -198,14 +205,20 @@ def make_features(m15: pd.DataFrame, execution_m1: pd.DataFrame | None = None) -
     prior_low20 = x.low.shift(1).rolling(20, min_periods=20).min()
     prior_high50 = x.high.shift(1).rolling(50, min_periods=50).max()
     prior_low50 = x.low.shift(1).rolling(50, min_periods=50).min()
+    prior_high96 = x.high.shift(1).rolling(96, min_periods=96).max()
+    prior_low96 = x.low.shift(1).rolling(96, min_periods=96).min()
     f["structure_distance_prior_high_20_atr"] = (prior_high20 - x.close) / atr
     f["structure_distance_prior_low_20_atr"] = (x.close - prior_low20) / atr
     f["structure_distance_prior_high_50_atr"] = (prior_high50 - x.close) / atr
     f["structure_distance_prior_low_50_atr"] = (x.close - prior_low50) / atr
+    f["structure_distance_prior_high_96_atr"] = (prior_high96 - x.close) / atr
+    f["structure_distance_prior_low_96_atr"] = (x.close - prior_low96) / atr
     f["structure_break_up_20"] = (x.close > prior_high20).astype(float)
     f["structure_break_down_20"] = (x.close < prior_low20).astype(float)
     f["structure_break_up_50"] = (x.close > prior_high50).astype(float)
     f["structure_break_down_50"] = (x.close < prior_low50).astype(float)
+    f["structure_break_up_96"] = (x.close > prior_high96).astype(float)
+    f["structure_break_down_96"] = (x.close < prior_low96).astype(float)
     f["structure_sweep_high_20"] = ((x.high > prior_high20) & (x.close < prior_high20)).astype(float)
     f["structure_sweep_low_20"] = ((x.low < prior_low20) & (x.close > prior_low20)).astype(float)
 
