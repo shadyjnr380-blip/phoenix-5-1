@@ -48,6 +48,7 @@ class PhoenixTelegramBot:
                 forced_result TEXT, qualified_result TEXT,
                 settled_at TEXT, notified_at TEXT
             )""")
+        self.ensure_forecast_results_v2()
 
     @contextmanager
     def connect(self):
@@ -211,13 +212,34 @@ class PhoenixTelegramBot:
                 settled += 1
         return settled
 
+    def ensure_forecast_results_v2(self):
+        """Use pair+candle identity so simultaneous FX pairs cannot overwrite each other."""
+        with self.connect() as db:
+            db.execute("""CREATE TABLE IF NOT EXISTS phoenix3_forecast_results_v2 (
+                signal_candle TEXT NOT NULL, pair TEXT NOT NULL,
+                direction TEXT NOT NULL, qualified_direction TEXT NOT NULL,
+                entry_time TEXT NOT NULL, expiry_time TEXT NOT NULL,
+                entry_price REAL, exit_price REAL,
+                forced_result TEXT, qualified_result TEXT,
+                settled_at TEXT, notified_at TEXT,
+                PRIMARY KEY(signal_candle, pair)
+            )""")
+            # Preserve legacy records while moving all new writes to the composite key.
+            db.execute("""INSERT OR IGNORE INTO phoenix3_forecast_results_v2
+                (signal_candle,pair,direction,qualified_direction,entry_time,expiry_time,
+                 entry_price,exit_price,forced_result,qualified_result,settled_at,notified_at)
+                SELECT signal_candle,pair,direction,qualified_direction,entry_time,expiry_time,
+                       entry_price,exit_price,forced_result,qualified_result,settled_at,notified_at
+                FROM phoenix3_forecast_results""")
+
     def record_forecast(self, prediction):
+        self.ensure_forecast_results_v2()
         close_time = prediction["close_time"]
         entry_time = close_time + timedelta(seconds=60)
         expiry_time = entry_time + timedelta(minutes=15)
         with self.connect() as db:
             db.execute(
-                """INSERT OR IGNORE INTO phoenix3_forecast_results
+                """INSERT OR IGNORE INTO phoenix3_forecast_results_v2
                 (signal_candle,pair,direction,qualified_direction,entry_time,expiry_time)
                 VALUES(?,?,?,?,?,?)""",
                 (close_time.isoformat(), prediction["pair"],
@@ -227,10 +249,11 @@ class PhoenixTelegramBot:
             )
 
     def results_text(self):
+        self.ensure_forecast_results_v2()
         with self.connect() as db:
             rows = db.execute(
                 """SELECT pair,direction,qualified_direction,forced_result,qualified_result,
-                entry_time,expiry_time FROM phoenix3_forecast_results
+                entry_time,expiry_time FROM phoenix3_forecast_results_v2
                 WHERE settled_at IS NOT NULL ORDER BY expiry_time DESC LIMIT 20"""
             ).fetchall()
             totals = db.execute(
@@ -253,6 +276,7 @@ class PhoenixTelegramBot:
         return "\n".join(lines)
 
     async def settle_due_forecasts(self, client, chat_id):
+        self.ensure_forecast_results_v2()
         now = datetime.now(timezone.utc)
         with self.connect() as db:
             due = db.execute(
@@ -283,9 +307,9 @@ class PhoenixTelegramBot:
                 db.execute(
                     """UPDATE phoenix3_forecast_results SET entry_price=?,exit_price=?,
                     forced_result=?,qualified_result=?,settled_at=?
-                    WHERE signal_candle=? AND settled_at IS NULL""",
+                    WHERE signal_candle=? AND pair=? AND settled_at IS NULL""",
                     (entry_price, exit_price, forced_result, qualified_result,
-                     now.isoformat(), candle),
+                     now.isoformat(), candle, pair),
                 )
 
         # Retry result notifications if Telegram was briefly unavailable.
@@ -293,7 +317,7 @@ class PhoenixTelegramBot:
             ready = db.execute(
                 """SELECT pair,direction,qualified_direction,entry_time,expiry_time,
                 entry_price,exit_price,forced_result,qualified_result,signal_candle
-                FROM phoenix3_forecast_results
+                FROM phoenix3_forecast_results_v2
                 WHERE settled_at IS NOT NULL AND notified_at IS NULL
                 ORDER BY expiry_time LIMIT 20"""
             ).fetchall()
@@ -302,6 +326,7 @@ class PhoenixTelegramBot:
             message = (
                 "PHOENIX 3 • 15-MINUTE OUTCOME\n"
                 f"Pair: {pair}\nDirection: {direction}\n"
+                f"Forecast candle: {candle[11:16]} UTC\n"
                 f"Entry: {entry_price:.6f} at {entry[11:16]} UTC\n"
                 f"Exit: {exit_price:.6f} at {expiry[11:16]} UTC\n"
                 f"Forced-direction result: {forced}\n"
@@ -312,8 +337,8 @@ class PhoenixTelegramBot:
             await self.send(client, chat_id, message)
             with self.connect() as db:
                 db.execute(
-                    "UPDATE phoenix3_forecast_results SET notified_at=? WHERE signal_candle=?",
-                    (datetime.now(timezone.utc).isoformat(), candle),
+                    "UPDATE phoenix3_forecast_results_v2 SET notified_at=? WHERE signal_candle=? AND pair=?",
+                    (datetime.now(timezone.utc).isoformat(), candle, pair),
                 )
 
     def status_text(self):
