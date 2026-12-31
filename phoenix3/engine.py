@@ -184,7 +184,7 @@ def predict_latest(pair: str, candles: pd.DataFrame, model_dir="models_phoenix3"
         if spec and p[col]>=spec["threshold"]: candidates.append((p[col],side))
     if candidates:
         candidates.sort(reverse=True)
-        if len(candidates)==1 or candidates[0][1]!=candidates[1][1]:
+        if len(candidates)==1 or (candidates[0][0]-candidates[1][0])>=0.02:
             decision=candidates[0][1]
     return {"pair":pair,"signal":decision,"p_sell":float(p[0]),
             "p_wait":float(p[1]),"p_buy":float(p[2]),
