@@ -29,6 +29,14 @@ class PhoenixTelegramBot:
             db.execute("""CREATE TABLE IF NOT EXISTS phoenix3_telegram_state (
                 key TEXT PRIMARY KEY, value TEXT NOT NULL
             )""")
+            db.execute("""CREATE TABLE IF NOT EXISTS phoenix3_forecast_results (
+                signal_candle TEXT PRIMARY KEY, pair TEXT NOT NULL,
+                direction TEXT NOT NULL, qualified_direction TEXT NOT NULL,
+                entry_time TEXT NOT NULL, expiry_time TEXT NOT NULL,
+                entry_price REAL, exit_price REAL,
+                forced_result TEXT, qualified_result TEXT,
+                settled_at TEXT, notified_at TEXT
+            )""")
 
     @contextmanager
     def connect(self):
@@ -92,18 +100,24 @@ class PhoenixTelegramBot:
             })
         return results
 
-    def format_signal(self, results, scheduled=False):
+    @staticmethod
+    def best_prediction(results):
         if not results:
-            return "PHOENIX 3: no validated iTick model is ready yet. No trade signal has been issued."
+            return None
         latest = max(x["close_time"] for x in results)
         same_bar = [x for x in results if x["close_time"] == latest]
-        best = max(
+        return max(
             same_bar,
             key=lambda x: (
                 float(x.get("forecast_confidence", 0.0)),
                 float(x.get("consensus_agreement_pct", 0.0)),
             ),
         )
+
+    def format_signal(self, results, scheduled=False):
+        if not results:
+            return "PHOENIX 3: no validated iTick model is ready yet. No trade signal has been issued."
+        best = self.best_prediction(results)
         entry = latest + timedelta(seconds=60)
         expiry = entry + timedelta(minutes=15)
         now = datetime.now(timezone.utc)
@@ -124,6 +138,111 @@ class PhoenixTelegramBot:
             "Manual/paper only • No trades are executed automatically."
         )
 
+    def record_forecast(self, prediction):
+        close_time = prediction["close_time"]
+        entry_time = close_time + timedelta(seconds=60)
+        expiry_time = entry_time + timedelta(minutes=15)
+        with self.connect() as db:
+            db.execute(
+                """INSERT OR IGNORE INTO phoenix3_forecast_results
+                (signal_candle,pair,direction,qualified_direction,entry_time,expiry_time)
+                VALUES(?,?,?,?,?,?)""",
+                (close_time.isoformat(), prediction["pair"],
+                 str(prediction.get("directional_forecast", "WAIT")).upper(),
+                 str(prediction.get("qualified_signal", "WAIT")).upper(),
+                 entry_time.isoformat(), expiry_time.isoformat()),
+            )
+
+    def results_text(self):
+        with self.connect() as db:
+            rows = db.execute(
+                """SELECT pair,direction,qualified_direction,forced_result,qualified_result,
+                entry_time,expiry_time FROM phoenix3_forecast_results
+                WHERE settled_at IS NOT NULL ORDER BY expiry_time DESC LIMIT 20"""
+            ).fetchall()
+            totals = db.execute(
+                """SELECT COUNT(*), SUM(forced_result='WIN'), SUM(forced_result='LOSS'),
+                SUM(forced_result='TIE'), SUM(settled_at IS NULL)
+                FROM phoenix3_forecast_results"""
+            ).fetchone()
+        total, wins, losses, ties, pending = totals
+        lines = [
+            "PHOENIX 3 • PAPER OUTCOME TRACKER",
+            f"Settled: {(total or 0) - (pending or 0)} | Pending: {pending or 0}",
+            f"Forced direction: {wins or 0} wins / {losses or 0} losses / {ties or 0} ties",
+        ]
+        for pair, direction, qualified, forced, qualified_result, entry, expiry in rows:
+            lines.append(
+                f"{pair} {direction} — forced: {forced}; qualified: "
+                f"{qualified} ({qualified_result or 'WAIT'}); expiry {expiry[11:16]} UTC"
+            )
+        lines.append("Outcomes use iTick indicative prices, not Pocket Option OTC settlement prices.")
+        return "\n".join(lines)
+
+    async def settle_due_forecasts(self, client, chat_id):
+        now = datetime.now(timezone.utc)
+        with self.connect() as db:
+            due = db.execute(
+                """SELECT signal_candle,pair,direction,qualified_direction,entry_time,expiry_time
+                FROM phoenix3_forecast_results WHERE settled_at IS NULL AND expiry_time<=?""",
+                (now.isoformat(),),
+            ).fetchall()
+        for candle, pair, direction, qualified, entry_text, expiry_text in due:
+            entry_time = datetime.fromisoformat(entry_text)
+            expiry_time = datetime.fromisoformat(expiry_text)
+            m1 = self.collector.load_m1(pair)
+            expiry_bar_start = entry_time + timedelta(minutes=14)
+            required = [entry_time + timedelta(minutes=i) for i in range(15)]
+            if not all(ts in m1.index for ts in required):
+                continue
+            entry_price = float(m1.loc[entry_time]["open"])
+            exit_price = float(m1.loc[expiry_bar_start]["close"])
+
+            def score(side):
+                if side not in ("BUY", "SELL"):
+                    return "WAIT"
+                signed_move = (exit_price - entry_price) * (1 if side == "BUY" else -1)
+                return "WIN" if signed_move > 0 else ("LOSS" if signed_move < 0 else "TIE")
+
+            forced_result = score(direction)
+            qualified_result = score(qualified)
+            with self.connect() as db:
+                db.execute(
+                    """UPDATE phoenix3_forecast_results SET entry_price=?,exit_price=?,
+                    forced_result=?,qualified_result=?,settled_at=?
+                    WHERE signal_candle=? AND settled_at IS NULL""",
+                    (entry_price, exit_price, forced_result, qualified_result,
+                     now.isoformat(), candle),
+                )
+
+        # Retry result notifications if Telegram was briefly unavailable.
+        with self.connect() as db:
+            ready = db.execute(
+                """SELECT pair,direction,qualified_direction,entry_time,expiry_time,
+                entry_price,exit_price,forced_result,qualified_result,signal_candle
+                FROM phoenix3_forecast_results
+                WHERE settled_at IS NOT NULL AND notified_at IS NULL
+                ORDER BY expiry_time LIMIT 20"""
+            ).fetchall()
+        for row in ready:
+            pair, direction, qualified, entry, expiry, entry_price, exit_price, forced, qualified_result, candle = row
+            message = (
+                "PHOENIX 3 • 15-MINUTE OUTCOME\n"
+                f"Pair: {pair}\nDirection: {direction}\n"
+                f"Entry: {entry_price:.6f} at {entry[11:16]} UTC\n"
+                f"Exit: {exit_price:.6f} at {expiry[11:16]} UTC\n"
+                f"Forced-direction result: {forced}\n"
+                f"Qualified trade: {qualified} — {qualified_result}\n"
+                "Result uses iTick indicative M1 prices; Pocket Option OTC execution equivalence is unverified. "
+                "Paper tracking only."
+            )
+            await self.send(client, chat_id, message)
+            with self.connect() as db:
+                db.execute(
+                    "UPDATE phoenix3_forecast_results SET notified_at=? WHERE signal_candle=?",
+                    (datetime.now(timezone.utc).isoformat(), candle),
+                )
+
     def status_text(self):
         details = []
         all_ready = True
@@ -141,6 +260,7 @@ class PhoenixTelegramBot:
             + "\n".join(details)
             + f"\nModels: {'both validated reports present' if all_ready else 'validation/training pending'}"
             + "\nMode: paper/manual only"
+            + "\n" + self.results_text().splitlines()[1]
         )
 
     async def handle_update(self, client, update):
@@ -159,7 +279,7 @@ class PhoenixTelegramBot:
             await self.send(
                 client, chat_id,
                 "PHOENIX 3 is connected. This chat is now the private alert destination. "
-                "Use /status, /last or /help. Alerts are paper/manual only."
+                "Use /status, /last, /results or /help. Alerts are paper/manual only."
             )
             log.info("Telegram private destination registered")
             return
@@ -167,11 +287,13 @@ class PhoenixTelegramBot:
             return
         command = text.split()[0].split("@")[0].lower()
         if command in ("/start", "/help"):
-            await self.send(client, chat_id, "Commands: /status — feed and model status; /last — latest forecast. PHOENIX 3 sends scheduled M15 paper forecasts automatically.")
+            await self.send(client, chat_id, "Commands: /status — feed and model status; /last — latest forecast; /results — settled paper outcomes. PHOENIX 3 sends scheduled M15 paper forecasts automatically.")
         elif command == "/status":
             await self.send(client, chat_id, self.status_text())
         elif command == "/last":
             await self.send(client, chat_id, self.format_signal(self.predictions()))
+        elif command == "/results":
+            await self.send(client, chat_id, self.results_text())
         else:
             await self.send(client, chat_id, "Unknown command. Send /help.")
 
@@ -202,14 +324,17 @@ class PhoenixTelegramBot:
                         self.set_state("update_offset", offset)
                     owner = self.state("owner_chat_id")
                     if owner:
+                        await self.settle_due_forecasts(client, owner)
                         results = self.predictions()
                         if results:
-                            latest = max(x["close_time"] for x in results)
+                            best = self.best_prediction(results)
+                            latest = best["close_time"]
                             candle_key = latest.isoformat()
                             if candle_key != last_sent:
                                 message = self.format_signal(results, scheduled=True)
                                 if message:
                                     await self.send(client, owner, message)
+                                    self.record_forecast(best)
                                     last_sent = candle_key
                                     self.set_state("last_signal_candle", candle_key)
                 except Exception as exc:
