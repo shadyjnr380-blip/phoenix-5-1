@@ -44,7 +44,7 @@ All results are feed-specific. No model can promise 100% accuracy or guaranteed 
 
 ## Feed-consistent paper-data collector
 
-The Biquote collector stores EUR/USD and GBP/USD M15 closed bars and M1 execution bars independently under the feed identity BIQUOTE_MID_V1. It excludes the currently forming candle and bars marked as backfilled, because backfilled bars may use a different price basis. It stores mid-price OHLC and tick counts in SQLite and uses bar-close timestamps for the research engine. Biquote exposes a rolling history window (currently 192 M15 and 300 M1 bars); the collector accumulates new bars while online, but any gaps during downtime remain gaps unless the provider replays them. The existing Dukascopy-trained models are not compatible with this feed. Each pair needs at least 1,500 qualifying M15 rows plus a valid newest-month lockbox, followed by fresh feed-specific training and validation before predictions can be enabled.
+The Biquote collector stores EUR/USD and GBP/USD M15 closed bars and M1 execution bars independently under the feed identity BIQUOTE_MID_V1. It excludes the currently forming candle and bars marked as backfilled, because those may use a different price basis. It stores mid-price OHLC and tick counts in SQLite and uses bar-close timestamps for the research engine. At startup it attempts a 30-day historical backfill using Biquote's documented OHLC `from`/`to` filters (up to 1,000 bars per request), then continues collecting live candles. The backfill is idempotent; actual returned history must be checked because provider retention and gaps can limit available rows. The existing Dukascopy-trained models are not compatible with this feed. Each pair needs at least 1,500 qualifying M15 rows, aligned M1 execution coverage, and a valid newest-month lockbox, followed by fresh feed-specific training and validation before predictions can be enabled.
 
 Run a collection pass from an always-on worker:
 
@@ -54,7 +54,7 @@ Run a collection pass from an always-on worker:
     collector = BiquoteM15Collector("/persistent/path/phoenix_biquote.sqlite3")
     print(asyncio.run(collector.collect_once()))
 
-The collector is idempotent; repeated passes do not duplicate candles. The SQLite file must be on persistent storage. A free ephemeral web-service filesystem is not sufficient for continuous learning. The Biquote M15 history is a rolling 192-bar window, not a long historical archive. A feed-specific model must be trained and validated on this exact feed before it is used; Dukascopy BID models are rejected when the expected feed identity does not match.
+The collector is idempotent; repeated passes do not duplicate candles. The SQLite file must be on persistent storage. A free ephemeral web-service filesystem is not sufficient for continuous learning. The live OHLC response is a rolling window, but startup backfill requests date-bounded windows and stores eligible returned bars in the persistent SQLite database. Historical availability is not assumed: inspect the backfill counts and database coverage before training. A feed-specific model must be trained and validated on this exact feed before it is used; Dukascopy BID models are rejected when the expected feed identity does not match.
 
     
 The collector captures both M15 feature candles and M1 execution candles for the 60-second scheduled entry and 15-minute settlement. Use collector.load() for M15 features and collector.load_m1() for M1 execution prices. The worker can run collector.run_forever(interval_seconds=60) on an always-on host.
