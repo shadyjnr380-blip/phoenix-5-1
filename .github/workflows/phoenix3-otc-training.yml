@@ -1,0 +1,44 @@
+name: PHOENIX 3 Pocket Option OTC training
+on:
+  workflow_dispatch:
+    inputs:
+      days:
+        description: "OTC history days (historical paging requires an eligible OTCharts plan)"
+        required: true
+        default: "365"
+      timeframe:
+        description: "Candle seconds"
+        required: true
+        default: "60"
+permissions:
+  contents: read
+jobs:
+  train-otc:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    env:
+      OTCHARTS_API_KEY: ${{ secrets.OTCHARTS_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: phoenix-3-research
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install PHOENIX OTC training dependencies
+        run: |
+          pip install -r phoenix3/requirements.txt otcharts
+      - name: Verify OTC data key is configured
+        run: |
+          test -n "$OTCHARTS_API_KEY" || (echo "Missing repository secret OTCHARTS_API_KEY. Add a key from https://otcharts.com/account; do not put it in source code." && exit 1)
+      - name: Download and train using Pocket Option OTC candles only
+        run: |
+          python -m phoenix3.train_otc --days "${{ inputs.days }}" --timeframe "${{ inputs.timeframe }}" --payout 0.80
+      - uses: actions/upload-artifact@v4
+        with:
+          name: phoenix3-pocket-option-otc-models-${{ github.run_number }}
+          path: |
+            models_phoenix3_otc/
+            data_otc/
+          retention-days: 30
