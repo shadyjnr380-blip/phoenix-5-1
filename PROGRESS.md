@@ -2,70 +2,69 @@
 
 Last updated: 2026-12-31
 
-## Current scope (latest user instructions)
-- Prediction-only signals: BUY / SELL / WAIT.
-- Demo account only; no live order execution.
-- No martingale, stake doubling, or OTC pairs.
-- No secrets, API keys, passwords, cookies, or session tokens in GitHub.
-- Before any backtest: confirm the user's currency pairs, expiry, and payout percentage.
-- Never claim a win rate or test result unless the exact test was actually run and its output recorded.
-- Read this file before each new work session.
+## Current scope
+- Signals: BUY / SELL / WAIT only.
+- Standard non-OTC FX pairs only.
+- Demo/paper testing only; no live order execution.
+- No martingale or stake doubling.
+- Never claim a performance result unless the exact test was run and recorded.
+- Never put API keys, passwords, cookies, or session tokens in GitHub.
+- Read this file first at the start of every work session.
 
-## Repository and safe working area
+## Safe working area
 - Repository: shadyjnr380-blip/phoenix-5-1
 - Research branch: phoenix-3-research
 - Draft PR: https://github.com/shadyjnr380-blip/phoenix-5-1/pull/2
-- Existing PHOENIX 5.1 / production Telegram bot must remain untouched unless explicitly approved.
-- Do not merge or deploy without explicit approval.
+- Current research branch head at this update: a72d6b6e031232daaabb35cf63e43bc46bf575cb
+- Production PHOENIX 5.1/2.0 and the separate production Telegram bot have not been changed.
+- PR remains draft; do not merge or deploy without explicit approval.
 
-## Work attempted
-1. Created isolated PHOENIX 3 research engine with BUY / SELL / WAIT probabilities, multiple model families, chronological purged splits, calibration and payout-aware selection.
-2. Added candidate technical features: MACD, CCI, Awesome Oscillator and Parabolic SAR, alongside EMA/RSI/ATR and price-action features.
-3. Added a separate OTC history adapter and workflow in an earlier iteration. This is now OUT OF SCOPE because the latest user instruction explicitly says no OTC pairs. Do not use OTC data or OTC-specific workflow for the user's requested tests.
-4. Added a Dukascopy ordinary-FX research route. Ordinary FX data is not a substitute for broker OTC prices; OTC is excluded anyway under current scope.
-5. Reviewed open-source projects for ideas. Do not copy code or datasets without checking their licences. Add candidate ideas one at a time and retain only after passing the user's multi-period comparison rule.
-6. Previous CI runs passed on earlier commits (for example PHOENIX 3 checks on commit 7c0ef4b and repository checks on commit e650c52). Latest commit's tests have not yet been confirmed as passing. Do not describe the current branch as fully validated.
-7. Attempted to read PROGRESS.md at the start of this session; it did not exist on phoenix-3-research or Pheonix-2.0. This file is being created now.
+## Work completed in this session
+1. Read this file before work and performed a static audit of the research engine and the separate production Telegram bot.
+2. Removed the OTC downloader, OTC trainer, OTC dependency file, OTC tests, and OTC GitHub Actions workflow from the research branch. Updated the research README and PR description to standard FX only.
+3. Fixed ordinary-FX trainer syntax.
+4. Rebuilt labels around the required execution model: signal after a candle closes, enter at the next candle open, settle at the expiry candle close.
+5. Kept raw trade returns separate from BUY/SELL/WAIT classification so trade wins/losses are calculated from the actual entry-to-expiry price direction. Exact ties are zero P/L; win-rate confidence intervals exclude ties; expectancy includes ties as zero P/L.
+6. Removed fabricated volume when a source has no volume/tick-volume. M15 aggregation now preserves missing volume instead of converting it to artificial zeros.
+7. Removed ensemble-weight tuning on the same calibration observations; current prototype uses equal model weights. Probability calibration remains a separate calibration step; signal thresholds are selected on the selection partition.
+8. Added deterministic tests for next-open entry, expiry-close settlement, gap-crossing label rejection, feature no-repainting, tie/P&L accounting, losing streaks, and unavailable volume.
 
-## Verified results
-- No trading performance result has been established for the user's selected pairs, expiry, or payout.
-- No win rate, confidence interval, profit, or losing streak should be reported yet.
-- No locked-month test has been run.
-- No live signal log has accumulated 300 outcomes.
-- No live market feed or 24/7 learning process should be claimed as operational.
+## Verified engineering checks
+- PHOENIX 3 research workflow passed on commit a72d6b6e031232daaabb35cf63e43bc46bf575cb: 13 tests passed.
+- Main repository PHOENIX checks also passed on that commit.
+- These are code/unit-test results only. They are NOT a trading backtest and do not establish accuracy, profitability, or live readiness.
 
-## Required next steps
-1. Ask the user for exact non-OTC pairs, expiry time, and payout percentage before any backtest.
-2. Audit the actual current bot and data pipeline for unfinished candles, look-ahead/repainting, entry timing, expiry alignment, and payout maths. Read code and tests before changing anything.
-3. Define and run one fixed baseline: enter at next candle open; resolve at the specified expiry; account for payout and ties/invalid bars explicitly.
-4. Split by date, reserve the newest month untouched, and run walk-forward validation on earlier periods.
-5. Add one sourced candidate improvement at a time. Keep it only if it beats baseline in at least three separate periods.
-6. Test WAIT filters, random-signal comparisons, parameter sensitivity, and a 3-second entry delay.
-7. Only after all prior checks, evaluate the locked month once.
-8. Log every signal before its outcome is known. After 300 matured signals, compare forward performance with the validated baseline.
-9. Report exact commands and ask the user for output whenever a test cannot be run directly. Never invent results.
+## Static audit notes on production Telegram bot
+- The separate production bot uses a rule-based EMA/RSI/ADX score on Biquote 5-minute candles for EURUSD, GBPUSD and USDJPY.
+- It ignores the currently forming candle, but does not provide calibrated probabilities or a verified outcome ledger.
+- Its scan loop sleeps 300 seconds after a scan, so it is not guaranteed to align exactly with candle boundaries.
+- The Render Free deployment cannot guarantee continuous 24/7 scanning.
+- No production files, Render settings, bot credentials, or deployment were changed.
 
-## Security and risk controls
-- No keys or credentials in source, commits, issues, logs, or chat.
-- Demo/paper testing only.
+## Still not done / not verified
+- No selected pair, expiry, or payout has been confirmed by the user.
+- No performance backtest has been run.
+- No newest-month lockbox or walk-forward performance test has been run.
+- No random-signal comparison, parameter sensitivity test, or 3-second delayed-entry test has been run. The 3-second test requires tick/second-level quotes; M15 candles cannot support it.
+- No Pocket Option demo-feed price alignment has been verified. Dukascopy BID data is standard FX research data, not Pocket Option execution prices.
+- No 300-signal forward paper log exists.
+- No live feed, automated learning loop, or production model promotion is claimed.
+
+## Next steps
+1. Obtain the user's exact non-OTC pairs, expiry, and payout before any performance backtest.
+2. Confirm data source and timestamp convention. Dukascopy BID can be used for preliminary research, but results must not be presented as Pocket Option broker results.
+3. Run the fixed next-open/expiry-close baseline and report signal count, wins/losses/ties, win rate, Wilson 95% lower bound, break-even rate, net stake-unit profit, expectancy, and longest losing streak.
+4. Keep the newest month locked; walk-forward on earlier data only.
+5. Compare against a simple baseline and frequency-matched random signals.
+6. Add one sourced candidate feature/filter at a time; retain only if it beats baseline in at least three distinct periods.
+7. Test WAIT filters, small parameter changes, and delayed entry only with data at sufficient resolution.
+8. Evaluate the locked month once after all earlier checks pass.
+9. Log every paper signal before its outcome is known. Review only after at least 300 matured signals; never promote automatically.
+
+## Risk controls
+- Paper/demo only.
 - No martingale or stake escalation.
 - No live order execution.
-- No automatic model promotion without forward validation and rollback.
-
-
-## Audit update — 2026-12-31
-
-### Research branch findings (static code review; no backtest run)
-- `phoenix3/train_duka.py` appears syntactically invalid at the `research(...)` call: the source contains a literal escaped newline token after `output_dir=out,`, rather than a real line break.
-- The current label function uses `future_close / current_close`. This does NOT represent the required binary trade: enter at the next candle OPEN and settle at the expiry candle CLOSE. Labels must be rebuilt around that execution convention before any result is meaningful.
-- The ordinary-FX downloader fabricates volume as 1.0 when neither volume nor tick_volume exists. This must be removed; unavailable volume must remain unavailable and volume features must be disabled.
-- The trainer currently calibrates each model on the calibration partition and then scores the calibrated probabilities on that same partition to choose ensemble weights. This reuses calibration observations for model weighting and can make weights over-optimistic. Prefer fixed equal weights or an additional independent weighting partition.
-- Existing PHOENIX 3 tests do not cover next-open entry, expiry settlement, gap-crossing labels, payout break-even arithmetic, or a 3-second delayed entry. Add deterministic synthetic tests before trusting reports.
-- `phoenix3/README.md`, OTC-specific code/tests, and an OTC Actions workflow still exist in the branch despite the current no-OTC scope. Do not run them; clean up or disable this path in the isolated research branch.
-- The production Telegram bot is a separate repository and currently uses a rule-based EMA/RSI/ADX score on Biquote 5-minute candles for EURUSD, GBPUSD and USDJPY. It ignores the forming candle and sends alerts, but has no calibrated probability model, no outcome ledger, and no demonstrated 24/7 guarantee. Its scanner sleeps 300 seconds after each scan, so it is not aligned precisely to candle boundaries. No production files were changed.
-
-### Scope and test status
-- Static source review only. No performance backtest or model-training test was run.
-- No selected pair, expiry, or payout has been confirmed by the user yet.
-- No changes to the production bot, production deployment, PR merge, or model promotion.
-- Next engineering work: remove the OTC path from the research branch; correct next-open/expiry labels and ordinary-FX ingestion; eliminate in-sample ensemble-weight selection; add deterministic execution/label tests; run CI. Only then run the user-approved baseline with the confirmed pair/expiry/payout.
+- No secrets in source control or chat.
+- No automatic model promotion.
+- No production merge or deployment without explicit approval.
