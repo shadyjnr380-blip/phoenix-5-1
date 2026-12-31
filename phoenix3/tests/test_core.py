@@ -917,6 +917,13 @@ def test_walk_forward_log_loss_penalizes_unstable_candidates():
     assert unstable["robust_log_loss"] > unstable["mean_log_loss"]
 
 
+def test_training_tournament_includes_regularized_random_forest_challenger():
+    from phoenix3.engine import _models
+    candidates = _models(seed=91)
+    assert {"logistic", "extra_trees", "random_forest", "hist_gradient"} == set(candidates)
+    assert candidates["random_forest"] is not candidates["extra_trees"]
+
+
 def test_walk_forward_candidate_refits_and_never_uses_future_rows():
     from sklearn.linear_model import LogisticRegression
     rng = np.random.default_rng(23)
