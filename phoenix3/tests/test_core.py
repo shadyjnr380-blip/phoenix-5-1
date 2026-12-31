@@ -735,3 +735,23 @@ def test_metrics_reject_probability_rows_that_overflow_normalization():
     probs = np.array([[1e308, 1e308, 1e308]])
     with pytest.raises(ValueError, match="finite positive sum"):
         _metrics(returns, labels, probs, np.array([1]), 0.8)
+
+
+
+def test_random_benchmark_uses_deterministic_moving_blocks_and_validates_length():
+    from phoenix3.benchmarks import frequency_matched_random
+    returns = np.sin(np.arange(120) / 4) * 0.001
+    decisions = np.zeros(120, dtype=int)
+    decisions[[5, 17, 29, 44, 58, 72, 86, 101]] = [1, -1, 1, -1, 1, -1, 1, -1]
+    first = frequency_matched_random(returns, decisions, 0.8, simulations=200,
+                                     seed=77, block_length=6)
+    second = frequency_matched_random(returns, decisions, 0.8, simulations=200,
+                                      seed=77, block_length=6)
+    assert first == second
+    assert first["resampling"] == "moving_block"
+    assert first["block_length"] == 6
+    assert first["signals_matched"] == 8
+    assert first["buy_signals_matched"] == 4
+    assert first["sell_signals_matched"] == 4
+    with pytest.raises(ValueError, match="block_length"):
+        frequency_matched_random(returns, decisions, 0.8, block_length=0)
