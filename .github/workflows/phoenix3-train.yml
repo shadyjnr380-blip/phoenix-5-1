@@ -1,4 +1,4 @@
-name: PHOENIX 3 parallel pair research training
+name: PHOENIX 3 two-pair parallel research training
 # 0.80 is a research assumption based on the user's earlier $10 stake / $18 total-return example; not a live broker quote.
 on:
   push:
@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        pair: [EURUSD, GBPUSD, USDJPY]
+        pair: [EURUSD, GBPUSD]
     runs-on: ubuntu-latest
     timeout-minutes: 360
     steps:

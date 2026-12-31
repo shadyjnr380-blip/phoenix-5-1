@@ -89,10 +89,9 @@ def test_forecast_ledger_rejects_scope_schedule_and_conflicting_duplicates(tmp_p
     with pytest.raises(ValueError,match="Conflicting duplicate"):
         s.record_forecast(**conflict)
     gbp=s.record_forecast(**{**base,"pair":"GBPUSD","feed_id":"gbp-feed"})
-    jpy=s.record_forecast(**{**base,"pair":"USDJPY","feed_id":"jpy-feed"})
-    assert gbp != forecast_id and jpy != forecast_id
-    with pytest.raises(ValueError,match="EURUSD, GBPUSD and USDJPY"):
-        s.record_forecast(**{**base,"pair":"EURGBP"})
+    assert gbp != forecast_id
+    with pytest.raises(ValueError,match="EURUSD and GBPUSD"):
+        s.record_forecast(**{**base,"pair":"USDJPY"})
     with pytest.raises(ValueError,match="16 minutes"):
         s.record_forecast(**{**base,"expiry_time":"2026-12-31T10:15:00Z"})
     with pytest.raises(ValueError,match="highest-probability"):

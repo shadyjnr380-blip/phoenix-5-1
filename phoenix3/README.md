@@ -1,6 +1,6 @@
 # PHOENIX 3 — ordinary-FX research only
 
-PHOENIX 3 is an isolated research engine for EUR/USD, GBP/USD and USD/JPY, using standard non-OTC FX data. Each pair is researched independently. It does not place orders and does not replace PHOENIX 5.1/2.0 or the production Telegram bot.
+PHOENIX 3 is an isolated research engine for EUR/USD and GBP/USD, using standard non-OTC FX data. Each pair is researched independently. It does not place orders and does not replace PHOENIX 5.1/2.0 or the production Telegram bot.
 
 ## Safety and scope
 
@@ -21,7 +21,7 @@ Example command (uses an explicit 50% research assumption, not a live broker pay
 
 ```bash
 pip install -r phoenix3/requirements.txt dukascopy-python
-python -m phoenix3.train_duka --pairs EURUSD GBPUSD USDJPY --days 730 --payout 0.80 --expiry-bars 1
+python -m phoenix3.train_duka --pairs EURUSD GBPUSD --days 730 --payout 0.80 --expiry-bars 1
 ```
 
 ## Research protocol
@@ -44,7 +44,7 @@ All results are feed-specific. No model can promise 100% accuracy or guaranteed 
 
 ## Feed-consistent paper-data collector
 
-The current Biquote collector stores EUR/USD M15 closed bars only with a separate feed identity, BIQUOTE_MID_V1. GBP/USD and USD/JPY still require independently verified live-feed routes before they can be monitored on that feed. It excludes the currently forming candle and bars marked as backfilled, because backfilled bars may use a different price basis. It stores mid-price OHLC and tick counts in SQLite and uses bar-close timestamps for the research engine.
+The current Biquote collector stores EUR/USD M15 closed bars only with a separate feed identity, BIQUOTE_MID_V1. GBP/USD still requires an independently verified live-feed route before they can be monitored on that feed. It excludes the currently forming candle and bars marked as backfilled, because backfilled bars may use a different price basis. It stores mid-price OHLC and tick counts in SQLite and uses bar-close timestamps for the research engine.
 
 Run a collection pass from an always-on worker:
 

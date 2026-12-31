@@ -88,8 +88,8 @@ class LearningStore:
         p=np.asarray(probabilities,dtype=float)
         if p.shape!=(3,) or not np.isfinite(p).all() or (p<0).any() or not np.isclose(p.sum(),1,atol=1e-5):
             raise ValueError("Probabilities must be three finite values summing to one")
-        if pair not in {"EURUSD", "GBPUSD", "USDJPY"}:
-            raise ValueError("PHOENIX ledger accepts EURUSD, GBPUSD and USDJPY only")
+        if pair not in {"EURUSD", "GBPUSD"}:
+            raise ValueError("PHOENIX ledger accepts EURUSD and GBPUSD only")
         if signal not in {"BUY","SELL","WAIT"}:
             raise ValueError("Invalid signal")
         expected_signal=("SELL","WAIT","BUY")[int(np.argmax(p))]

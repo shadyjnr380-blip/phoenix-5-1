@@ -15,7 +15,7 @@ from .validation import purged_partitions, wilson
 from .benchmarks import payout_sensitivity, frequency_matched_random, momentum_baseline
 
 CLASSES = np.array([-1, 0, 1])  # SELL, WAIT/neutral, BUY
-SUPPORTED_PAIRS = ("EURUSD", "GBPUSD", "USDJPY")
+SUPPORTED_PAIRS = ("EURUSD", "GBPUSD")
 
 
 def _artifact_sha256(path):
