@@ -27,3 +27,43 @@ def test_drift_metric_and_promotion_gate():
     champ={"signals":200,"expectancy_per_stake":.02,"brier_score":.24,"accuracy_wilson_95_pct":[.6,.7]}
     challenger={"signals":200,"expectancy_per_stake":.04,"brier_score":.22,"accuracy_wilson_95_pct":[.65,.75]}
     assert promotion_decision(champ,challenger)["promote"]
+
+def test_forecast_ledger_is_append_only_and_outcomes_are_events(tmp_path):
+    s=LearningStore(tmp_path/"immutable.sqlite")
+    forecast_id=s.record_forecast(
+        pair="EURUSD",feed_id="test-feed",candle_time="2026-12-31T10:00:00Z",
+        expiry_time="2026-12-31T10:16:00Z",probabilities=[.1,.1,.8],
+        signal="BUY",model_version="v1",features={"rsi":55.0},
+    )
+    assert not s.resolve_forecast(forecast_id,1,verification_source="test")
+    assert s.resolve_forecast(
+        forecast_id,1,verification_source="test-feed",
+        entry_time="2026-12-31T10:01:00Z",expiry_time="2026-12-31T10:16:00Z",
+        entry_price=1.1,exit_price=1.101,
+    )
+    assert not s.resolve_forecast(forecast_id,-1,verification_source="tamper")
+    with s.connect() as db:
+        with pytest.raises(Exception,match="forecast records are immutable"):
+            db.execute("UPDATE forecasts SET signal='SELL' WHERE id=?",(forecast_id,))
+        with pytest.raises(Exception,match="append-only"):
+            db.execute("UPDATE forecast_events SET outcome=-1 WHERE forecast_id=?",(forecast_id,))
+        event=db.execute(
+            "SELECT outcome,verification_source,details_json FROM forecast_events WHERE forecast_id=? AND event_type='OUTCOME_VERIFIED'",
+            (forecast_id,),
+        ).fetchone()
+    assert event[0]==1 and event[1]=="test-feed"
+    assert '"entry_price": 1.1' in event[2]
+    assert s.recent_performance("EURUSD","v1")["accuracy"]==1
+
+
+def test_pending_uses_timestamp_comparison_and_excludes_cancelled(tmp_path):
+    from datetime import datetime, timedelta, timezone
+    s=LearningStore(tmp_path/"pending.sqlite")
+    past=(datetime.now(timezone.utc)-timedelta(minutes=2)).isoformat()
+    active=s.record_forecast(pair="EURUSD",feed_id="f",candle_time="c1",expiry_time=past,
+        probabilities=[.1,.1,.8],signal="BUY",model_version="v1")
+    cancelled=s.record_forecast(pair="EURUSD",feed_id="f",candle_time="c2",expiry_time=past,
+        probabilities=[.1,.1,.8],signal="SELL",model_version="v1")
+    assert s.cancel_forecast(cancelled,"entry conditions invalidated")
+    pending=s.pending()
+    assert [row[0] for row in pending]==[active]
