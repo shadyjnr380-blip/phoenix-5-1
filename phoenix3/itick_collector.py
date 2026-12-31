@@ -27,7 +27,7 @@ class ItickCollector:
     def __init__(self, db_path=None, days=None):
         self.db_path = Path(db_path or os.environ.get("PHOENIX_DB_PATH", "/data/phoenix_biquote.sqlite3"))
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        self.days = int(days or os.environ.get("ITICK_HISTORY_DAYS", "60"))
+        self.days = int(days or os.environ.get("ITICK_HISTORY_DAYS", "30"))
         if not 30 <= self.days <= 180:
             raise ValueError("ITICK_HISTORY_DAYS must be between 30 and 180")
         self.token = os.environ.get("ITICK_API_TOKEN", "").strip()
@@ -185,7 +185,24 @@ class ItickCollector:
         try:
             now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
             target = now - timedelta(days=self.days)
-            cursor = int(now.timestamp() * 1000)
+            # Resume from the oldest already archived iTick M1 bar instead of
+            # downloading the latest pages again after a deploy/restart.
+            with self.connect() as db:
+                existing_oldest = db.execute(
+                    "SELECT MIN(open_time) FROM execution_m1 WHERE feed_id=?",
+                    (FEED_ID,)
+                ).fetchone()[0]
+            if existing_oldest:
+                oldest_dt = pd.to_datetime(existing_oldest, utc=True).to_pydatetime()
+                if oldest_dt <= target:
+                    log.info("iTick archive already reaches requested start %s; skipping historical download", target.isoformat())
+                    return {
+                        pair: {"m1_rows": len(self.load_m1(pair)), "oldest_m1": self.load_m1(pair).index[0].isoformat()}
+                        for pair in PAIRS
+                    }
+                cursor = int(oldest_dt.timestamp() * 1000) - 60_000
+            else:
+                cursor = int(now.timestamp() * 1000)
             page_count = 0
             while True:
                 data = await self._request(client, et_ms=cursor, limit=500)
