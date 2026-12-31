@@ -3,7 +3,7 @@ import pandas as pd
 
 from phoenix3.features import make_features, FEATURES
 from phoenix3.engine import make_labels, _metrics
-from phoenix3.validation import purged_partitions, wilson
+from phoenix3.validation import purged_partitions, wilson\nfrom phoenix3.train_duka import to_m15
 
 
 def sample(n=2200):
@@ -115,3 +115,15 @@ def test_wilson_interval():
 
 
 import pytest
+
+
+def test_m15_aggregation_does_not_fabricate_missing_volume():
+    idx = pd.date_range("2026-01-01", periods=30, freq="min", tz="UTC")
+    m1 = pd.DataFrame({
+        "open": np.ones(30), "high": np.ones(30) * 1.01,
+        "low": np.ones(30) * .99, "close": np.ones(30),
+        "volume": np.nan
+    }, index=idx)
+    m15 = to_m15(m1)
+    assert len(m15) == 2
+    assert m15["volume"].isna().all()
