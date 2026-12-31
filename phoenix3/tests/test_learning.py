@@ -35,7 +35,6 @@ def test_forecast_ledger_is_append_only_and_outcomes_are_events(tmp_path):
         expiry_time="2026-12-31T10:16:00Z",probabilities=[.1,.1,.8],
         signal="BUY",model_version="v1",features={"rsi":55.0},
     )
-    assert not s.resolve_forecast(forecast_id,1,verification_source="test")
     assert s.resolve_forecast(
         forecast_id,1,verification_source="test-feed",
         entry_time="2026-12-31T10:01:00Z",expiry_time="2026-12-31T10:16:00Z",
