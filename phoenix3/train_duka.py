@@ -10,12 +10,6 @@ from .engine import research
 
 INSTRUMENTS = {
     "EURUSD": "INSTRUMENT_FX_MAJORS_EUR_USD",
-    "GBPUSD": "INSTRUMENT_FX_MAJORS_GBP_USD",
-    "USDJPY": "INSTRUMENT_FX_MAJORS_USD_JPY",
-    "USDCHF": "INSTRUMENT_FX_MAJORS_USD_CHF",
-    "AUDUSD": "INSTRUMENT_FX_MAJORS_AUD_USD",
-    "USDCAD": "INSTRUMENT_FX_MAJORS_USD_CAD",
-    "NZDUSD": "INSTRUMENT_FX_MAJORS_NZD_USD",
 }
 
 
@@ -80,10 +74,10 @@ def to_m15(m1):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--pairs", nargs="+", default=["EURUSD", "GBPUSD", "USDJPY"])
+    ap.add_argument("--pairs", nargs="+", choices=["EURUSD"], default=["EURUSD"])
     ap.add_argument("--days", type=int, default=365)
-    ap.add_argument("--payout", type=float, default=.80)
-    ap.add_argument("--expiry-bars", type=int, default=1)
+    ap.add_argument("--payout", type=float, required=True)
+    ap.add_argument("--expiry-bars", type=int, choices=[1], default=1)
     ap.add_argument("--neutral-move", type=float, default=0.0)
     ap.add_argument("--output", default="models_phoenix3")
     a = ap.parse_args()
@@ -92,7 +86,7 @@ def main():
     if not 0 < a.payout <= 1:
         raise ValueError("Payout must be between 0 and 1")
     if a.expiry_bars < 1:
-        raise ValueError("Expiry bars must be positive")
+        raise ValueError("PHOENIX production scope is fixed to a 15-minute expiry (one M15 bar)")
     out = Path(a.output)
     out.mkdir(parents=True, exist_ok=True)
     for pair in a.pairs:

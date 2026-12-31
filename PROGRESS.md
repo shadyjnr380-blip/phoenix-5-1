@@ -77,3 +77,12 @@ Last updated: 2026-12-31
 - Latest PHOENIX 3 research workflow passed on code commit `b2bed58c3a5c530853d904948b7a8e7cb3c03f06`: 13 tests passed.
 - Main repository PHOENIX checks passed on the same code commit.
 - Still no performance backtest, no pair/expiry/payout confirmation, and no broker-feed validation. A passing unit-test suite is not a trading-performance result.
+
+
+## Scope hardening — 2026-12-31
+- Enforced the user's final scope in code: EUR/USD only and one M15 bar (15-minute expiry). The research engine, CLI, and Dukascopy trainer reject other pairs/expiry settings.
+- Removed the trainer's implicit 80% payout. A payout must now be supplied explicitly; the GitHub training workflow is manual-only and requires the operator to enter the currently displayed EUR/USD net payout. This prevents an old assumed payout from silently driving threshold selection.
+- Updated the training workflow to train EUR/USD only; removed the scheduled multi-pair training run.
+- Added regression tests for pair and expiry restrictions.
+- Important: Dukascopy BID remains research data, not Pocket Option execution pricing. The model is still NOT connected to the production Telegram bot. Production bot uses Biquote M5 data, so a feed/timeframe bridge cannot safely be enabled until equivalent, verified EUR/USD M15 data and timestamp conventions are established.
+- No performance backtest was run in this commit. No model artifact is approved for production use. No production repository, deployment, bot credentials, or live trading path was changed.

@@ -114,10 +114,14 @@ def _metrics(actual_returns, y, p, chosen, payout):
     }
 
 
-def research(pair: str, candles: pd.DataFrame, payout=.80, expiry_bars=1, neutral_move=0.0,
+def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neutral_move=0.0,
              output_dir="models_phoenix3", feed_type="UNSPECIFIED"):
-    if not 0 < payout <= 1:
-        raise ValueError("payout must be in (0,1]")
+    if pair != "EURUSD":
+        raise ValueError("PHOENIX scope is EURUSD only")
+    if expiry_bars != 1:
+        raise ValueError("PHOENIX expiry is fixed to 15 minutes (one M15 bar)")
+    if not np.isfinite(payout) or not 0 < payout <= 1:
+        raise ValueError("payout must be supplied as a net return fraction in (0,1]")
     candles = candles.sort_index().copy()
     if not {"open", "high", "low", "close"}.issubset(candles.columns):
         raise ValueError("Input needs OHLC columns")
@@ -241,8 +245,12 @@ def predict_latest(pair: str, candles: pd.DataFrame, model_dir="models_phoenix3"
     """Return a calibrated shadow signal. WAIT when no validated threshold exists."""
     from joblib import load
     from .features import make_features
+    if pair != "EURUSD":
+        raise ValueError("PHOENIX scope is EURUSD only")
     root = Path(model_dir)
     report = json.loads((root / f"{pair}_report.json").read_text())
+    if report.get("pair") != pair or report.get("expiry_bars") != 1:
+        raise ValueError("Model report does not match EURUSD / 15-minute scope")
     f = make_features(candles).dropna(subset=FEATURES)
     if f.empty:
         raise ValueError("No complete feature row available")

@@ -3,7 +3,7 @@ import pandas as pd
 import pytest
 
 from phoenix3.features import make_features, FEATURES
-from phoenix3.engine import make_labels, _metrics
+from phoenix3.engine import make_labels, _metrics, research, predict_latest
 from phoenix3.validation import purged_partitions, wilson
 from phoenix3.train_duka import to_m15
 
@@ -130,3 +130,18 @@ def test_m15_aggregation_does_not_fabricate_missing_volume():
     m15 = to_m15(m1)
     assert len(m15) == 2
     assert m15["volume"].isna().all()
+
+
+def test_research_rejects_pairs_outside_eurusd_scope():
+    with pytest.raises(ValueError, match="EURUSD only"):
+        research("GBPUSD", sample(), payout=0.8)
+
+
+def test_research_rejects_non_15_minute_expiry():
+    with pytest.raises(ValueError, match="15 minutes"):
+        research("EURUSD", sample(), payout=0.8, expiry_bars=2)
+
+
+def test_predictor_rejects_pairs_outside_eurusd_scope(tmp_path):
+    with pytest.raises(ValueError, match="EURUSD only"):
+        predict_latest("USDJPY", sample(), model_dir=tmp_path)
