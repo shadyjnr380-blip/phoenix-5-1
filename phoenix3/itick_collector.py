@@ -64,28 +64,44 @@ class ItickCollector:
         self._last_request = loop.time()
 
     async def _request(self, client, et_ms=None, limit=500):
-        """Fetch each pair separately; the single-symbol endpoint returns full 500-bar pages."""
+        """Fetch each pair separately; retry free-tier rate limits without losing progress."""
         data = {}
         for pair in PAIRS:
-            await self._throttle()
             params = {"region": "GB", "code": pair, "kType": "1", "limit": str(limit)}
             if et_ms is not None:
                 params["et"] = str(int(et_ms))
-            response = await client.get(
-                f"{BASE_URL}/forex/kline", params=params,
-                headers={"accept": "application/json", "token": self.token},
-            )
-            response.raise_for_status()
-            payload = response.json()
-            if not isinstance(payload, dict) or payload.get("code") != 0:
-                raise RuntimeError(
-                    f"iTick K-line API rejected {pair}: code={payload.get('code') if isinstance(payload, dict) else 'invalid'} "
-                    f"message={payload.get('msg') if isinstance(payload, dict) else 'invalid response'}"
+            for attempt in range(6):
+                await self._throttle()
+                response = await client.get(
+                    f"{BASE_URL}/forex/kline", params=params,
+                    headers={"accept": "application/json", "token": self.token},
                 )
-            rows = payload.get("data")
-            if not isinstance(rows, list):
-                raise RuntimeError(f"iTick {pair} K-line response has an unexpected data shape")
-            data[pair] = rows
+                if response.status_code == 429:
+                    retry_header = response.headers.get("Retry-After", "")
+                    try:
+                        retry_seconds = max(65.0, float(retry_header))
+                    except (TypeError, ValueError):
+                        retry_seconds = 65.0
+                    log.warning(
+                        "iTick free-tier rate limit pair=%s; waiting %.0f seconds before retry %d/5",
+                        pair, retry_seconds, attempt + 1
+                    )
+                    await asyncio.sleep(retry_seconds)
+                    continue
+                response.raise_for_status()
+                payload = response.json()
+                if not isinstance(payload, dict) or payload.get("code") != 0:
+                    raise RuntimeError(
+                        f"iTick K-line API rejected {pair}: code={payload.get('code') if isinstance(payload, dict) else 'invalid'} "
+                        f"message={payload.get('msg') if isinstance(payload, dict) else 'invalid response'}"
+                    )
+                rows = payload.get("data")
+                if not isinstance(rows, list):
+                    raise RuntimeError(f"iTick {pair} K-line response has an unexpected data shape")
+                data[pair] = rows
+                break
+            else:
+                raise RuntimeError(f"iTick rate limit persisted after retries for {pair}")
         return data
 
     @staticmethod
