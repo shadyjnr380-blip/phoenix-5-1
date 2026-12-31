@@ -7,6 +7,9 @@ from .common import ROOT
 def train_all(cfg, refresh=True):
     reports={}
     for pair in cfg["pairs"]:
+        model_path = ROOT / "models" / f"{pair}.json"
+        model_path.parent.mkdir(parents=True, exist_ok=True)
+        model_path.unlink(missing_ok=True)
         try:
             logging.info("Preparing training data for %s",pair)
             m1=load_pair(pair,cfg["history_days"],cfg["download_batch_days"],refresh=refresh)

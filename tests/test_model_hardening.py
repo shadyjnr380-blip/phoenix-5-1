@@ -66,3 +66,36 @@ def test_labels_accept_configured_barriers():
 
     labels = make_labels(df, horizon=3, reward_atr=3.0, risk_atr=1.5)
     assert labels.iloc[0] == 1.0
+
+
+def test_failed_training_removes_stale_model(tmp_path, monkeypatch):
+    import importlib
+    train_module = importlib.import_module("phoenix.train")
+
+    monkeypatch.setattr(train_module, "ROOT", tmp_path)
+    model_dir = tmp_path / "models"
+    model_dir.mkdir()
+    stale = model_dir / "EURUSD.json"
+    stale.write_text('{"old": true}')
+
+    monkeypatch.setattr(train_module, "load_pair", lambda *a, **k: object())
+    monkeypatch.setattr(train_module, "build_timeframes", lambda x: object())
+    monkeypatch.setattr(train_module, "make_features", lambda x: object())
+
+    def fail_training(*args, **kwargs):
+        raise ValueError("synthetic training failure")
+
+    monkeypatch.setattr(train_module, "train_pair_model", fail_training)
+
+    with pytest.raises(RuntimeError, match="EURUSD"):
+        train_module.train_all({
+            "pairs": ["EURUSD"],
+            "history_days": 10,
+            "download_batch_days": 5
+        }, refresh=False)
+
+    assert not stale.exists()
+    summary = json.loads(
+        (tmp_path / "reports" / "training_summary.json").read_text()
+    )
+    assert summary["EURUSD"]["status"] == "failed"
