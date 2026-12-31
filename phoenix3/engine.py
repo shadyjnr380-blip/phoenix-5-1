@@ -231,7 +231,7 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
         raise ValueError("M1 execution candles are required for the 60-second scheduled-entry / 15-minute expiry research")
     if entry_lead_seconds != 60 or expiry_minutes != 15:
         raise ValueError("PHOENIX schedule is fixed to 60-second entry lead and 15-minute expiry")
-    f = make_features(candles)
+    f = make_features(candles, execution_m1=execution_m1)
     labels, trade_returns = make_scheduled_labels(
         candles, execution_m1, entry_lead_seconds=entry_lead_seconds,
         expiry_minutes=expiry_minutes, neutral_move=neutral_move
@@ -379,7 +379,7 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
     return report
 
 
-def predict_latest(pair: str, candles: pd.DataFrame, model_dir="models_phoenix3", expected_feed_type=None):
+def predict_latest(pair: str, candles: pd.DataFrame, model_dir="models_phoenix3", expected_feed_type=None, execution_m1: pd.DataFrame | None = None):
     """Return a calibrated shadow signal. WAIT when no validated threshold exists."""
     from joblib import load
     from .features import make_features
@@ -395,7 +395,9 @@ def predict_latest(pair: str, candles: pd.DataFrame, model_dir="models_phoenix3"
         raise ValueError("Model report does not match the 60-second entry / 15-minute expiry schedule")
     if not expected_feed_type or report.get("feed_type") != expected_feed_type:
         raise ValueError("Model/feed identity mismatch; inference is blocked until exact feed provenance matches")
-    f = make_features(candles).dropna(subset=FEATURES)
+    if execution_m1 is None:
+        raise ValueError("M1 execution candles are required for feed-consistent microstructure inference")
+    f = make_features(candles, execution_m1=execution_m1).dropna(subset=FEATURES)
     if f.empty:
         raise ValueError("No complete feature row available")
     x = f[FEATURES].iloc[[-1]].to_numpy()

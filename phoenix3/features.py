@@ -10,10 +10,91 @@ FEATURES = [
     "rsi","momentum","breakout_up","breakout_down",
     "volume_z","volume_change","volume_available",
     "macd_atr","macd_signal_atr","cci_norm","ao_atr","psar_distance_atr",
-    "hour_sin","hour_cos","weekday_sin","weekday_cos"
+    "hour_sin","hour_cos","weekday_sin","weekday_cos",
+    "m1_ret_5","m1_ret_15","m1_realized_vol_15","m1_efficiency_15",
+    "m1_up_fraction_15","m1_volatility_ratio","m1_range_atr_15",
+    "m1_close_location_15","m1_tick_volume_z","m1_tick_volume_available"
 ]
 
-def make_features(m15: pd.DataFrame) -> pd.DataFrame:
+
+def _m1_microstructure_features(m15: pd.DataFrame, m1: pd.DataFrame | None,
+                                atr: pd.Series) -> pd.DataFrame:
+    names = [
+        "m1_ret_5","m1_ret_15","m1_realized_vol_15","m1_efficiency_15",
+        "m1_up_fraction_15","m1_volatility_ratio","m1_range_atr_15",
+        "m1_close_location_15","m1_tick_volume_z","m1_tick_volume_available"
+    ]
+    out = pd.DataFrame(0.0, index=m15.index, columns=names)
+    if m1 is None:
+        return out
+    required = {"open","high","low","close"}
+    if not required.issubset(m1.columns):
+        raise ValueError(f"M1 microstructure data missing columns: {sorted(required-set(m1.columns))}")
+    if not isinstance(m1.index,pd.DatetimeIndex) or m1.index.tz is None:
+        raise ValueError("M1 microstructure index must be timezone-aware")
+    if m1.index.has_duplicates or not m1.index.is_monotonic_increasing:
+        raise ValueError("M1 microstructure timestamps must be unique and increasing")
+    if ((m1.index.second != 0) | (m1.index.microsecond != 0)).any():
+        raise ValueError("M1 microstructure timestamps must align to exact minute boundaries")
+    x=m1.copy()
+    for col in required:
+        x[col]=pd.to_numeric(x[col],errors="coerce")
+    if not np.isfinite(x[list(required)].to_numpy()).all():
+        raise ValueError("M1 microstructure OHLC values must be finite")
+    if (x[["open","high","low","close"]]<=0).any().any():
+        raise ValueError("M1 microstructure OHLC prices must be positive")
+    if (x.high<x[["open","low","close"]].max(axis=1)).any() or (x.low>x[["open","high","close"]].min(axis=1)).any():
+        raise ValueError("Invalid M1 microstructure OHLC envelope")
+    # Source timestamps are bar starts. Shift to close times to prevent lookahead.
+    x.index=x.index+pd.Timedelta(minutes=1)
+    close=x.close
+    log_return=np.log(close).diff()
+    def roll(series, minutes, min_periods=None):
+        return series.rolling(f"{minutes}min",closed="right",
+                              min_periods=minutes if min_periods is None else min_periods)
+    count=roll(close,15).count()
+    ret5=roll(log_return,5).sum()
+    ret15=roll(log_return,15).sum()
+    rv15=roll(log_return,15).std()*np.sqrt(15)
+    abs_move=roll(log_return.abs(),15).sum()
+    efficiency=ret15.abs()/abs_move.replace(0,np.nan)
+    up_fraction=roll((log_return>0).astype(float),15).mean()
+    rv5=roll(log_return,5).std()
+    rv15_raw=roll(log_return,15).std()
+    vol_ratio=rv5/rv15_raw.replace(0,np.nan)
+    range_sum=roll((x.high-x.low),15).sum()
+    high15=roll(x.high,15).max()
+    low15=roll(x.low,15).min()
+    span=(high15-low15).replace(0,np.nan)
+    values=pd.DataFrame(index=x.index)
+    values["m1_ret_5"]=ret5
+    values["m1_ret_15"]=ret15
+    values["m1_realized_vol_15"]=rv15
+    values["m1_efficiency_15"]=efficiency
+    values["m1_up_fraction_15"]=up_fraction
+    values["m1_volatility_ratio"]=vol_ratio
+    atr_at_close=atr.reindex(m15.index).reindex(x.index,method="ffill")
+    values["m1_range_atr_15"]=range_sum/atr_at_close.replace(0,np.nan)
+    values["m1_close_location_15"]=(close-low15)/span
+    if "volume" in x.columns and pd.to_numeric(x["volume"],errors="coerce").notna().any():
+        volume=pd.to_numeric(x["volume"],errors="coerce")
+        mean=roll(volume,60,min_periods=30).mean()
+        std=roll(volume,60,min_periods=30).std().replace(0,np.nan)
+        values["m1_tick_volume_z"]=((volume-mean)/std).replace([np.inf,-np.inf],np.nan)
+        values["m1_tick_volume_available"]=volume.notna().astype(float)
+    else:
+        values["m1_tick_volume_z"]=0.0
+        values["m1_tick_volume_available"]=0.0
+    aligned=values.reindex(m15.index)
+    complete=count.reindex(m15.index).eq(15)
+    aligned.loc[~complete,names]=np.nan
+    no_volume=aligned["m1_tick_volume_available"].isna() & complete
+    aligned.loc[no_volume,"m1_tick_volume_z"]=0.0
+    aligned.loc[no_volume,"m1_tick_volume_available"]=0.0
+    return aligned[names]
+
+
+def make_features(m15: pd.DataFrame, execution_m1: pd.DataFrame | None = None) -> pd.DataFrame:
     required={"open","high","low","close"}
     if not required.issubset(m15.columns):
         raise ValueError(f"Missing columns: {sorted(required-set(m15.columns))}")
@@ -94,4 +175,6 @@ def make_features(m15: pd.DataFrame) -> pd.DataFrame:
     f["hour_sin"],f["hour_cos"]=np.sin(2*np.pi*hour/24),np.cos(2*np.pi*hour/24)
     wd=x.index.day_of_week
     f["weekday_sin"],f["weekday_cos"]=np.sin(2*np.pi*wd/5),np.cos(2*np.pi*wd/5)
+    micro=_m1_microstructure_features(x,execution_m1,atr)
+    f[micro.columns]=micro
     return f.replace([np.inf,-np.inf],np.nan)
