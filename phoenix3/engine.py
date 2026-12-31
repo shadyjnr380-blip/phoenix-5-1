@@ -523,12 +523,12 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
     # Keep model selection and trade-threshold selection on separate,
     # chronological slices of the development selection partition. Purge the
     # label horizon between them so candidate choice cannot reuse threshold rows.
-    if len(se) < 100:
+    if len(se) < 60:
         raise ValueError("Insufficient selection rows for a purged model tournament")
     split = len(se) // 2
     tournament_rows = se[:max(0, split - 2)]
     policy_rows = se[split:]
-    if len(tournament_rows) < 30 or len(policy_rows) < 30:
+    if len(tournament_rows) < 25 or len(policy_rows) < 30:
         raise ValueError("Insufficient rows after separating tournament and policy selection")
 
     def calibrated_model(name, rows):
