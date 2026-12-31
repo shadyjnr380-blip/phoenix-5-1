@@ -65,11 +65,15 @@ def test_forecast_ledger_is_append_only_and_outcomes_are_events(tmp_path):
 def test_pending_uses_timestamp_comparison_and_excludes_cancelled(tmp_path):
     from datetime import datetime, timedelta, timezone
     s=LearningStore(tmp_path/"pending.sqlite")
-    past=(datetime.now(timezone.utc)-timedelta(minutes=2)).isoformat()
-    active=s.record_forecast(pair="EURUSD",feed_id="f",candle_time="c1",expiry_time=past,
+    now=datetime.now(timezone.utc)
+    candle=now.replace(minute=(now.minute//15)*15,second=0,microsecond=0)-timedelta(hours=1)
+    active=s.record_forecast(pair="EURUSD",feed_id="f",candle_time=candle.isoformat(),
+        expiry_time=(candle+timedelta(minutes=16)).isoformat(),
         probabilities=[.1,.1,.8],signal="BUY",model_version="v1")
-    cancelled=s.record_forecast(pair="EURUSD",feed_id="f",candle_time="c2",expiry_time=past,
-        probabilities=[.1,.1,.8],signal="SELL",model_version="v1")
+    cancelled_candle=candle+timedelta(minutes=15)
+    cancelled=s.record_forecast(pair="EURUSD",feed_id="f",candle_time=cancelled_candle.isoformat(),
+        expiry_time=(cancelled_candle+timedelta(minutes=16)).isoformat(),
+        probabilities=[.8,.1,.1],signal="SELL",model_version="v1")
     assert s.cancel_forecast(cancelled,"entry conditions invalidated")
     pending=s.pending()
     assert [row[0] for row in pending]==[active]
