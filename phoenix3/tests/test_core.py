@@ -898,6 +898,25 @@ def test_model_tournament_selects_only_by_development_log_loss():
     assert _select_model_tournament_winner(scorecard) == "candidate_b"
 
 
+def test_walk_forward_log_loss_penalizes_unstable_candidates():
+    stable_probs = [
+        np.array([[0.8, 0.1, 0.1], [0.1, 0.1, 0.8]]),
+        np.array([[0.8, 0.1, 0.1], [0.1, 0.1, 0.8]]),
+        np.array([[0.8, 0.1, 0.1], [0.1, 0.1, 0.8]])
+    ]
+    labels = [np.array([-1, 1])] * 3
+    stable = _walk_forward_log_loss(stable_probs, labels)
+    unstable_probs = [
+        np.array([[0.8, 0.1, 0.1], [0.1, 0.1, 0.8]]),
+        np.array([[0.2, 0.7, 0.1], [0.1, 0.7, 0.2]]),
+        np.array([[0.8, 0.1, 0.1], [0.1, 0.1, 0.8]])
+    ]
+    unstable = _walk_forward_log_loss(unstable_probs, labels)
+    assert stable["std_log_loss"] == 0
+    assert unstable["std_log_loss"] > stable["std_log_loss"]
+    assert unstable["robust_log_loss"] > unstable["mean_log_loss"]
+
+
 def test_model_tournament_rejects_invalid_selection_scores():
     with pytest.raises(ValueError, match="finite and non-negative"):
         _select_model_tournament_winner({"candidate": {"selection_log_loss": float("nan")}})
