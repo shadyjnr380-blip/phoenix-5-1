@@ -8,7 +8,7 @@ from .biquote_collector import BiquoteM15Collector, PAIRS
 
 async def main():
     db_path = os.environ.get("PHOENIX_DB_PATH", "phoenix_biquote.sqlite3")
-    interval = int(os.environ.get("PHOENIX_COLLECT_INTERVAL_SECONDS", "60"))
+    interval = int(os.environ.get("PHOENIX_COLLECT_INTERVAL_SECONDS", "30"))
     collectors = [
         BiquoteM15Collector(db_path=db_path, pair=pair)
         for pair in PAIRS
