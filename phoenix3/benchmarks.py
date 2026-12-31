@@ -63,20 +63,36 @@ def payout_sensitivity(actual_returns, decisions):
     }
 
 
-def frequency_matched_random(actual_returns, decisions, payout, simulations=1000, seed=20261231):
+def frequency_matched_random(actual_returns, decisions, payout, simulations=1000, seed=20261231,
+                             block_length=5):
+    """Compare against frequency-matched random directions using moving-block resampling.
+
+    Contiguous return blocks preserve some short-horizon serial dependence and
+    volatility clustering; trade count and BUY/SELL counts remain matched.
+    This is a diagnostic null, not a proof of statistical independence.
+    """
     returns, decisions, payout = _validated_trade_arrays(actual_returns, decisions, payout)
     if not isinstance(simulations, (int, np.integer)) or simulations < 1:
         raise ValueError("simulations must be a positive integer")
+    if not isinstance(block_length, (int, np.integer)) or block_length < 1:
+        raise ValueError("block_length must be a positive integer")
     n = int(np.count_nonzero(decisions))
     buys = int(np.count_nonzero(decisions == 1))
     sells = int(np.count_nonzero(decisions == -1))
     if n == 0:
         return {"simulations": simulations, "signals_matched": 0, "mean_expectancy": None,
-                "p95_expectancy": None, "probability_random_at_least_model": None}
+                "p95_expectancy": None, "probability_random_at_least_model": None,
+                "resampling": "moving_block"}
+    block_length = min(int(block_length), len(returns))
     rng = np.random.default_rng(seed)
     random_ev = np.empty(simulations)
+    max_start = len(returns) - block_length
+    blocks_needed = int(np.ceil(n / block_length))
     for i in range(simulations):
-        positions = rng.choice(len(returns), size=n, replace=False)
+        starts = rng.integers(0, max_start + 1, size=blocks_needed)
+        positions = np.concatenate([
+            np.arange(start, start + block_length) for start in starts
+        ])[:n]
         sides = np.array([-1] * sells + [1] * buys, dtype=int)
         rng.shuffle(sides)
         signed = returns[positions] * sides
@@ -88,6 +104,8 @@ def frequency_matched_random(actual_returns, decisions, payout, simulations=1000
         "signals_matched": n,
         "buy_signals_matched": buys,
         "sell_signals_matched": sells,
+        "block_length": block_length,
+        "resampling": "moving_block",
         "mean_expectancy": float(random_ev.mean()),
         "p95_expectancy": float(np.quantile(random_ev, 0.95)),
         "p99_expectancy": float(np.quantile(random_ev, 0.99)),
