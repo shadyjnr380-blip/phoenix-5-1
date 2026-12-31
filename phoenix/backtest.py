@@ -5,6 +5,16 @@ from .features import FEATURES
 from .common import ROOT, is_session, pip_size
 from .risk import size_lots
 
+def daily_loss_limit_reached(day_pnl, day_start_equity, limit_pct):
+    values = (day_pnl, day_start_equity, limit_pct)
+    if not all(np.isfinite(float(v)) for v in values):
+        raise ValueError("Daily-loss inputs must be finite.")
+    day_pnl, day_start_equity, limit_pct = map(float, values)
+    if day_start_equity <= 0 or not 0 < limit_pct <= 1:
+        raise ValueError("Invalid daily-loss equity or limit.")
+    return day_pnl <= -(day_start_equity * limit_pct)
+
+
 def run_backtest(pair, feature_df, model, cfg):
     """Single untouched chronological test segment; no parameter tuning on test."""
     labels_n=len(feature_df)
@@ -33,12 +43,13 @@ def run_backtest(pair, feature_df, model, cfg):
     while i < len(test)-2:
         row=test.iloc[i]
         ts=test.index[i]
+        day=ts.date()
+        daily_start_balance.setdefault(day, balance)
         if row.signal==0 or not is_session(ts,cfg):
             i+=1; continue
-        day=ts.date()
         if daily_count.get(day,0)>=cfg["max_trades_per_day"]:
             i+=1; continue
-        if daily_pnl.get(day,0) <= -cfg["starting_balance"]*cfg["max_daily_loss_pct"]:
+        if daily_loss_limit_reached(daily_pnl.get(day, 0.0), daily_start_balance[day], cfg["max_daily_loss_pct"]):
             i+=1; continue
 
         side=int(row.signal)
@@ -62,6 +73,8 @@ def run_backtest(pair, feature_df, model, cfg):
         exit_price=None; reason="TIME"
         exit_i=min(len(test)-1,entry_i+cfg["max_holding_bars"])
         for j in range(entry_i,exit_i+1):
+            trade_day = test.index[j].date()
+            daily_start_balance.setdefault(trade_day, balance)
             hi=float(test.high.iloc[j]); lo=float(test.low.iloc[j])
             if side==1:
                 sh=lo<=stop; th=hi>=target
@@ -76,12 +89,14 @@ def run_backtest(pair, feature_df, model, cfg):
         stop_pips=sl_dist/pip
         r=net_pips/stop_pips
         pnl=actual_risk_cash*r
+        exit_day = test.index[exit_i].date()
+        daily_start_balance.setdefault(exit_day, balance)
         balance+=pnl
         peak=max(peak,balance)
         dd=(peak-balance)/peak*100 if peak>0 else 100
         max_dd=max(max_dd,dd)
         daily_count[day]=daily_count.get(day,0)+1
-        daily_pnl[day]=daily_pnl.get(day,0)+pnl
+        daily_pnl[exit_day]=daily_pnl.get(exit_day,0)+pnl
         trades.append({
             "pair":pair,"signal_time":ts,"side":"BUY" if side==1 else "SELL",
             "probability_up":float(row.p_up),"entry":entry,"exit":exit_price,
@@ -91,9 +106,15 @@ def run_backtest(pair, feature_df, model, cfg):
         i=exit_i+1
 
     out=pd.DataFrame(trades)
+    max_daily_loss_pct = max(
+        (max(0.0, -pnl) / daily_start_balance[day] * 100
+         for day, pnl in daily_pnl.items()
+         if daily_start_balance.get(day, 0) > 0),
+        default=0.0
+    )
     if out.empty:
         metrics={"trades":0,"win_rate_pct":0.0,"profit_factor":0.0,
-                 "max_drawdown_pct":0.0,"ending_balance":balance}
+                 "max_drawdown_pct":0.0,"max_daily_loss_pct":max_daily_loss_pct,"ending_balance":balance}
     else:
         wins=out[out.pnl>0]; losses=out[out.pnl<0]
         gp=wins.pnl.sum(); gl=abs(losses.pnl.sum())
@@ -104,6 +125,7 @@ def run_backtest(pair, feature_df, model, cfg):
             "net_profit":float(out.pnl.sum()),
             "ending_balance":float(balance),
             "max_drawdown_pct":float(max_dd),
+            "max_daily_loss_pct":float(max_daily_loss_pct),
             "average_R":float(out["R"].mean())
         }
     ROOT.joinpath("reports").mkdir(exist_ok=True)

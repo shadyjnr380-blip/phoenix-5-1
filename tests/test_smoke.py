@@ -17,6 +17,7 @@ from phoenix.data import to_timeframe
 from phoenix.features import FEATURES, make_features
 from phoenix.model import LogisticModel
 from phoenix.risk import size_lots
+from phoenix.backtest import daily_loss_limit_reached
 from phoenix.data import build_timeframes
 
 
@@ -83,6 +84,19 @@ class SmokeTests(unittest.TestCase):
         usable = base.dropna(subset=FEATURES + ["atr", "h1_trend", "h4_trend"])
         self.assertGreater(len(usable), 100)
         self.assertTrue(np.isfinite(usable[FEATURES].to_numpy()).all())
+
+    def test_daily_loss_limit_uses_daily_opening_equity(self):
+        self.assertFalse(daily_loss_limit_reached(-99.0, 10000.0, 0.01))
+        self.assertTrue(daily_loss_limit_reached(-100.0, 10000.0, 0.01))
+        self.assertFalse(daily_loss_limit_reached(-119.0, 12000.0, 0.01))
+        self.assertTrue(daily_loss_limit_reached(-120.0, 12000.0, 0.01))
+
+    def test_daily_loss_limit_rejects_invalid_inputs(self):
+        with self.assertRaises(ValueError):
+            daily_loss_limit_reached(-100.0, 0.0, 0.01)
+        with self.assertRaises(ValueError):
+            daily_loss_limit_reached(-100.0, 10000.0, float("nan"))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
