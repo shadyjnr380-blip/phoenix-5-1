@@ -1,5 +1,10 @@
 name: PHOENIX 3 historical training
 on:
+  push:
+    branches: [phoenix-3-research]
+    paths:
+      - "phoenix3/**"
+      - ".github/workflows/phoenix3-train.yml"
   workflow_dispatch:
     inputs:
       days:
