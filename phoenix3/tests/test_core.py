@@ -293,6 +293,21 @@ def test_biquote_collector_storage_is_idempotent(tmp_path):
     assert loaded.index[0] == pd.Timestamp("2026-12-31T10:15:00Z")
 
 
+def test_predictor_rejects_stale_feature_schema(tmp_path):
+    import json
+    from phoenix3.engine import predict_latest
+    report = {
+        "pair":"EURUSD","expiry_bars":1,"entry_lead_seconds":60,
+        "expiry_minutes":15,"feed_type":"BIQUOTE_MID_V1","features":["ret1","ret2"]
+    }
+    (tmp_path / "EURUSD_report.json").write_text(json.dumps(report))
+    with pytest.raises(ValueError, match="feature schema mismatch"):
+        predict_latest(
+            "EURUSD", sample(), model_dir=tmp_path,
+            expected_feed_type="BIQUOTE_MID_V1", execution_m1=sample_m1(sample())
+        )
+
+
 def test_predictor_rejects_model_feed_mismatch(tmp_path):
     from phoenix3.engine import predict_latest
     report = {"pair":"EURUSD","expiry_bars":1,"entry_lead_seconds":60,"expiry_minutes":15,"feed_type":"DUKASCOPY_BID"}
