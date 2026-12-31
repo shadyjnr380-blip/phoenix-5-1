@@ -73,24 +73,24 @@ def research(pair: str, candles: pd.DataFrame, payout=.80, expiry_bars=1, neutra
     parts=purged_partitions(len(data),expiry_bars)
     X=data.to_numpy(); y=labels.to_numpy()
     tr,ca,se,te=(parts[k] for k in ("train","calibration","selection","test"))
-    fitted={}; cal_probs={}; val_scores={}
+    fitted={}; calibration_maps={}; val_scores={}
     for name,model in _models().items():
         model.fit(X[tr],y[tr])
         p=_align_proba(model,X[ca])
         # Independent calibration segment; no test rows enter calibration.
         from sklearn.isotonic import IsotonicRegression
-        calibrated=np.zeros_like(p)
+        calibrated=np.zeros_like(p); maps={}
         for k in range(3):
-            iso=IsotonicRegression(out_of_bounds="clip")
             truth=(y[ca]==CLASSES[k]).astype(int)
             if truth.min()==truth.max():
-                calibrated[:,k]=p[:,k]
+                maps[str(k)]={"x":[0.0,1.0],"y":[0.0,1.0]}
             else:
-                iso.fit(p[:,k],truth)
-                calibrated[:,k]=iso.predict(p[:,k])
+                iso=IsotonicRegression(out_of_bounds="clip").fit(p[:,k],truth)
+                maps[str(k)]={"x":iso.X_thresholds_.tolist(),"y":iso.y_thresholds_.tolist()}
+            calibrated[:,k]=np.interp(p[:,k],maps[str(k)]["x"],maps[str(k)]["y"])
         calibrated=np.clip(calibrated,1e-5,None)
         calibrated/=calibrated.sum(axis=1,keepdims=True)
-        cal_probs[name]=calibrated
+        calibration_maps[name]=maps
         val_scores[name]=float(np.mean((calibrated-np.eye(3)[y[ca]+1])**2))
         fitted[name]=model
     # Validation-only ensemble weights; exponential weighting penalizes weak models.
@@ -103,15 +103,10 @@ def research(pair: str, candles: pd.DataFrame, payout=.80, expiry_bars=1, neutra
     for w,name in zip(weights,names):
         p=_align_proba(fitted[name],X[se])
         # Calibrator maps are estimated on calibration set.
-        from sklearn.isotonic import IsotonicRegression
         cp=np.zeros_like(p)
         for k in range(3):
-            iso=IsotonicRegression(out_of_bounds="clip")
-            truth=(y[ca]==CLASSES[k]).astype(int)
-            if truth.min()==truth.max(): cp[:,k]=p[:,k]
-            else:
-                iso.fit(_align_proba(fitted[name],X[ca])[:,k],truth)
-                cp[:,k]=iso.predict(p[:,k])
+            m=calibration_maps[name][str(k)]
+            cp[:,k]=np.interp(p[:,k],m["x"],m["y"])
         cp=np.clip(cp,1e-5,None); cp/=cp.sum(axis=1,keepdims=True)
         selection_probs+=w*cp
     break_even=1/(1+payout)
@@ -134,14 +129,10 @@ def research(pair: str, candles: pd.DataFrame, payout=.80, expiry_bars=1, neutra
     for w,name in zip(weights,names):
         p=_align_proba(fitted[name],X[te])
         # Fit deterministic calibrators again on the calibration partition only.
-        from sklearn.isotonic import IsotonicRegression
-        cp=np.zeros_like(p); pca=_align_proba(fitted[name],X[ca])
+        cp=np.zeros_like(p)
         for k in range(3):
-            truth=(y[ca]==CLASSES[k]).astype(int)
-            if truth.min()==truth.max(): cp[:,k]=p[:,k]
-            else:
-                iso=IsotonicRegression(out_of_bounds="clip").fit(pca[:,k],truth)
-                cp[:,k]=iso.predict(p[:,k])
+            m=calibration_maps[name][str(k)]
+            cp[:,k]=np.interp(p[:,k],m["x"],m["y"])
         cp=np.clip(cp,1e-5,None); cp/=cp.sum(axis=1,keepdims=True)
         test_probs+=w*cp
     decision=np.zeros(len(te),dtype=int)
@@ -151,11 +142,11 @@ def research(pair: str, candles: pd.DataFrame, payout=.80, expiry_bars=1, neutra
     # Conflicting equal-strength sides become WAIT.
     conflict=(test_probs[:,0]>= (thresholds["SELL"] or {}).get("threshold",2)) & (test_probs[:,2]>= (thresholds["BUY"] or {}).get("threshold",2))
     decision[conflict]=0
-    report={"version":"3.0.0","pair":pair,"feed_type":"UNSPECIFIED — verify feed before use",
+    report={"version":"3.0.0","pair":pair,"feed_type":"DUKASCOPY_BID — NOT POCKET OPTION OTC",
       "expiry_bars":expiry_bars,"payout_net":payout,"break_even_probability":break_even,
       "features":FEATURES,"class_order":["SELL","WAIT","BUY"],
       "model_validation_brier":val_scores,"ensemble_weights":dict(zip(names,map(float,weights))),
-      "thresholds":thresholds,"test_start":str(data.index[te[0]]),"test_end":str(data.index[te[-1]]),
+      "thresholds":thresholds,"calibration_maps":calibration_maps,"test_start":str(data.index[te[0]]),"test_end":str(data.index[te[-1]]),
       "test_used_for_training_or_selection":False,
       "test":_metrics(y[te],test_probs,decision,payout),
       "warning":"Historical FX data do not validate Pocket Option OTC prices. Research results are not a guarantee."}
@@ -166,3 +157,36 @@ def research(pair: str, candles: pd.DataFrame, payout=.80, expiry_bars=1, neutra
       "p_sell":test_probs[:,0],"p_wait":test_probs[:,1],"p_buy":test_probs[:,2],
       "decision":decision}).to_csv(out/f"{pair}_oos.csv",index=False)
     return report
+
+
+def predict_latest(pair: str, candles: pd.DataFrame, model_dir="models_phoenix3"):
+    """Return a calibrated shadow signal. WAIT when no validated threshold exists."""
+    from joblib import load
+    from .features import make_features
+    root=Path(model_dir)
+    report=json.loads((root/f"{pair}_report.json").read_text())
+    f=make_features(candles).dropna(subset=FEATURES)
+    if f.empty: raise ValueError("No complete feature row available")
+    x=f[FEATURES].iloc[[-1]].to_numpy()
+    names=list(report["ensemble_weights"])
+    probs=np.zeros((1,3))
+    for name in names:
+        model=load(root/f"{pair}_{name}.joblib")
+        raw=_align_proba(model,x)[0]
+        cp=np.array([np.interp(raw[k],report["calibration_maps"][name][str(k)]["x"],
+                         report["calibration_maps"][name][str(k)]["y"]) for k in range(3)])
+        cp=np.clip(cp,1e-5,None); cp/=cp.sum()
+        probs[0]+=report["ensemble_weights"][name]*cp
+    p=probs[0]
+    decision="WAIT"; candidates=[]
+    for key,col,side in (("SELL",0,"SELL"),("BUY",2,"BUY")):
+        spec=report["thresholds"].get(key)
+        if spec and p[col]>=spec["threshold"]: candidates.append((p[col],side))
+    if candidates:
+        candidates.sort(reverse=True)
+        if len(candidates)==1 or candidates[0][1]!=candidates[1][1]:
+            decision=candidates[0][1]
+    return {"pair":pair,"signal":decision,"p_sell":float(p[0]),
+            "p_wait":float(p[1]),"p_buy":float(p[2]),
+            "thresholds":report["thresholds"],"feed_type":report["feed_type"],
+            "mode":"SHADOW / PAPER ONLY"}
