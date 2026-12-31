@@ -1048,3 +1048,39 @@ def test_walk_forward_candidate_rejects_fractional_or_nonfinite_labels():
 def test_model_tournament_rejects_invalid_selection_scores():
     with pytest.raises(ValueError, match="finite and non-negative"):
         _select_model_tournament_winner({"candidate": {"selection_log_loss": float("nan")}})
+
+
+
+def test_hard_negative_review_is_development_only_and_separates_neutral_outcomes():
+    from phoenix3.engine import _hard_negative_diagnostics
+    y = np.array([1, -1, 0, 1, -1])
+    p = np.array([
+        [.05, .10, .85],  # correct BUY
+        [.80, .10, .10],  # wrong high-confidence BUY/SELL direction
+        [.05, .10, .85],  # directional prediction on neutral outcome
+        [.10, .10, .80],  # correct BUY
+        [.75, .10, .15],  # wrong high-confidence direction
+    ])
+    result = _hard_negative_diagnostics(y, p, timestamps=["a", "b", "c", "d", "e"])
+    assert result["scope"] == "development_policy_selection_slice_only"
+    assert result["directional_errors"] == 1
+    assert result["high_confidence_directional_errors_at_least_60pct"] == 1
+    assert result["neutral_outcomes_with_directional_prediction"] == 1
+    assert result["training_reweighting_applied"] is False
+    assert result["examples"][0]["timestamp"] == "b"
+
+
+def test_feature_quality_diagnostics_use_training_rows_and_report_redundancy():
+    import pandas as pd
+    from phoenix3.engine import _feature_quality_diagnostics
+    data = pd.DataFrame({
+        "a": np.arange(10, dtype=float),
+        "b": np.arange(10, dtype=float) * 2.0,
+        "c": np.ones(10),
+    })
+    result = _feature_quality_diagnostics(data, np.arange(6))
+    assert result["scope"] == "training_partition_only"
+    assert result["feature_count"] == 3
+    assert result["features"][2]["std_train"] == 0.0
+    assert result["high_correlation_pairs"][0]["feature_a"] in {"a", "b"}
+    assert result["note"] == "Diagnostics only; no feature is automatically removed."
