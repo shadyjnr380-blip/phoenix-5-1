@@ -195,9 +195,11 @@ def _metrics(actual_returns, y, p, chosen, payout):
     if p.shape != (len(y), 3) or not np.isfinite(p).all() or (p < 0).any():
         raise ValueError("probabilities must be a finite non-negative N x 3 matrix")
     row_sums = p.sum(axis=1)
-    if (row_sums <= 0).any():
-        raise ValueError("each probability row must have a positive sum")
+    if not np.isfinite(row_sums).all() or (row_sums <= 0).any():
+        raise ValueError("each probability row must have a finite positive sum")
     p = p / row_sums[:, None]
+    if not np.isfinite(p).all():
+        raise ValueError("normalized probabilities must remain finite")
     mask = chosen != 0
     n = int(mask.sum())
     trade_returns = np.asarray(actual_returns)[mask]
