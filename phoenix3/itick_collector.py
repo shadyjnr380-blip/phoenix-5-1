@@ -18,7 +18,7 @@ log = logging.getLogger("phoenix3.itick_collector")
 PAIRS = ("EURUSD", "GBPUSD")
 FEED_ID = "ITICK_FOREX_KLINE_V1"
 BASE_URL = os.environ.get("ITICK_API_BASE_URL", "https://api-free.itick.org").rstrip("/")
-RATE_INTERVAL = 15.0  # Free plan: no more than five REST calls per minute.
+RATE_INTERVAL = 16.0  # Free plan: no more than five REST calls per minute.
 
 
 class ItickCollector:
@@ -63,24 +63,28 @@ class ItickCollector:
         self._last_request = loop.time()
 
     async def _request(self, client, et_ms=None, limit=500):
-        await self._throttle()
-        params = {"region": "GB", "codes": ",".join(PAIRS), "kType": "1", "limit": str(limit)}
-        if et_ms is not None:
-            params["et"] = str(int(et_ms))
-        response = await client.get(
-            f"{BASE_URL}/forex/klines", params=params,
-            headers={"accept": "application/json", "token": self.token},
-        )
-        response.raise_for_status()
-        payload = response.json()
-        if not isinstance(payload, dict) or payload.get("code") != 0:
-            raise RuntimeError(
-                f"iTick K-line API rejected request: code={payload.get('code') if isinstance(payload, dict) else 'invalid'} "
-                f"message={payload.get('msg') if isinstance(payload, dict) else 'invalid response'}"
+        """Fetch each pair separately; the single-symbol endpoint returns full 500-bar pages."""
+        data = {}
+        for pair in PAIRS:
+            await self._throttle()
+            params = {"region": "GB", "code": pair, "kType": "1", "limit": str(limit)}
+            if et_ms is not None:
+                params["et"] = str(int(et_ms))
+            response = await client.get(
+                f"{BASE_URL}/forex/kline", params=params,
+                headers={"accept": "application/json", "token": self.token},
             )
-        data = payload.get("data")
-        if not isinstance(data, dict):
-            raise RuntimeError("iTick batch K-line response has an unexpected data shape")
+            response.raise_for_status()
+            payload = response.json()
+            if not isinstance(payload, dict) or payload.get("code") != 0:
+                raise RuntimeError(
+                    f"iTick K-line API rejected {pair}: code={payload.get('code') if isinstance(payload, dict) else 'invalid'} "
+                    f"message={payload.get('msg') if isinstance(payload, dict) else 'invalid response'}"
+                )
+            rows = payload.get("data")
+            if not isinstance(rows, list):
+                raise RuntimeError(f"iTick {pair} K-line response has an unexpected data shape")
+            data[pair] = rows
         return data
 
     @staticmethod
