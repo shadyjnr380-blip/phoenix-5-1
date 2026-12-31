@@ -1,5 +1,5 @@
 name: PHOENIX 3 two-pair parallel research training
-# 0.80 is a research assumption based on the user's earlier $10 stake / $18 total-return example; not a live broker quote.
+# 0.80 is a research assumption, not a live broker quote.
 on:
   push:
     branches: [phoenix-3-research]
@@ -18,7 +18,26 @@ concurrency:
   group: phoenix3-historical-training-${{ github.ref }}
   cancel-in-progress: false
 jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: phoenix-3-research
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install isolated PHOENIX dependencies
+        run: pip install -r phoenix3/requirements.txt dukascopy-python pytest
+      - name: Compile, test, and verify training CLI
+        run: |
+          python -m compileall -q phoenix3
+          python -m pytest -q phoenix3/tests
+          python -m phoenix3.train_duka --help
   train:
+    needs: validate
     strategy:
       fail-fast: false
       matrix:
@@ -35,12 +54,6 @@ jobs:
           cache: pip
       - name: Install isolated PHOENIX dependencies
         run: pip install -r phoenix3/requirements.txt dukascopy-python pytest
-      - name: Preflight research tests
-        if: matrix.pair == 'EURUSD'
-        run: |
-          python -m compileall -q phoenix3
-          python -m pytest -q phoenix3/tests
-          python -m phoenix3.train_duka --help
       - name: Download and train ${{ matrix.pair }}
         run: python -m phoenix3.train_duka --pairs ${{ matrix.pair }} --days "${{ inputs.days || '730' }}" --payout 0.80 --expiry-bars 1
       - uses: actions/upload-artifact@v4
