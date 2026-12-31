@@ -194,12 +194,13 @@ class ItickCollector:
                         first = int(frame.index[0].timestamp() * 1000)
                         earliest = first if earliest is None else min(earliest, first)
                 page_count += 1
-                log.info("iTick historical page=%d inserted_m1=%d cursor=%s",
-                         page_count, inserted, cursor)
+                received = sum(len(data.get(pair, [])) for pair in PAIRS)
+                log.info("iTick historical page=%d received_m1=%d inserted_m1=%d cursor=%s",
+                         page_count, received, inserted, cursor)
                 if earliest is None:
                     log.warning("iTick historical pagination returned no bars; stopping safely")
                     break
-                cursor = earliest - 1
+                cursor = earliest - 60_000  # Move back one full minute; API rounds et to minute boundaries.
                 if pd.to_datetime(earliest, unit="ms", utc=True).to_pydatetime() <= target:
                     break
                 if page_count >= 2000:
