@@ -44,7 +44,7 @@ All results are feed-specific. No model can promise 100% accuracy or guaranteed 
 
 ## Feed-consistent paper-data collector
 
-The current Biquote collector stores EUR/USD M15 closed bars only with a separate feed identity, BIQUOTE_MID_V1. GBP/USD still requires an independently verified live-feed route before they can be monitored on that feed. It excludes the currently forming candle and bars marked as backfilled, because backfilled bars may use a different price basis. It stores mid-price OHLC and tick counts in SQLite and uses bar-close timestamps for the research engine.
+The Biquote collector stores EUR/USD and GBP/USD M15 closed bars and M1 execution bars independently under the feed identity BIQUOTE_MID_V1. It excludes the currently forming candle and bars marked as backfilled, because backfilled bars may use a different price basis. It stores mid-price OHLC and tick counts in SQLite and uses bar-close timestamps for the research engine. Biquote exposes a rolling history window (currently 192 M15 and 300 M1 bars); the collector accumulates new bars while online, but any gaps during downtime remain gaps unless the provider replays them. The existing Dukascopy-trained models are not compatible with this feed. Each pair needs at least 1,500 qualifying M15 rows plus a valid newest-month lockbox, followed by fresh feed-specific training and validation before predictions can be enabled.
 
 Run a collection pass from an always-on worker:
 
