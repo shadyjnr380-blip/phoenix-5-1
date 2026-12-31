@@ -184,7 +184,7 @@ def _models(seed=41):
             SimpleImputer(strategy="median"),
             HistGradientBoostingClassifier(max_iter=320, learning_rate=.025, max_leaf_nodes=7,
                                             l2_regularization=4.0, min_samples_leaf=40,
-                                            random_state=seed + 4)
+                                            class_weight="balanced", random_state=seed + 4)
         )
     }
 
