@@ -329,11 +329,22 @@ class ItickCollector:
                 await asyncio.to_thread(self.train_and_validate)
             except Exception:
                 log.exception("iTick data is archived but model validation did not pass")
+            retrain_interval = max(3600, int(os.environ.get("PHOENIX_RETRAIN_INTERVAL_SECONDS", "21600")))
+            next_research_at = asyncio.get_running_loop().time() + retrain_interval
             while True:
                 try:
                     await self.collect_latest(client)
                 except Exception:
                     log.exception("iTick live collection failed; will retry")
+                if asyncio.get_running_loop().time() >= next_research_at:
+                    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+                    candidate_dir = Path("/data/phoenix3_candidates") / stamp
+                    try:
+                        reports = await asyncio.to_thread(self.train_and_validate, str(candidate_dir))
+                        log.info("Continuous research candidate completed path=%s pairs=%s; candidate was not promoted", candidate_dir, ",".join(sorted(reports)))
+                    except Exception:
+                        log.exception("Continuous research candidate failed; active model artifacts were not changed")
+                    next_research_at = asyncio.get_running_loop().time() + retrain_interval
                 await asyncio.sleep(RATE_INTERVAL)
 
     def train_and_validate(self, output_dir="/data/phoenix3_itick_models"):
