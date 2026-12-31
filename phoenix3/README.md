@@ -1,10 +1,10 @@
 # PHOENIX 3 — ordinary-FX research only
 
-PHOENIX 3 is an isolated research engine for EUR/USD only, using standard non-OTC FX data. It does not place orders and does not replace PHOENIX 5.1/2.0 or the production Telegram bot.
+PHOENIX 3 is an isolated research engine for EUR/USD, GBP/USD and USD/JPY, using standard non-OTC FX data. Each pair is researched independently. It does not place orders and does not replace PHOENIX 5.1/2.0 or the production Telegram bot.
 
 ## Safety and scope
 
-- EUR/USD only; BUY / SELL / WAIT (displayed as NO SIGNAL when no directional threshold is met).
+- EUR/USD, GBP/USD and USD/JPY; BUY / SELL / WAIT (displayed as NO SIGNAL when no directional threshold is met).
 - Fixed 15-minute expiry using M15 candles.
 - Standard FX pairs only; OTC symbols and OTC data are excluded.
 - Demo/paper testing only; no live order execution.
@@ -21,7 +21,7 @@ Example command (uses an explicit 50% research assumption, not a live broker pay
 
 ```bash
 pip install -r phoenix3/requirements.txt dukascopy-python
-python -m phoenix3.train_duka --pairs EURUSD --days 365 --expiry-bars 1
+python -m phoenix3.train_duka --pairs EURUSD GBPUSD USDJPY --days 730 --payout 0.80 --expiry-bars 1
 ```
 
 ## Research protocol
@@ -44,7 +44,7 @@ All results are feed-specific. No model can promise 100% accuracy or guaranteed 
 
 ## Feed-consistent paper-data collector
 
-The Biquote collector stores EUR/USD M15 closed bars with a separate feed identity, BIQUOTE_MID_V1. It excludes the currently forming candle and bars marked as backfilled, because backfilled bars may use a different price basis. It stores mid-price OHLC and tick counts in SQLite and uses bar-close timestamps for the research engine.
+The current Biquote collector stores EUR/USD M15 closed bars only with a separate feed identity, BIQUOTE_MID_V1. GBP/USD and USD/JPY still require independently verified live-feed routes before they can be monitored on that feed. It excludes the currently forming candle and bars marked as backfilled, because backfilled bars may use a different price basis. It stores mid-price OHLC and tick counts in SQLite and uses bar-close timestamps for the research engine.
 
 Run a collection pass from an always-on worker:
 

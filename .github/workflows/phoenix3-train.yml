@@ -1,15 +1,11 @@
-name: PHOENIX 3 historical training
-# 0.80 is based on the user's earlier $10 stake / $18 total-return example; not a live broker quote.
+name: PHOENIX 3 parallel pair research training
+# 0.80 is a research assumption based on the user's earlier $10 stake / $18 total-return example; not a live broker quote.
 on:
   push:
     branches: [phoenix-3-research]
     paths:
       - ".github/workflows/phoenix3-train.yml"
-      - "phoenix3/engine.py"
-      - "phoenix3/features.py"
-      - "phoenix3/train_duka.py"
-      - "phoenix3/requirements.txt"
-      - "phoenix3/tests/**"
+      - "phoenix3/**"
   workflow_dispatch:
     inputs:
       days:
@@ -19,10 +15,14 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: phoenix3-historical-training
+  group: phoenix3-historical-training-${{ github.ref }}
   cancel-in-progress: false
 jobs:
   train:
+    strategy:
+      fail-fast: false
+      matrix:
+        pair: [EURUSD, GBPUSD, USDJPY]
     runs-on: ubuntu-latest
     timeout-minutes: 360
     steps:
@@ -33,21 +33,18 @@ jobs:
         with:
           python-version: "3.11"
           cache: pip
-      - name: Install isolated PHOENIX 3 dependencies
-        run: |
-          pip install -r phoenix3/requirements.txt dukascopy-python pytest
+      - name: Install isolated PHOENIX dependencies
+        run: pip install -r phoenix3/requirements.txt dukascopy-python pytest
       - name: Preflight research tests
+        if: matrix.pair == 'EURUSD'
         run: |
           python -m compileall -q phoenix3
           python -m pytest -q phoenix3/tests
           python -m phoenix3.train_duka --help
-      - name: Download and train EUR/USD M15 model
-        run: |
-          python -m phoenix3.train_duka --pairs EURUSD --days "${{ inputs.days || '730' }}" --payout 0.80 --expiry-bars 1
+      - name: Download and train ${{ matrix.pair }}
+        run: python -m phoenix3.train_duka --pairs ${{ matrix.pair }} --days "${{ inputs.days || '730' }}" --payout 0.80 --expiry-bars 1
       - uses: actions/upload-artifact@v4
         with:
-          name: phoenix3-eurusd-m15-research-models-${{ github.run_number }}
+          name: phoenix3-${{ matrix.pair }}-m15-models-${{ github.run_number }}
           path: models_phoenix3/
           retention-days: 30
-
-# Re-run the full preflight and historical training after the CLI help fix.
