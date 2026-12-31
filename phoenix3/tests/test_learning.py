@@ -31,8 +31,8 @@ def test_drift_metric_and_promotion_gate():
     a=rng.normal(size=1000)
     b=rng.normal(1,size=1000)
     assert population_stability_index(a,b)>0.1
-    champ={"signals":200,"expectancy_per_stake":.02,"brier_score":.24,"accuracy_wilson_95_pct":[.6,.7]}
-    challenger={"signals":200,"expectancy_per_stake":.04,"brier_score":.22,"accuracy_wilson_95_pct":[.65,.75]}
+    champ={"signals":200,"expectancy_per_stake":.02,"brier_score":.24,"accuracy_pct_excluding_ties":62.0,"accuracy_wilson_95_pct":[.6,.7]}
+    challenger={"signals":200,"expectancy_per_stake":.04,"brier_score":.22,"accuracy_pct_excluding_ties":64.0,"accuracy_wilson_95_pct":[.65,.75]}
     assert promotion_decision(champ,challenger)["promote"]
 
 def test_forecast_ledger_is_append_only_and_outcomes_are_events(tmp_path):
@@ -113,3 +113,39 @@ def test_forecast_state_cannot_be_both_cancelled_and_resolved(tmp_path):
         entry_time="2026-12-31T10:16:00Z",expiry_time="2026-12-31T10:31:00Z",
         entry_price=1.1,exit_price=1.101)
     assert not s.cancel_forecast(resolved,"late cancellation")
+
+
+def test_recent_performance_excludes_ties_from_win_rate(tmp_path):
+    s=LearningStore(tmp_path/"ties.sqlite")
+    forecasts=[
+        ("2026-12-31T10:00:00Z",[.1,.1,.8],"BUY",1),
+        ("2026-12-31T10:15:00Z",[.8,.1,.1],"SELL",-1),
+        ("2026-12-31T10:30:00Z",[.1,.1,.8],"BUY",0),
+        ("2026-12-31T10:45:00Z",[.1,.8,.1],"WAIT",0),
+    ]
+    for candle,probs,signal,outcome in forecasts:
+        fid=s.record_forecast(pair="EURUSD",feed_id="f",candle_time=candle,
+            expiry_time=(candle[:17]+ "16:00Z") if False else
+                __import__("datetime").datetime.fromisoformat(candle.replace("Z","+00:00")).replace(minute=__import__("datetime").datetime.fromisoformat(candle.replace("Z","+00:00")).minute+16).isoformat(),
+            probabilities=probs,signal=signal,model_version="v1")
+        from datetime import datetime, timedelta
+        start=datetime.fromisoformat(candle.replace("Z","+00:00"))
+        s.resolve_forecast(fid,outcome,verification_source="f",
+            entry_time=(start+timedelta(minutes=1)).isoformat(),
+            expiry_time=(start+timedelta(minutes=16)).isoformat(),
+            entry_price=1.1,exit_price=1.101 if outcome==1 else (1.099 if outcome==-1 else 1.1))
+    metrics=s.recent_performance("EURUSD","v1")
+    assert metrics["signals"]==3
+    assert metrics["decisive_signals"]==2
+    assert metrics["ties"]==1
+    assert metrics["accuracy_pct_excluding_ties"]==100.0
+
+
+def test_promotion_gate_rejects_under_60_percent(tmp_path):
+    champion={"signals":200,"expectancy_per_stake":.01,"brier_score":.24,
+        "accuracy_pct_excluding_ties":61.0,"accuracy_wilson_95_pct":[.56,.66]}
+    challenger={"signals":200,"expectancy_per_stake":.03,"brier_score":.20,
+        "accuracy_pct_excluding_ties":59.9,"accuracy_wilson_95_pct":[.55,.65]}
+    decision=promotion_decision(champion,challenger)
+    assert not decision["promote"]
+    assert "below 60%" in decision["reason"]
