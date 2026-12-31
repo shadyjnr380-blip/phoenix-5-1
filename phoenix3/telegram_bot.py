@@ -412,12 +412,13 @@ class PhoenixTelegramBot:
                         await self.handle_update(client, update)
                         self.set_state("update_offset", offset)
                     owner = self.state("owner_chat_id")
+                    self.settle_learning_forecasts()
                     if owner:
-                        self.settle_learning_forecasts()
                         await self.settle_due_forecasts(client, owner)
-                        results = self.predictions()
-                        if results:
-                            self.record_learning_forecasts(results)
+                    results = self.predictions()
+                    if results:
+                        self.record_learning_forecasts(results)
+                        if owner:
                             best = self.best_prediction(results)
                             latest = best["close_time"]
                             candle_key = latest.isoformat()
