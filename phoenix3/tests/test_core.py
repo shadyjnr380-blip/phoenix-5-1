@@ -3,7 +3,7 @@ import pandas as pd
 import pytest
 
 from phoenix3.features import make_features, FEATURES
-from phoenix3.engine import make_labels, _metrics, research, predict_latest
+from phoenix3.engine import make_labels, _metrics, research, predict_latest, _select_model_tournament_winner
 from phoenix3.validation import purged_partitions, wilson
 from phoenix3.train_duka import to_m15
 
@@ -865,3 +865,22 @@ def test_higher_timeframe_context_features_are_populated_and_causal():
     pd.testing.assert_series_equal(
         before[columns].iloc[-2], after[columns].iloc[-2], check_names=False
     )
+
+
+def test_model_tournament_selects_only_by_development_log_loss():
+    scorecard = {
+        "candidate_a": {
+            "selection_log_loss": 0.61,
+            "locked_test_log_loss": 0.20
+        },
+        "candidate_b": {
+            "selection_log_loss": 0.54,
+            "locked_test_log_loss": 0.99
+        }
+    }
+    assert _select_model_tournament_winner(scorecard) == "candidate_b"
+
+
+def test_model_tournament_rejects_invalid_selection_scores():
+    with pytest.raises(ValueError, match="finite and non-negative"):
+        _select_model_tournament_winner({"candidate": {"selection_log_loss": float("nan")}})
