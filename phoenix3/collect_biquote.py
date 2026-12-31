@@ -39,7 +39,7 @@ async def run_itick():
                     logging.getLogger("phoenix3.collect_biquote").exception(
                         "iTick live collection failed; retrying"
                     )
-                await asyncio.sleep(12.5)
+                await asyncio.sleep(15.0)
     except Exception:
         logging.getLogger("phoenix3.collect_biquote").exception(
             "iTick pipeline did not start; continuing with Biquote fallback"
