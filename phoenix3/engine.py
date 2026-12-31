@@ -205,6 +205,7 @@ def _metrics(actual_returns, y, p, chosen, payout):
         "accuracy_wilson_95_pct_excluding_ties": [100 * x for x in wilson(wins, decided)],
         "net_profit_stakes": float(profits.sum()),
         "expectancy_per_stake": float(profits.mean()) if n else 0.0,
+        "break_even_win_rate_pct": float(100.0 / (1.0 + payout)),
         "longest_losing_streak": int(longest),
         "brier_score": float(np.mean((probabilities - np.eye(3)[truth]) ** 2)),
         "log_loss": float(-np.mean(np.log(probabilities[np.arange(len(truth)), truth]))),
@@ -645,7 +646,9 @@ def predict_latest(pair: str, candles: pd.DataFrame, model_dir="models_phoenix3"
     return {
         "pair": pair, "signal": decision,
         "qualified_signal": decision, "flex_signal": flex_decision,
-        "recommended_signal": flex_decision if flex_decision != "WAIT" else decision,
+        "recommended_signal": decision,
+        "recommendation_policy": "QUALIFIED_ONLY",
+        "flex_signal_status": "EXPERIMENTAL_ONLY_NOT_RECOMMENDED",
         "directional_forecast": directional_forecast,
         "confidence_tier": confidence_tier,
         "forecast_confidence": directional_confidence,
