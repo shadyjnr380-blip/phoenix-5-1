@@ -6,9 +6,33 @@ from .validation import wilson
 PAYOUT_GRID = tuple(round(float(x), 2) for x in np.arange(0.50, 0.951, 0.05))
 
 
-def trade_summary(actual_returns, decisions, payout):
+def _validated_trade_arrays(actual_returns, decisions, payout=None):
     returns = np.asarray(actual_returns, dtype=float)
-    decisions = np.asarray(decisions, dtype=int)
+    raw_decisions = np.asarray(decisions)
+    if returns.ndim != 1 or raw_decisions.ndim != 1 or len(returns) != len(raw_decisions):
+        raise ValueError("returns and decisions must be one-dimensional arrays of equal length")
+    if len(returns) == 0 or not np.isfinite(returns).all():
+        raise ValueError("returns must be non-empty and finite")
+    try:
+        numeric = raw_decisions.astype(float)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("decisions must be exact SELL=-1, WAIT=0, BUY=1 classes") from exc
+    if (not np.isfinite(numeric).all() or not np.equal(numeric, np.rint(numeric)).all()
+            or not np.isin(numeric, (-1, 0, 1)).all()):
+        raise ValueError("decisions must be exact SELL=-1, WAIT=0, BUY=1 classes")
+    decisions = numeric.astype(int)
+    if payout is not None:
+        try:
+            payout = float(payout)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("payout must be a finite net return fraction in (0, 1]") from exc
+        if not np.isfinite(payout) or not 0 < payout <= 1:
+            raise ValueError("payout must be a finite net return fraction in (0, 1]")
+    return returns, decisions, payout
+
+
+def trade_summary(actual_returns, decisions, payout):
+    returns, decisions, payout = _validated_trade_arrays(actual_returns, decisions, payout)
     mask = decisions != 0
     signed = returns[mask] * decisions[mask]
     wins = int((signed > 0).sum())
@@ -29,9 +53,10 @@ def trade_summary(actual_returns, decisions, payout):
 
 
 def payout_sensitivity(actual_returns, decisions):
+    returns, decisions, _ = _validated_trade_arrays(actual_returns, decisions)
     return {
         f"{payout:.2f}": {
-            **trade_summary(actual_returns, decisions, payout),
+            **trade_summary(returns, decisions, payout),
             "break_even_win_rate_pct": 100.0 / (1.0 + payout),
         }
         for payout in PAYOUT_GRID
@@ -39,8 +64,9 @@ def payout_sensitivity(actual_returns, decisions):
 
 
 def frequency_matched_random(actual_returns, decisions, payout, simulations=1000, seed=20261231):
-    returns = np.asarray(actual_returns, dtype=float)
-    decisions = np.asarray(decisions, dtype=int)
+    returns, decisions, payout = _validated_trade_arrays(actual_returns, decisions, payout)
+    if not isinstance(simulations, (int, np.integer)) or simulations < 1:
+        raise ValueError("simulations must be a positive integer")
     n = int(np.count_nonzero(decisions))
     buys = int(np.count_nonzero(decisions == 1))
     sells = int(np.count_nonzero(decisions == -1))
@@ -72,9 +98,12 @@ def frequency_matched_random(actual_returns, decisions, payout, simulations=1000
 
 def momentum_baseline(selection_feature, selection_returns, test_feature, test_returns, payout):
     sx = np.asarray(selection_feature, dtype=float)
-    sr = np.asarray(selection_returns, dtype=float)
+    sr, _, payout = _validated_trade_arrays(selection_returns, np.zeros(len(selection_returns), dtype=int), payout)
     tx = np.asarray(test_feature, dtype=float)
-    tr = np.asarray(test_returns, dtype=float)
+    tr, _, _ = _validated_trade_arrays(test_returns, np.zeros(len(test_returns), dtype=int))
+    if (sx.ndim != 1 or tx.ndim != 1 or len(sx) != len(sr) or len(tx) != len(tr)
+            or not np.isfinite(sx).all() or not np.isfinite(tx).all()):
+        raise ValueError("momentum features must be finite one-dimensional arrays matching returns")
     break_even = 1.0 / (1.0 + payout)
     best = None
     for quantile in np.arange(0.50, 0.951, 0.05):
