@@ -78,7 +78,7 @@ def test_expiry_uses_requested_future_candle_close():
     idx = pd.date_range("2026-01-01", periods=5, freq="15min", tz="UTC")
     candles = pd.DataFrame({
         "open": [1.0, 2.0, 3.0, 1.0, 1.0],
-        "high": [1.1, 2.1, 3.1, 1.1, 1.1],
+        "high": [1.1, 2.1, 3.4, 1.1, 1.1],
         "low": [.9, 1.9, 2.9, .9, .9],
         "close": [1.0, 2.0, 3.3, 1.0, 1.0],
     }, index=idx)
