@@ -4,7 +4,8 @@ import pytest
 
 from phoenix3.features import make_features, FEATURES
 from phoenix3.engine import make_labels, _metrics
-from phoenix3.validation import purged_partitions, wilson\nfrom phoenix3.train_duka import to_m15
+from phoenix3.validation import purged_partitions, wilson
+from phoenix3.train_duka import to_m15
 
 
 def sample(n=2200):
