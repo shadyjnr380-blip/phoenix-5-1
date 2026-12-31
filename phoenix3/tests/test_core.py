@@ -946,6 +946,7 @@ def test_walk_forward_candidate_refits_and_never_uses_future_rows():
     assert first == second
     assert first["mean_brier_score"] >= 0
     assert len(first["fold_log_losses"]) == 3
+    assert first["fold_rows"] == [10, 10, 10]
 
 
 def test_model_tournament_rejects_invalid_selection_scores():
