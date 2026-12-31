@@ -7,6 +7,7 @@ for pair in EURUSD GBPUSD AUDUSD NZDUSD USDCAD USDCHF USDJPY; do
   [[ -s "models/${pair}.json" ]] || missing=1
 done
 if [[ "$missing" -eq 1 ]]; then
+  # Training now exits non-zero if any configured pair fails.
   python phoenix5.py train
 fi
 

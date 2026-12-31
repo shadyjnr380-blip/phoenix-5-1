@@ -109,16 +109,24 @@ class LogisticModel:
             raise ValueError(f"Invalid model file {path}: {e}") from e
 
 
-def train_pair_model(feature_df, pair):
+def train_pair_model(feature_df, pair, cfg=None):
     """Chronological 70/15/15 split with a purged label horizon."""
-    horizon = 32
+    cfg = cfg or {}
+    horizon = int(cfg.get("max_holding_bars", 32))
+    reward_atr = float(cfg.get("target_atr", 3.0))
+    risk_atr = float(cfg.get("stop_atr", 1.5))
+    if horizon < 1 or reward_atr <= 0 or risk_atr <= 0:
+        raise ValueError("Invalid label horizon or ATR barriers")
     if not feature_df.index.is_monotonic_increasing or feature_df.index.has_duplicates:
         raise ValueError(f"{pair}: timestamps must be sorted and unique")
     missing = set(FEATURES)-set(feature_df.columns)
     if missing:
         raise ValueError(f"{pair}: missing features {sorted(missing)}")
 
-    labels = make_labels(feature_df, horizon=horizon)
+    labels = make_labels(
+        feature_df, horizon=horizon,
+        reward_atr=reward_atr, risk_atr=risk_atr
+    )
     data = feature_df[FEATURES].copy()
     n = len(feature_df)
     boundary, boundary2 = int(n*.70), int(n*.85)

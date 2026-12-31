@@ -12,7 +12,7 @@ def train_all(cfg, refresh=True):
             m1=load_pair(pair,cfg["history_days"],cfg["download_batch_days"],refresh=refresh)
             tfs=build_timeframes(m1)
             f=make_features(tfs)
-            model,metrics,X,y=train_pair_model(f,pair)
+            model,metrics,X,y=train_pair_model(f,pair,cfg)
             reports[pair]={"status":"trained", **metrics}
         except Exception as exc:
             logging.exception("%s training skipped: %s",pair,exc)
@@ -20,4 +20,10 @@ def train_all(cfg, refresh=True):
     (ROOT/"reports").mkdir(exist_ok=True)
     with open(ROOT/"reports"/"training_summary.json","w") as fp:
         json.dump(reports,fp,indent=2)
+    failed = [pair for pair, result in reports.items()
+              if result.get("status") != "trained"]
+    if failed:
+        raise RuntimeError(
+            "Training incomplete; startup blocked for: " + ", ".join(failed)
+        )
     return reports

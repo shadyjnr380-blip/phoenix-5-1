@@ -49,3 +49,20 @@ def test_model_roundtrip(tmp_path):
     m.save(path)
     np.testing.assert_allclose(m.predict_proba(X),
                                LogisticModel.load(path).predict_proba(X))
+
+
+def test_labels_accept_configured_barriers():
+    import pandas as pd
+    from phoenix.features import make_labels
+
+    idx = pd.date_range("2026-01-01", periods=8, freq="15min", tz="UTC")
+    df = pd.DataFrame({
+        "open": [1.0]*8,
+        "high": [1.0, 1.0, 1.04, 1.0, 1.0, 1.0, 1.0, 1.0],
+        "low": [1.0]*8,
+        "close": [1.0]*8,
+        "atr": [0.01]*8
+    }, index=idx)
+
+    labels = make_labels(df, horizon=3, reward_atr=3.0, risk_atr=1.5)
+    assert labels.iloc[0] == 1.0
