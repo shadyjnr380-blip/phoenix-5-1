@@ -704,3 +704,26 @@ def test_metrics_reject_non_numeric_payout_cleanly():
     probs = np.array([[0.1, 0.1, 0.8]])
     with pytest.raises(ValueError, match="payout must be a finite"):
         _metrics(returns, labels, probs, np.array([1]), "unknown")
+
+
+def test_benchmark_rejects_fractional_or_unknown_decisions():
+    from phoenix3.benchmarks import trade_summary
+    returns = np.array([0.01, -0.01])
+    with pytest.raises(ValueError, match="exact SELL"):
+        trade_summary(returns, np.array([1.5, -1]), 0.8)
+    with pytest.raises(ValueError, match="exact SELL"):
+        trade_summary(returns, np.array([2, -1]), 0.8)
+
+
+def test_benchmark_rejects_invalid_payout_and_mismatched_arrays():
+    from phoenix3.benchmarks import trade_summary
+    with pytest.raises(ValueError, match="payout must be a finite"):
+        trade_summary(np.array([0.01]), np.array([1]), "not-a-payout")
+    with pytest.raises(ValueError, match="equal length"):
+        trade_summary(np.array([0.01, -0.01]), np.array([1]), 0.8)
+
+
+def test_random_benchmark_rejects_invalid_simulation_count():
+    from phoenix3.benchmarks import frequency_matched_random
+    with pytest.raises(ValueError, match="positive integer"):
+        frequency_matched_random(np.array([0.01, -0.01]), np.array([1, -1]), 0.8, simulations=0)
