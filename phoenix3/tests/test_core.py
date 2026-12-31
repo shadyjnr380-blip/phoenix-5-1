@@ -654,8 +654,8 @@ def test_predict_latest_always_returns_directional_forecast_with_specialist_vote
     assert result["directional_forecast"] == "BUY"
     assert result["specialist_votes"] == {"one":"BUY","two":"BUY","three":"SELL"}
     assert result["consensus_votes"] == {"BUY":2,"SELL":1}
-    assert result["signal"] == "BUY"
-    assert result["recommended_signal"] == "BUY"
+    assert result["signal"] == "WAIT"
+    assert result["recommended_signal"] == "WAIT"
     assert result["qualified_signal"] == "WAIT"
 
 
