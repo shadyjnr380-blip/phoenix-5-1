@@ -21,7 +21,7 @@ def test_features_are_finite_after_warmup():
     assert f.dropna().shape[0]>1000
 
 def test_labels_use_future_close_and_neutral_class():
-    c=pd.Series([1.0,1.1,.9,1.0])
+    c=pd.Series([1.0,1.1,.9,.9])
     y=make_labels(c,1,0.01)
     assert y.iloc[0]==1
     assert y.iloc[1]==-1
