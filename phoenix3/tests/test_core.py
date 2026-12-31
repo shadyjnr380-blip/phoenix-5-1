@@ -153,13 +153,15 @@ def test_research_rejects_unsupported_cross_pair():
         research("EURGBP", sample(), payout=0.8)
 
 
-def test_three_major_pairs_are_supported_by_research_engine():
+def test_two_major_pairs_are_supported_by_research_engine():
     from phoenix3.engine import SUPPORTED_PAIRS
     from phoenix3.train_duka import INSTRUMENTS
-    assert SUPPORTED_PAIRS == ("EURUSD", "GBPUSD", "USDJPY")
+    assert SUPPORTED_PAIRS == ("EURUSD", "GBPUSD")
     assert set(SUPPORTED_PAIRS) == set(INSTRUMENTS)
     assert INSTRUMENTS["GBPUSD"] == "INSTRUMENT_FX_MAJORS_GBP_USD"
-    assert INSTRUMENTS["USDJPY"] == "INSTRUMENT_FX_MAJORS_USD_JPY"
+    assert "USDJPY" not in INSTRUMENTS
+    with pytest.raises(ValueError, match="Unsupported pair"):
+        research("USDJPY", sample(), payout=0.8)
 
 
 def test_research_rejects_non_15_minute_expiry():
