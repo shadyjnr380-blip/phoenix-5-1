@@ -214,6 +214,26 @@ def _metrics(actual_returns, y, p, chosen, payout):
 
 
 
+
+def _opportunity_cadence(decisions, window_bars=2):
+    """Measure non-overlapping opportunity windows without changing decisions."""
+    values = np.asarray(decisions, dtype=int)
+    if values.ndim != 1 or window_bars < 1:
+        raise ValueError("Cadence requires one-dimensional decisions and positive window size")
+    windows = [values[i:i + window_bars] for i in range(0, len(values), window_bars)
+               if len(values[i:i + window_bars]) == window_bars]
+    covered = sum(bool(np.any(window != 0)) for window in windows)
+    return {
+        "window_bars": int(window_bars),
+        "complete_windows": int(len(windows)),
+        "windows_with_at_least_one_signal": int(covered),
+        "window_coverage_pct": float(100 * covered / len(windows)) if windows else 0.0,
+        "signals": int(np.count_nonzero(values)),
+        "target": "At least one opportunity per two completed M15 bars (30 minutes)",
+        "guaranteed": False
+    }
+
+
 def _flex_policy(selection_probs, min_confidence=0.40, target_side_coverage=0.35,
                  min_directional_margin=0.015, min_rows=30):
     """Build a deliberately permissive, explicitly experimental policy from selection data only.
@@ -492,6 +512,8 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
         "thresholds": thresholds,
         "flex_policy": flex_policy,
         "flex_test": _metrics(returns[te], y[te], test_probs, flex_codes, payout),
+        "flex_cadence_30m": _opportunity_cadence(flex_codes, window_bars=2),
+        "qualified_cadence_30m": _opportunity_cadence(decision, window_bars=2),
         "calibration_maps": calibration_maps,
         "locked_month": data.index[te[0]].strftime("%Y-%m"),
         "test_start": str(data.index[te[0]]),
