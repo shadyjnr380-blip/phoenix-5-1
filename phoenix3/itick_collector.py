@@ -18,7 +18,7 @@ log = logging.getLogger("phoenix3.itick_collector")
 PAIRS = ("EURUSD", "GBPUSD")
 FEED_ID = "ITICK_FOREX_KLINE_V1"
 BASE_URL = os.environ.get("ITICK_API_BASE_URL", "https://api-free.itick.org").rstrip("/")
-RATE_INTERVAL = 12.5  # Free plan: no more than five REST calls per minute.
+RATE_INTERVAL = 15.0  # Free plan: no more than five REST calls per minute.
 
 
 class ItickCollector:
@@ -188,7 +188,12 @@ class ItickCollector:
                 earliest = None
                 inserted = 0
                 for pair in PAIRS:
-                    frame = self._bars_frame(data.get(pair, []), now)
+                    raw_rows = data.get(pair, [])
+                    frame = self._bars_frame(raw_rows, now)
+                    log.info("iTick parse pair=%s received=%d accepted=%d first_t=%s fields=%s",
+                             pair, len(raw_rows), len(frame),
+                             raw_rows[0].get("t") if raw_rows else None,
+                             sorted(raw_rows[0].keys()) if raw_rows else [])
                     if not frame.empty:
                         inserted += self.store_m1(pair, frame)
                         first = int(frame.index[0].timestamp() * 1000)
