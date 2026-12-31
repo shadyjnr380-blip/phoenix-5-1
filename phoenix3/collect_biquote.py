@@ -12,37 +12,17 @@ from .telegram_bot import run_telegram_bot
 
 
 async def run_itick():
-    try:
-        collector = ItickCollector()
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            while True:
-                try:
-                    await collector.backfill(client)
-                    break
-                except Exception as exc:
-                    logging.getLogger("phoenix3.collect_biquote").error(
-                        "iTick backfill interrupted (%s); resuming from the last saved candle in 60 seconds",
-                        type(exc).__name__
-                    )
-                    await asyncio.sleep(60)
-            try:
-                await asyncio.to_thread(collector.train_and_validate)
-            except Exception:
-                logging.getLogger("phoenix3.collect_biquote").exception(
-                    "iTick archive is available, but research model validation did not pass"
-                )
-            while True:
-                try:
-                    await collector.collect_latest(client)
-                except Exception:
-                    logging.getLogger("phoenix3.collect_biquote").exception(
-                        "iTick live collection failed; retrying"
-                    )
-                await asyncio.sleep(13.5)
-    except Exception:
-        logging.getLogger("phoenix3.collect_biquote").exception(
-            "iTick pipeline did not start; continuing with Biquote fallback"
-        )
+    collector = ItickCollector()
+    logger = logging.getLogger("phoenix3.collect_biquote")
+    while True:
+        try:
+            await collector.run_forever()
+        except Exception as exc:
+            logger.error(
+                "iTick pipeline interrupted (%s); resuming from saved history in 60 seconds",
+                type(exc).__name__,
+            )
+            await asyncio.sleep(60)
 
 
 async def main():
