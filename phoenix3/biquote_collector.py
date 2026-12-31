@@ -169,7 +169,7 @@ class BiquoteM15Collector:
         if limit is not None and int(limit) < 1:
             raise ValueError("limit must be a positive integer")
         query = "SELECT open_time,open,high,low,close,tick_volume FROM execution_m1 WHERE feed_id=? AND pair=? ORDER BY open_time"
-        params = [FEED_ID,PAIR]
+        params = [FEED_ID,self.pair]
         if limit is not None:
             query = "SELECT open_time,open,high,low,close,tick_volume FROM execution_m1 WHERE feed_id=? AND pair=? ORDER BY open_time DESC LIMIT ?"
             params.append(int(limit))
