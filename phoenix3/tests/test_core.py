@@ -932,6 +932,8 @@ def test_training_tournament_includes_diverse_regularized_model_candidates():
     assert candidates["random_forest"] is not candidates["extra_trees"]
     assert candidates["extra_trees_conservative"] is not candidates["extra_trees"]
     assert candidates["hist_gradient_conservative"] is not candidates["hist_gradient"]
+    # The conservative gradient challenger tests explicit class reweighting.
+    assert candidates["hist_gradient_conservative"][-1].get_params()["class_weight"] == "balanced"
 
 
 def test_walk_forward_candidate_refits_and_never_uses_future_rows():
