@@ -37,6 +37,7 @@ def run_backtest(pair, feature_df, model, cfg):
     i=0
     daily_count={}
     daily_pnl={}
+    daily_start_balance={}
     pip=pip_size(pair,cfg)
     cost=float(cfg["cost_pips"].get(pair,1.5))
 
@@ -128,7 +129,7 @@ def run_backtest(pair, feature_df, model, cfg):
             "max_daily_loss_pct":float(max_daily_loss_pct),
             "average_R":float(out["R"].mean())
         }
-    ROOT.joinpath("reports").mkdir(exist_ok=True)
+    ROOT.joinpath("reports").mkdir(parents=True, exist_ok=True)
     out.to_csv(ROOT/"reports"/f"{pair}_oos_trades.csv",index=False)
     logging.info("%s OOS backtest: %s",pair,metrics)
     return metrics
