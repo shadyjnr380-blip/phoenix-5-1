@@ -30,7 +30,7 @@ def make_labels(close: pd.Series, expiry_bars: int, neutral_move: float):
 def _models(seed=41):
     return {
       "logistic":make_pipeline(SimpleImputer(strategy="median"),StandardScaler(),
-          LogisticRegression(C=.12,max_iter=2000,class_weight="balanced",multi_class="auto",random_state=seed)),
+          LogisticRegression(C=.12,max_iter=2000,class_weight="balanced",random_state=seed)),
       "extra_trees":make_pipeline(SimpleImputer(strategy="median"),
           ExtraTreesClassifier(n_estimators=350,min_samples_leaf=12,max_features=.75,
              class_weight="balanced",n_jobs=-1,random_state=seed)),
