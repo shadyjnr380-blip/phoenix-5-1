@@ -59,6 +59,12 @@ def download_m1(pair, days):
 
 
 def to_m15(m1):
+    if not isinstance(m1.index, pd.DatetimeIndex) or m1.index.tz is None:
+        raise ValueError("M1 data must have a timezone-aware DatetimeIndex")
+    if m1.index.has_duplicates or not m1.index.is_monotonic_increasing:
+        raise ValueError("M1 timestamps must be unique and increasing")
+    if ((m1.index.second != 0) | (m1.index.microsecond != 0)).any():
+        raise ValueError("M1 timestamps must be aligned to exact minute boundaries")
     x = m1.copy()
     # Dukascopy M1 timestamps denote bar starts; shift to bar ends before
     # right-closed aggregation so the resulting M15 timestamp is its close.
@@ -85,7 +91,7 @@ def main():
         raise ValueError("Training history must be 180–2,000 days")
     if not 0 < a.payout <= 1:
         raise ValueError("Payout must be between 0 and 1")
-    if a.expiry_bars < 1:
+    if a.expiry_bars != 1:
         raise ValueError("PHOENIX production scope is fixed to a 15-minute expiry (one M15 bar)")
     out = Path(a.output)
     out.mkdir(parents=True, exist_ok=True)

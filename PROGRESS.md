@@ -86,3 +86,11 @@ Last updated: 2026-12-31
 - Added regression tests for pair and expiry restrictions.
 - Important: Dukascopy BID remains research data, not Pocket Option execution pricing. The model is still NOT connected to the production Telegram bot. Production bot uses Biquote M5 data, so a feed/timeframe bridge cannot safely be enabled until equivalent, verified EUR/USD M15 data and timestamp conventions are established.
 - No performance backtest was run in this commit. No model artifact is approved for production use. No production repository, deployment, bot credentials, or live trading path was changed.
+
+    
+## M15 feed-integrity hardening — 2026-12-31
+- Added a strict 15-minute median-cadence guard to research labels, training, and latest inference, preventing M1/M5 inputs from being silently treated as M15.
+- Added timezone, ordering, duplicate, and exact-minute-boundary validation before M1-to-M15 aggregation.
+- Added regression tests for M5 input and misaligned M1 timestamps.
+- Corrected a literal escaped newline in the README safety list.
+- These are engineering safeguards only. No market-history performance backtest has been run, no model is approved for production, and production remains unchanged.

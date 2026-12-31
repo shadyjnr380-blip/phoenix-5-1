@@ -145,3 +145,21 @@ def test_research_rejects_non_15_minute_expiry():
 def test_predictor_rejects_pairs_outside_eurusd_scope(tmp_path):
     with pytest.raises(ValueError, match="EURUSD only"):
         predict_latest("USDJPY", sample(), model_dir=tmp_path)
+
+    
+def test_engine_rejects_non_m15_candle_spacing():
+    candles = sample(2200)
+    candles.index = pd.date_range("2025-01-01", periods=len(candles), freq="5min", tz="UTC")
+    with pytest.raises(ValueError, match="15-minute candles"):
+        make_labels(candles, expiry_bars=1, neutral_move=0.0)
+
+
+def test_m15_aggregation_rejects_non_minute_aligned_input():
+    idx = pd.date_range("2026-01-01T00:00:30Z", periods=30, freq="min")
+    m1 = pd.DataFrame({
+        "open": np.ones(30), "high": np.ones(30) * 1.01,
+        "low": np.ones(30) * .99, "close": np.ones(30),
+        "volume": np.nan
+    }, index=idx)
+    with pytest.raises(ValueError, match="exact minute boundaries"):
+        to_m15(m1)

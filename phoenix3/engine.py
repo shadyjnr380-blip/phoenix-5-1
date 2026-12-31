@@ -15,6 +15,16 @@ from .validation import purged_partitions, wilson
 CLASSES = np.array([-1, 0, 1])  # SELL, WAIT/neutral, BUY
 
 
+def _validate_m15(candles: pd.DataFrame):
+    if not isinstance(candles.index, pd.DatetimeIndex) or candles.index.tz is None:
+        raise ValueError("M15 candles must have a timezone-aware DatetimeIndex")
+    if candles.index.has_duplicates or not candles.index.is_monotonic_increasing:
+        raise ValueError("M15 timestamps must be unique and increasing")
+    deltas = candles.index.to_series().diff().dt.total_seconds().dropna()
+    if deltas.empty or not np.isclose(float(deltas.median()), 900.0):
+        raise ValueError("Input must contain 15-minute candles; median timestamp spacing must be 900 seconds")
+
+
 def make_labels(candles: pd.DataFrame, expiry_bars: int, neutral_move: float):
     """Label from next candle OPEN to expiry candle CLOSE.
 
@@ -25,6 +35,7 @@ def make_labels(candles: pd.DataFrame, expiry_bars: int, neutral_move: float):
     """
     if expiry_bars < 1 or not np.isfinite(neutral_move) or neutral_move < 0:
         raise ValueError("Invalid expiry or neutral band")
+    _validate_m15(candles)
     if not {"open", "close"}.issubset(candles.columns):
         raise ValueError("Candles need open and close")
     if not isinstance(candles.index, pd.DatetimeIndex) or candles.index.tz is None:
@@ -123,6 +134,7 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
     if not np.isfinite(payout) or not 0 < payout <= 1:
         raise ValueError("payout must be supplied as a net return fraction in (0,1]")
     candles = candles.sort_index().copy()
+    _validate_m15(candles)
     if not {"open", "high", "low", "close"}.issubset(candles.columns):
         raise ValueError("Input needs OHLC columns")
     from .features import make_features
@@ -247,6 +259,8 @@ def predict_latest(pair: str, candles: pd.DataFrame, model_dir="models_phoenix3"
     from .features import make_features
     if pair != "EURUSD":
         raise ValueError("PHOENIX scope is EURUSD only")
+    candles = candles.sort_index().copy()
+    _validate_m15(candles)
     root = Path(model_dir)
     report = json.loads((root / f"{pair}_report.json").read_text())
     if report.get("pair") != pair or report.get("expiry_bars") != 1:
