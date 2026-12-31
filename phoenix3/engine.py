@@ -32,12 +32,12 @@ def _validate_m15(candles: pd.DataFrame):
         raise ValueError("M15 candles must have a timezone-aware DatetimeIndex")
     if candles.index.has_duplicates or not candles.index.is_monotonic_increasing:
         raise ValueError("M15 timestamps must be unique and increasing")
-    if ((candles.index.minute % 15 != 0) | (candles.index.second != 0) |
-            (candles.index.microsecond != 0)).any():
-        raise ValueError("M15 timestamps must align to exact 15-minute boundaries")
     deltas = candles.index.to_series().diff().dt.total_seconds().dropna()
     if deltas.empty or not np.isclose(float(deltas.median()), 900.0):
         raise ValueError("Input must contain 15-minute candles; median timestamp spacing must be 900 seconds")
+    if ((candles.index.minute % 15 != 0) | (candles.index.second != 0) |
+            (candles.index.microsecond != 0)).any():
+        raise ValueError("M15 timestamps must align to exact 15-minute boundaries")
 
 
 def make_labels(candles: pd.DataFrame, expiry_bars: int, neutral_move: float):
