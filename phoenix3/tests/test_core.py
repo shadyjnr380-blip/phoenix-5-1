@@ -3,7 +3,7 @@ import pandas as pd
 import pytest
 
 from phoenix3.features import make_features, FEATURES
-from phoenix3.engine import make_labels, _metrics, research, predict_latest, _select_model_tournament_winner
+from phoenix3.engine import make_labels, _metrics, research, predict_latest, _select_model_tournament_winner, _walk_forward_log_loss
 from phoenix3.validation import purged_partitions, wilson
 from phoenix3.train_duka import to_m15
 
