@@ -16,6 +16,17 @@ from .biquote_collector import SCHEMA
 
 log = logging.getLogger("phoenix3.itick_collector")
 PAIRS = ("EURUSD", "GBPUSD")
+
+
+def _metric_snapshot(metrics):
+    """Keep deployment logs concise while exposing distinct validation tracks."""
+    keys = (
+        "rows", "signals", "coverage_pct", "wins", "losses", "ties",
+        "accuracy_pct_excluding_ties", "accuracy_wilson_95_pct_excluding_ties",
+        "expectancy_per_stake", "break_even_win_rate_pct", "brier_score",
+        "log_loss", "expected_calibration_error_10bin",
+    )
+    return {key: metrics.get(key) for key in keys if key in metrics}
 FEED_ID = "ITICK_FOREX_KLINE_V1"
 MODEL_FEED_TYPE = "ITICK_FOREX_KLINE — iTick OHLC; execution-price equivalence to Pocket Option is unverified"
 BASE_URL = os.environ.get("ITICK_API_BASE_URL", "https://api-free.itick.org").rstrip("/")
@@ -349,6 +360,17 @@ class ItickCollector:
                 feed_type=MODEL_FEED_TYPE,
                 execution_m1=m1, entry_lead_seconds=60, expiry_minutes=15
             )
-            reports[pair] = report.get("test", {})
-            log.info("iTick model research completed pair=%s locked_test=%s", pair, reports[pair])
+            reports[pair] = {
+                "qualified_locked_test": report.get("test", {}),
+                "forced_direction_locked_test": report.get("forced_direction_test", {}),
+                "flex_locked_test": report.get("flex_test", {}),
+            }
+            log.info(
+                "iTick model research completed pair=%s qualified=%s forced_direction=%s flex_experimental=%s thresholds=%s",
+                pair,
+                _metric_snapshot(reports[pair]["qualified_locked_test"]),
+                _metric_snapshot(reports[pair]["forced_direction_locked_test"]),
+                _metric_snapshot(reports[pair]["flex_locked_test"]),
+                report.get("thresholds", {}),
+            )
         return reports
