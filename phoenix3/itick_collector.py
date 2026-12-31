@@ -28,7 +28,7 @@ class ItickCollector:
     def __init__(self, db_path=None, days=None):
         self.db_path = Path(db_path or os.environ.get("PHOENIX_DB_PATH", "/data/phoenix_biquote.sqlite3"))
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        self.days = int(days or os.environ.get("ITICK_HISTORY_DAYS", "30"))
+        self.days = int(days or os.environ.get("ITICK_HISTORY_DAYS", "45"))
         if not 30 <= self.days <= 180:
             raise ValueError("ITICK_HISTORY_DAYS must be between 30 and 180")
         self.token = os.environ.get("ITICK_API_TOKEN", "").strip()
