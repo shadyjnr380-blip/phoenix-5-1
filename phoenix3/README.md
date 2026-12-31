@@ -37,7 +37,7 @@ python -m phoenix3.train_duka --pairs EURUSD --days 365 --expiry-bars 1
 
 ## Model design
 
-The current research prototype contains logistic regression, ExtraTrees and histogram gradient boosting candidates; EMA/RSI/ATR/price-action features; and separate chronological partitions. Deterministic execution/label tests currently pass, but no trading-performance backtest has been run. Training defaults to a 50% research payout assumption, clearly identified as unverified; there is no scheduled automatic retraining. See the repository `PROGRESS.md` for the exact status.
+The current research prototype contains logistic regression, ExtraTrees and histogram gradient boosting candidates; M15 trend/volatility/price-action features plus causal M1 intrabar microstructure features; and separate chronological partitions. M1 feature windows are shifted to bar-close timestamps and reject incomplete 15-minute windows, so no post-signal M1 data is used. Deterministic execution/label tests currently pass, but no trading-performance backtest has been run. Training defaults to a 50% research payout assumption, clearly identified as unverified; there is no scheduled automatic retraining. See the repository `PROGRESS.md` for the exact status.
 
 All results are feed-specific. No model can promise 100% accuracy or guaranteed profits.
 

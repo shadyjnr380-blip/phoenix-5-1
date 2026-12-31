@@ -1,9 +1,14 @@
 name: PHOENIX 3 historical training
+# 0.80 is based on the user's earlier $10 stake / $18 total-return example; not a live broker quote.
 on:
   push:
     branches: [phoenix-3-research]
     paths:
       - ".github/workflows/phoenix3-train.yml"
+      - "phoenix3/engine.py"
+      - "phoenix3/features.py"
+      - "phoenix3/train_duka.py"
+      - "phoenix3/requirements.txt"
   workflow_dispatch:
     inputs:
       days:
@@ -37,7 +42,7 @@ jobs:
           python -m phoenix3.train_duka --help
       - name: Download and train EUR/USD M15 model
         run: |
-          python -m phoenix3.train_duka --pairs EURUSD --days "${{ inputs.days || '730' }}" --payout 0.50 --expiry-bars 1
+          python -m phoenix3.train_duka --pairs EURUSD --days "${{ inputs.days || '730' }}" --payout 0.80 --expiry-bars 1
       - uses: actions/upload-artifact@v4
         with:
           name: phoenix3-eurusd-m15-research-models-${{ github.run_number }}

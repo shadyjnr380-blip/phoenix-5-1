@@ -24,10 +24,26 @@ def sample(n=2200):
     }, index=idx)
 
 
+
+def sample_m1(m15):
+    start=m15.index[0]-pd.Timedelta(minutes=15)
+    idx=pd.date_range(start=start,periods=len(m15)*15,freq="min")
+    rng=np.random.default_rng(81)
+    close=1.1*np.exp(np.cumsum(rng.normal(0,0.00003,len(idx))))
+    op=np.r_[close[0],close[:-1]]
+    wiggle=np.full(len(idx),0.00002)
+    return pd.DataFrame({
+        "open":op,"high":np.maximum(op,close)+wiggle,
+        "low":np.minimum(op,close)-wiggle,"close":close,
+        "volume":rng.integers(5,100,len(idx))
+    },index=idx)
+
 def test_features_are_finite_after_warmup():
-    f = make_features(sample())
+    candles=sample()
+    f = make_features(candles,execution_m1=sample_m1(candles))
     assert set(FEATURES).issubset(f.columns)
     assert f.dropna().shape[0] > 1000
+    assert f["m1_tick_volume_available"].iloc[-1] == 1
 
 
 def test_features_do_not_repaint_past_rows():
@@ -455,3 +471,26 @@ def test_training_cli_help_handles_percent_sign():
     )
     assert result.returncode == 0, result.stderr
     assert "50%" in result.stdout
+
+def test_m1_microstructure_features_are_causal_and_gap_aware():
+    candles=sample(100)
+    m1=sample_m1(candles)
+    before=make_features(candles,execution_m1=m1)
+    changed=m1.copy()
+    changed.iloc[-5:,changed.columns.get_loc("close")]*=1.02
+    changed.iloc[-5:,changed.columns.get_loc("high")]*=1.02
+    after=make_features(candles,execution_m1=changed)
+    pd.testing.assert_series_equal(before.iloc[-10],after.iloc[-10],check_names=False)
+    broken=m1.drop(m1.index[-2])
+    gap=make_features(candles,execution_m1=broken)
+    assert np.isnan(gap["m1_ret_15"].iloc[-1])
+
+
+def test_predict_latest_requires_m1_for_microstructure_features(tmp_path):
+    import json
+    report={"pair":"EURUSD","expiry_bars":1,"entry_lead_seconds":60,
+            "expiry_minutes":15,"feed_type":"DUKASCOPY_BID"}
+    (tmp_path/"EURUSD_report.json").write_text(json.dumps(report))
+    with pytest.raises(ValueError,match="M1 execution candles are required"):
+        predict_latest("EURUSD",sample(),model_dir=tmp_path,
+                       expected_feed_type="DUKASCOPY_BID")

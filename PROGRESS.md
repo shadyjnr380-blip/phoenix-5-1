@@ -170,3 +170,11 @@ Last updated: 2026-12-31
 - Bumped the model artifact version to 3.3.0 after changing label semantics to exact 60-second scheduled entry and 15-minute M1 settlement.
 - Inference now rejects older artifacts that do not declare the exact schedule, in addition to feed identity and SHA-256 checks.
 - This prevents earlier next-M15-open models from being mistaken for models trained for the requested schedule.
+
+## Verified historical baseline and next research cycle — 2026-12-31
+- 730-day Dukascopy BID training completed. 46,863 valid rows; train 31,375, calibration 6,722, selection 6,724, locked December 2026 test 2,036.
+- Locked-month ensemble argmax accuracy 51.4%; Brier 0.1705; log loss 0.7528; ECE 0.00565. Strict selection gate chose no BUY/SELL thresholds; 0% coverage. No trading edge demonstrated.
+- Training artifacts were inspected directly; the ExtraTrees model's feature importance was diffuse, with time-of-day and volatility among the largest features. This is not evidence of a durable predictive edge.
+- Next research run uses an 80% net-return assumption based only on the user's earlier $10 stake / $18 total-return example. This is not a verified current Pocket Option payout.
+- New M1 microstructure features are now included: 5m/15m return, realized volatility, path efficiency, up-minute fraction, volatility ratio, range/ATR, close location, tick-volume z-score and availability flag. All features are aligned to completed M1 bar-close timestamps; incomplete windows are rejected.
+- Latest research CI before this feature expansion passed 42 tests. The expanded suite and retraining must pass before the new model can be evaluated.

@@ -80,7 +80,7 @@ def _m1_microstructure_features(m15: pd.DataFrame, m1: pd.DataFrame | None,
         volume=pd.to_numeric(x["volume"],errors="coerce")
         mean=roll(volume,60,min_periods=30).mean()
         std=roll(volume,60,min_periods=30).std().replace(0,np.nan)
-        values["m1_tick_volume_z"]=((volume-mean)/std).replace([np.inf,-np.inf],np.nan)
+        values["m1_tick_volume_z"]=((volume-mean)/std).replace([np.inf,-np.inf],np.nan).fillna(0.0)
         values["m1_tick_volume_available"]=volume.notna().astype(float)
     else:
         values["m1_tick_volume_z"]=0.0
