@@ -178,6 +178,54 @@ def _select_model_tournament_winner(scorecard):
     return min(ranked)[1]
 
 
+def _walk_forward_candidate_score(X, y, folds, model_factory, instability_penalty=0.25):
+    """Refit and recalibrate a candidate using only data before each validation fold."""
+    from sklearn.isotonic import IsotonicRegression
+    X = np.asarray(X, dtype=float)
+    y = np.asarray(y, dtype=int)
+    if X.ndim != 2 or len(X) != len(y) or not folds:
+        raise ValueError("Walk-forward candidate inputs must be aligned and non-empty")
+    fold_probabilities, fold_labels = [], []
+    for fold in folds:
+        fold = np.asarray(fold, dtype=int)
+        if fold.ndim != 1 or len(fold) < 1 or np.any(np.diff(fold) <= 0):
+            raise ValueError("Walk-forward folds must contain increasing row indices")
+        start = int(fold[0])
+        history_end = start - 2  # purge the two-bar label horizon before validation
+        history = np.arange(max(0, history_end), dtype=int)
+        if len(history) < 100:
+            raise ValueError("Insufficient pre-fold history for walk-forward refitting")
+        split = int(len(history) * 0.80)
+        fit_rows = history[:max(0, split - 2)]
+        calibration_rows = history[split:]
+        if len(fit_rows) < 50 or len(calibration_rows) < 20:
+            raise ValueError("Insufficient fit/calibration rows in walk-forward fold")
+        model = model_factory()
+        model.fit(X[fit_rows], y[fit_rows])
+        raw_cal = _align_proba(model, X[calibration_rows])
+        maps = {}
+        for k in range(3):
+            truth = (y[calibration_rows] == CLASSES[k]).astype(int)
+            if truth.min() == truth.max():
+                maps[k] = None
+            else:
+                iso = IsotonicRegression(out_of_bounds="clip").fit(raw_cal[:, k], truth)
+                maps[k] = (iso.X_thresholds_, iso.y_thresholds_)
+        raw_eval = _align_proba(model, X[fold])
+        calibrated = np.zeros_like(raw_eval)
+        for k in range(3):
+            if maps[k] is None:
+                calibrated[:, k] = raw_eval[:, k]
+            else:
+                calibrated[:, k] = np.interp(raw_eval[:, k], maps[k][0], maps[k][1])
+        calibrated = np.clip(calibrated, 1e-5, None)
+        calibrated /= calibrated.sum(axis=1, keepdims=True)
+        fold_probabilities.append(calibrated)
+        fold_labels.append(y[fold])
+    return _walk_forward_log_loss(fold_probabilities, fold_labels,
+                                  instability_penalty=instability_penalty)
+
+
 def _walk_forward_log_loss(fold_probabilities, fold_labels, instability_penalty=0.25):
     """Aggregate disjoint chronological fold losses and penalize unstable candidates."""
     if len(fold_probabilities) < 2 or len(fold_probabilities) != len(fold_labels):
@@ -582,22 +630,19 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
     if len(tournament_folds) != 3 or min(map(len, tournament_folds)) < 6:
         raise ValueError("Insufficient rows for three chronological tournament folds")
     tournament_scorecard = {}
+    model_factories = _models()
     for name in fitted:
-        fold_probs = [calibrated_model(name, fold) for fold in tournament_folds]
-        fold_labels = [y[fold] for fold in tournament_folds]
-        walk = _walk_forward_log_loss(fold_probs, fold_labels)
-        candidate_probs = np.concatenate(fold_probs, axis=0)
-        truth = y[tournament_rows] + 1
+        walk = _walk_forward_candidate_score(
+            X, y, tournament_folds, lambda name=name: _models()[name]
+        )
         tournament_scorecard[name] = {
             "selection_log_loss": walk["robust_log_loss"],
             "selection_mean_log_loss": walk["mean_log_loss"],
             "selection_log_loss_std": walk["std_log_loss"],
             "selection_fold_log_losses": walk["fold_log_losses"],
-            "selection_brier_score": float(np.mean(
-                (candidate_probs - np.eye(3)[truth]) ** 2
-            )),
             "selection_rows": int(len(tournament_rows)),
             "walk_forward_folds": int(len(tournament_folds)),
+            "refit_before_each_fold": True,
             "selection_only": True
         }
     selected_model = _select_model_tournament_winner(tournament_scorecard)
