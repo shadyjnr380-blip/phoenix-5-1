@@ -5,6 +5,7 @@ import logging
 import os
 
 from .biquote_collector import BiquoteM15Collector, PAIRS
+from .itick_probe import verify_itick_auth
 
 
 async def main():
@@ -18,6 +19,17 @@ async def main():
         "Starting free Biquote collectors pairs=%s interval_seconds=%d database=%s",
         ",".join(PAIRS), interval, db_path,
     )
+    if os.environ.get("ITICK_API_TOKEN"):
+        try:
+            await verify_itick_auth()
+        except Exception as exc:
+            logging.getLogger("phoenix3.collect_biquote").exception(
+                "iTick authentication probe failed; retaining Biquote fallback (%s)", type(exc).__name__
+            )
+    else:
+        logging.getLogger("phoenix3.collect_biquote").warning(
+            "ITICK_API_TOKEN is absent; retaining Biquote fallback"
+        )
     collectors = [
         BiquoteM15Collector(db_path=db_path, pair=pair)
         for pair in PAIRS
