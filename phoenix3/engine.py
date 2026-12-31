@@ -25,6 +25,14 @@ def make_labels(close: pd.Series, expiry_bars: int, neutral_move: float):
     y.loc[ret > neutral_move]=1
     y.loc[ret < -neutral_move]=-1
     y.loc[ret.between(-neutral_move,neutral_move)]=0
+    # Never create labels by jumping across a missing candle/session gap.
+    if isinstance(close.index,pd.DatetimeIndex) and len(close)>2:
+        deltas=close.index.to_series().diff().dt.total_seconds()
+        step=float(deltas[deltas>0].median())
+        if np.isfinite(step) and step>0:
+            future_times=pd.Series(close.index,index=close.index).shift(-expiry_bars)
+            elapsed=(future_times-close.index.to_series()).dt.total_seconds()
+            y.loc[elapsed.ne(step*expiry_bars)]=np.nan
     return y
 
 def _models(seed=41):
@@ -59,9 +67,9 @@ def _metrics(y, p, chosen, payout):
       "log_loss":float(log_loss(y,p,labels=[-1,0,1]))}
 
 def research(pair: str, candles: pd.DataFrame, payout=.80, expiry_bars=1, neutral_move=0.0,
-             output_dir="models_phoenix3"):
+             output_dir="models_phoenix3", feed_type="UNSPECIFIED"):
     if not 0 < payout <= 1: raise ValueError("payout must be in (0,1]")
-    if not {"open","high","low","close","volume"}.issubset(candles.columns):
+    if not {"open","high","low","close"}.issubset(candles.columns):
         raise ValueError("Input needs OHLCV columns")
     from .features import make_features
     f=make_features(candles)
@@ -142,14 +150,14 @@ def research(pair: str, candles: pd.DataFrame, payout=.80, expiry_bars=1, neutra
     # Conflicting equal-strength sides become WAIT.
     conflict=(test_probs[:,0]>= (thresholds["SELL"] or {}).get("threshold",2)) & (test_probs[:,2]>= (thresholds["BUY"] or {}).get("threshold",2))
     decision[conflict]=0
-    report={"version":"3.0.0","pair":pair,"feed_type":"DUKASCOPY_BID — NOT POCKET OPTION OTC",
+    report={"version":"3.0.0","pair":pair,"feed_type":feed_type,
       "expiry_bars":expiry_bars,"payout_net":payout,"break_even_probability":break_even,
       "features":FEATURES,"class_order":["SELL","WAIT","BUY"],
       "model_validation_brier":val_scores,"ensemble_weights":dict(zip(names,map(float,weights))),
       "thresholds":thresholds,"calibration_maps":calibration_maps,"test_start":str(data.index[te[0]]),"test_end":str(data.index[te[-1]]),
       "test_used_for_training_or_selection":False,
       "test":_metrics(y[te],test_probs,decision,payout),
-      "warning":"Historical FX data do not validate Pocket Option OTC prices. Research results are not a guarantee."}
+      "warning":"Results only validate the exact feed_type recorded here. Research results are not a guarantee."}
     out=Path(output_dir); out.mkdir(parents=True,exist_ok=True)
     for name,model in fitted.items(): dump(model,out/f"{pair}_{name}.joblib")
     (out/f"{pair}_report.json").write_text(json.dumps(report,indent=2,allow_nan=False))
