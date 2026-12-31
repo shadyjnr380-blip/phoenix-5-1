@@ -529,3 +529,32 @@ def test_extended_indicator_and_candlestick_features_are_present_and_causal():
     ) + 1e-8
     changed_features = make_features(changed)
     pd.testing.assert_series_equal(f.iloc[-2], changed_features.iloc[-2], check_names=False)
+
+
+def test_market_regime_and_structure_features_are_causal_and_present():
+    candles = sample(320)
+    before = make_features(candles)
+    expected = {
+        "regime_trend_efficiency_20", "regime_volatility_ratio_20",
+        "regime_directional_bias", "regime_trend_strength",
+        "regime_range_compression", "structure_distance_prior_high_20_atr",
+        "structure_distance_prior_low_20_atr", "structure_break_up_20",
+        "structure_break_down_20", "structure_break_up_50",
+        "structure_break_down_50", "structure_sweep_high_20",
+        "structure_sweep_low_20", "candle_hammer_context",
+        "candle_hanging_man_context", "candle_inverted_hammer_context",
+        "candle_shooting_star_context"
+    }
+    assert expected.issubset(before.columns)
+    assert expected.issubset(set(FEATURES))
+    changed = candles.copy()
+    changed.iloc[-1, changed.columns.get_loc("high")] *= 1.01
+    changed.iloc[-1, changed.columns.get_loc("close")] *= 1.001
+    changed.iloc[-1, changed.columns.get_loc("low")] = min(
+        changed.iloc[-1]["low"], changed.iloc[-1]["open"], changed.iloc[-1]["close"]
+    ) - 1e-8
+    after = make_features(changed)
+    pd.testing.assert_series_equal(before.iloc[-2], after.iloc[-2], check_names=False)
+    assert before["structure_break_up_20"].dropna().isin([0.0, 1.0]).all()
+    assert before["structure_sweep_low_20"].dropna().isin([0.0, 1.0]).all()
+

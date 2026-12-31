@@ -22,6 +22,7 @@ FEATURES = [
     "candle_bullish_marubozu","candle_bearish_marubozu","candle_inside_bar",
     "candle_outside_bar","candle_three_white_soldiers","candle_three_black_crows",
     "candle_tweezer_bottom","candle_tweezer_top",
+    "regime_trend_efficiency_20","regime_volatility_ratio_20","regime_directional_bias","regime_trend_strength","regime_range_compression","structure_distance_prior_high_20_atr","structure_distance_prior_low_20_atr","structure_distance_prior_high_50_atr","structure_distance_prior_low_50_atr","structure_break_up_20","structure_break_down_20","structure_break_up_50","structure_break_down_50","structure_sweep_high_20","structure_sweep_low_20","candle_hammer_context","candle_hanging_man_context","candle_inverted_hammer_context","candle_shooting_star_context",
     "hour_sin","hour_cos","weekday_sin","weekday_cos",
     "m1_ret_5","m1_ret_15","m1_realized_vol_15","m1_efficiency_15",
     "m1_up_fraction_15","m1_volatility_ratio","m1_range_atr_15",
@@ -182,6 +183,32 @@ def make_features(m15: pd.DataFrame, execution_m1: pd.DataFrame | None = None) -
     dc_low=x.low.rolling(20,min_periods=20).min()
     dc_high=x.high.rolling(20,min_periods=20).max()
     f["donchian_position_20"]=(x.close-dc_low)/(dc_high-dc_low).replace(0,np.nan)
+
+    # Causal market regime and structure features. Rolling reference levels are
+    # shifted one bar so the current candle cannot define its own breakout level.
+    abs_path = x.close.diff().abs()
+    path20 = abs_path.rolling(20, min_periods=20).sum().replace(0, np.nan)
+    f["regime_trend_efficiency_20"] = (x.close - x.close.shift(20)).abs() / path20
+    vol_base = vol.rolling(96, min_periods=48).median().replace(0, np.nan)
+    f["regime_volatility_ratio_20"] = vol / vol_base
+    f["regime_directional_bias"] = np.sign(x.close - x.close.shift(20))
+    f["regime_trend_strength"] = f["regime_trend_efficiency_20"] * f["adx_14"]
+    f["regime_range_compression"] = (atr / atr.rolling(96, min_periods=48).median().replace(0, np.nan))
+    prior_high20 = x.high.shift(1).rolling(20, min_periods=20).max()
+    prior_low20 = x.low.shift(1).rolling(20, min_periods=20).min()
+    prior_high50 = x.high.shift(1).rolling(50, min_periods=50).max()
+    prior_low50 = x.low.shift(1).rolling(50, min_periods=50).min()
+    f["structure_distance_prior_high_20_atr"] = (prior_high20 - x.close) / atr
+    f["structure_distance_prior_low_20_atr"] = (x.close - prior_low20) / atr
+    f["structure_distance_prior_high_50_atr"] = (prior_high50 - x.close) / atr
+    f["structure_distance_prior_low_50_atr"] = (x.close - prior_low50) / atr
+    f["structure_break_up_20"] = (x.close > prior_high20).astype(float)
+    f["structure_break_down_20"] = (x.close < prior_low20).astype(float)
+    f["structure_break_up_50"] = (x.close > prior_high50).astype(float)
+    f["structure_break_down_50"] = (x.close < prior_low50).astype(float)
+    f["structure_sweep_high_20"] = ((x.high > prior_high20) & (x.close < prior_high20)).astype(float)
+    f["structure_sweep_low_20"] = ((x.low < prior_low20) & (x.close > prior_low20)).astype(float)
+
     # Causal candlestick geometry and classic multi-candle patterns.
     candle_range=(x.high-x.low).replace(0,np.nan)
     body=(x.close-x.open).abs()
@@ -206,6 +233,13 @@ def make_features(m15: pd.DataFrame, execution_m1: pd.DataFrame | None = None) -
     f["candle_inverted_hammer_shape"]=((upper>=2*body)&(lower<=0.30*candle_range)&(body_ratio<=0.40)).astype(float)
     f["candle_shooting_star_shape"]=f["candle_inverted_hammer_shape"]
     f["candle_hanging_man_shape"]=f["candle_hammer_shape"]
+    # Same geometry can have different meaning depending on the preceding trend.
+    down_context = (x.close.shift(1) < ema21.shift(1)) & (ema21.diff(4).shift(1) < 0)
+    up_context = (x.close.shift(1) > ema21.shift(1)) & (ema21.diff(4).shift(1) > 0)
+    f["candle_hammer_context"] = (f["candle_hammer_shape"].eq(1) & down_context).astype(float)
+    f["candle_hanging_man_context"] = (f["candle_hammer_shape"].eq(1) & up_context).astype(float)
+    f["candle_inverted_hammer_context"] = (f["candle_inverted_hammer_shape"].eq(1) & down_context).astype(float)
+    f["candle_shooting_star_context"] = (f["candle_inverted_hammer_shape"].eq(1) & up_context).astype(float)
     f["candle_bullish_engulfing"]=(prev_bear&bullish&(x.open<=prev_close)&(x.close>=prev_open)&(body>prev_body)).astype(float)
     f["candle_bearish_engulfing"]=(prev_bull&bearish&(x.open>=prev_close)&(x.close<=prev_open)&(body>prev_body)).astype(float)
     f["candle_bullish_harami"]=(prev_bear&bullish&(x.open>=prev_close)&(x.close<=prev_open)&(body<prev_body)).astype(float)
