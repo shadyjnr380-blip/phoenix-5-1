@@ -261,8 +261,24 @@ class PhoenixTelegramBot:
             report = Path("/data/phoenix3_itick_models") / f"{pair}_report.json"
             ready = report.exists()
             all_ready = all_ready and ready
+            model_detail = "model=not ready"
+            if ready:
+                try:
+                    import json
+                    summary = json.loads(report.read_text())
+                    forced = summary.get("forced_direction_test", {})
+                    qualified = summary.get("test", {})
+                    flex = summary.get("flex_test", {})
+                    model_detail = (
+                        f"forced direction={forced.get('accuracy_pct_excluding_ties', 0):.1f}% "
+                        f"({forced.get('wins', 0)}W/{forced.get('losses', 0)}L); "
+                        f"qualified={qualified.get('signals', 0)} signals; "
+                        f"experimental FLEX={flex.get('signals', 0)} signals"
+                    )
+                except (OSError, ValueError, TypeError):
+                    model_detail = "model=report unreadable"
             details.append(
-                f"{pair}: M1={len(m1):,}, M15={len(m15):,}, model={'READY' if ready else 'not ready'}"
+                f"{pair}: M1={len(m1):,}, M15={len(m15):,}, {model_detail}"
             )
         return (
             "PHOENIX 3 status\n"
