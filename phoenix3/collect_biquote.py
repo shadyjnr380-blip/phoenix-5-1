@@ -7,15 +7,24 @@ import os
 import httpx
 
 from .biquote_collector import BiquoteM15Collector, PAIRS
-from .itick_probe import verify_itick_auth
+from .itick_probe import verify_itick_auth, verify_itick_history_window
 from .itick_collector import ItickCollector
 
 
 async def run_itick():
     try:
-        await asyncio.sleep(15)  # Leave a full quota interval after the auth probe.
+        await asyncio.sleep(65)  # Let any previous process's free-tier request window expire.
         collector = ItickCollector()
         async with httpx.AsyncClient(timeout=30.0) as client:
+            await verify_itick_auth(client)
+            await asyncio.sleep(15)
+            history_check = await verify_itick_history_window(client, days=collector.days)
+            if not history_check["historical_page_verified"]:
+                raise RuntimeError(
+                    "iTick free endpoint did not return a useful historical page; "
+                    "keeping Biquote as the active fallback"
+                )
+            await asyncio.sleep(15)
             await collector.backfill(client)
             try:
                 await asyncio.to_thread(collector.train_and_validate)
@@ -47,13 +56,7 @@ async def main():
     logger = logging.getLogger("phoenix3.collect_biquote")
     logger.info("Starting PHOENIX 3 dual-source collectors pairs=%s database=%s", ",".join(PAIRS), db_path)
     itick_enabled = bool(os.environ.get("ITICK_API_TOKEN"))
-    if itick_enabled:
-        try:
-            await verify_itick_auth()
-        except Exception as exc:
-            logger.exception("iTick authentication failed; Biquote remains active (%s)", type(exc).__name__)
-            itick_enabled = False
-    else:
+    if not itick_enabled:
         logger.warning("ITICK_API_TOKEN is absent; Biquote fallback only")
     collectors = [BiquoteM15Collector(db_path=db_path, pair=pair) for pair in PAIRS]
     tasks = [collector.run_forever(interval_seconds=interval) for collector in collectors]
