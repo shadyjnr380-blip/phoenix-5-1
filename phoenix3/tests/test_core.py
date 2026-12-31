@@ -373,3 +373,16 @@ def test_biquote_collector_stores_m1_execution_bars_idempotently(tmp_path):
     loaded = store.load_m1()
     assert len(loaded) == 1
     assert loaded.index[0] == pd.Timestamp("2026-12-31T10:14:00Z")
+
+
+def test_scheduled_label_validators_reject_off_grid_timestamps():
+    from phoenix3.engine import make_scheduled_labels
+    m15 = sample(2200)
+    m15.index = m15.index + pd.Timedelta(seconds=30)
+    m1_index = pd.date_range("2025-01-01", periods=33000, freq="min", tz="UTC")
+    m1 = pd.DataFrame({
+        "open":np.ones(len(m1_index)), "high":np.ones(len(m1_index))*1.1,
+        "low":np.ones(len(m1_index))*.9, "close":np.ones(len(m1_index))
+    }, index=m1_index)
+    with pytest.raises(ValueError, match="15-minute boundaries"):
+        make_scheduled_labels(m15, m1)

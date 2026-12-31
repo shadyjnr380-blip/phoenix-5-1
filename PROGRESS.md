@@ -152,3 +152,9 @@ Last updated: 2026-12-31
 - Added a continuous polling loop with health logging and retry-on-next-cycle behaviour, plus separate M15/M1 load methods.
 - Added tests for M1 parser semantics, idempotent M1 storage, and joint M15/M1 collection.
 - Collection is not deployed; it requires an always-on worker and persistent disk. Feed equivalence to Pocket Option remains unverified.
+
+
+## Timestamp-grid validation — 2026-12-31
+- Tightened M15 and M1 validation to require exact UTC minute-grid alignment, not just the correct median interval.
+- Added M1 OHLC envelope checks so malformed execution prices are rejected before labelling.
+- Added a regression test for off-grid timestamps.

@@ -32,6 +32,9 @@ def _validate_m15(candles: pd.DataFrame):
         raise ValueError("M15 candles must have a timezone-aware DatetimeIndex")
     if candles.index.has_duplicates or not candles.index.is_monotonic_increasing:
         raise ValueError("M15 timestamps must be unique and increasing")
+    if ((candles.index.minute % 15 != 0) | (candles.index.second != 0) |
+            (candles.index.microsecond != 0)).any():
+        raise ValueError("M15 timestamps must align to exact 15-minute boundaries")
     deltas = candles.index.to_series().diff().dt.total_seconds().dropna()
     if deltas.empty or not np.isclose(float(deltas.median()), 900.0):
         raise ValueError("Input must contain 15-minute candles; median timestamp spacing must be 900 seconds")
@@ -79,6 +82,8 @@ def _validate_m1(execution_m1: pd.DataFrame):
         raise ValueError("M1 execution candles must have a timezone-aware DatetimeIndex")
     if execution_m1.index.has_duplicates or not execution_m1.index.is_monotonic_increasing:
         raise ValueError("M1 execution timestamps must be unique and increasing")
+    if ((execution_m1.index.second != 0) | (execution_m1.index.microsecond != 0)).any():
+        raise ValueError("M1 execution timestamps must align to exact minute boundaries")
     deltas = execution_m1.index.to_series().diff().dt.total_seconds().dropna()
     if deltas.empty or not np.isclose(float(deltas.median()), 60.0):
         raise ValueError("Execution data must contain M1 candles with median spacing of 60 seconds")
@@ -87,6 +92,10 @@ def _validate_m1(execution_m1: pd.DataFrame):
     prices = execution_m1[["open", "high", "low", "close"]].apply(pd.to_numeric, errors="coerce")
     if not np.isfinite(prices.to_numpy()).all() or (prices <= 0).any().any():
         raise ValueError("M1 execution OHLC prices must be finite and positive")
+    if (prices["high"] < prices[["open","low","close"]].max(axis=1)).any():
+        raise ValueError("M1 execution high is below an OHLC component")
+    if (prices["low"] > prices[["open","high","close"]].min(axis=1)).any():
+        raise ValueError("M1 execution low is above an OHLC component")
 
 
 def make_scheduled_labels(m15: pd.DataFrame, execution_m1: pd.DataFrame,
