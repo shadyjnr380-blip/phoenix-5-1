@@ -1,7 +1,7 @@
 name: PHOENIX 3 research checks
 on:
   push:
-    branches: [Pheonix-2.0]
+    branches: [phoenix-3-research]
   pull_request:
     branches: [phoenix-3-research]
 jobs:
