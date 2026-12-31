@@ -264,3 +264,31 @@ def test_biquote_collector_storage_is_idempotent(tmp_path):
     loaded = store.load()
     assert len(loaded) == 1
     assert loaded.index[0] == pd.Timestamp("2026-12-31T10:15:00Z")
+
+
+def test_predictor_rejects_model_feed_mismatch(tmp_path):
+    from phoenix3.engine import predict_latest
+    report = {"pair":"EURUSD","expiry_bars":1,"feed_type":"DUKASCOPY_BID"}
+    (tmp_path / "EURUSD_report.json").write_text(__import__("json").dumps(report))
+    with pytest.raises(ValueError, match="feed identity mismatch"):
+        predict_latest("EURUSD", sample(), model_dir=tmp_path, expected_feed_type="BIQUOTE_MID_V1")
+
+
+def test_biquote_collector_marks_fresh_data_healthy(tmp_path):
+    import asyncio
+    import httpx
+    from phoenix3.biquote_collector import BiquoteM15Collector
+    payload = {
+        "symbol":"EURUSD","interval":"15m",
+        "bars":[{"openTime":"2026-12-31T10:00:00Z","open":1.1,"high":1.2,"low":1.0,"close":1.15,"tickVolume":120,"isOpen":False}]
+    }
+    async def handler(request):
+        return httpx.Response(200, json=payload)
+    async def run():
+        collector = BiquoteM15Collector(tmp_path / "feed.sqlite3")
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            return await collector.collect_once(client, now=pd.Timestamp("2026-12-31T10:16:00Z").to_pydatetime())
+    result = asyncio.run(run())
+    assert result["status"] == "healthy"
+    assert result["received"] == 1
+    assert result["inserted"] == 1

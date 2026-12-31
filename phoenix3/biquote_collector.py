@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -96,10 +97,18 @@ class BiquoteM15Collector:
         with self.connect() as db:
             db.executescript(SCHEMA)
 
+    @contextmanager
     def connect(self):
         db = sqlite3.connect(self.db_path, timeout=30)
-        db.execute("PRAGMA journal_mode=WAL")
-        return db
+        try:
+            db.execute("PRAGMA journal_mode=WAL")
+            yield db
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+        finally:
+            db.close()
 
     def store(self, frame: pd.DataFrame) -> int:
         inserted = 0
@@ -118,6 +127,8 @@ class BiquoteM15Collector:
         return inserted
 
     def load(self, limit=None) -> pd.DataFrame:
+        if limit is not None and int(limit) < 1:
+            raise ValueError("limit must be a positive integer")
         query = """SELECT close_time,open,high,low,close,tick_volume
                    FROM candles WHERE feed_id=? AND pair=? ORDER BY close_time"""
         params = [FEED_ID, PAIR]
