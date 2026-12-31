@@ -656,7 +656,7 @@ def test_predict_latest_always_returns_directional_forecast_with_specialist_vote
         hashes[name]=engine._artifact_sha256(path)
     maps={name:{str(k):{"x":[0.0,1.0],"y":[0.0,1.0]} for k in range(3)} for name in names}
     report={"pair":"EURUSD","expiry_bars":1,"entry_lead_seconds":60,"expiry_minutes":15,
-            "features":engine.FEATURES,"feed_type":"TEST","ensemble_weights":{n:1/3 for n in names},
+            "features":engine.FEATURES,"feed_type":"TEST","ensemble_weights":{"one":1.0,"two":0.0,"three":0.0},
             "artifact_sha256":hashes,"calibration_maps":maps,
             "flex_policy":{"enabled":False},"thresholds":{"BUY":None,"SELL":None}}
     (tmp_path/"EURUSD_report.json").write_text(json.dumps(report))
@@ -667,8 +667,9 @@ def test_predict_latest_always_returns_directional_forecast_with_specialist_vote
     result=engine.predict_latest("EURUSD",candles,model_dir=tmp_path,
                                  expected_feed_type="TEST",execution_m1=m1)
     assert result["directional_forecast"] == "BUY"
-    assert result["specialist_votes"] == {"one":"BUY","two":"BUY","three":"SELL"}
-    assert result["consensus_votes"] == {"BUY":2,"SELL":1}
+    # Zero-weight challengers must not distort the active champion's vote.
+    assert result["specialist_votes"] == {"one":"BUY"}
+    assert result["consensus_votes"] == {"BUY":1,"SELL":0}
     assert result["signal"] == "WAIT"
     assert result["recommended_signal"] == "WAIT"
     assert result["qualified_signal"] == "WAIT"
