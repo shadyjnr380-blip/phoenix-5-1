@@ -1,2 +1,0 @@
--r requirements.txt
-otcharts>=0.8.0
