@@ -17,7 +17,7 @@ async def verify_itick_auth(client: httpx.AsyncClient | None = None) -> dict:
     try:
         response = await client.get(
             f"{BASE_URL}/forex/kline",
-            params={"region": "GB", "code": "EURUSD", "kType": "1", "limit": "500"},
+            params={"region": "GB", "code": "EURUSD", "kType": "1", "limit": "1"},
             headers={"accept": "application/json", "token": token},
         )
         response.raise_for_status()
@@ -30,9 +30,9 @@ async def verify_itick_auth(client: httpx.AsyncClient | None = None) -> dict:
         data = payload.get("data")
         if not isinstance(data, list):
             raise RuntimeError("iTick authenticated but returned an unexpected K-line data shape")
-        result = {"authenticated": True, "bars_returned": len(data), "endpoint": "/forex/kline", "first_bar_fields": sorted(data[0].keys()) if data else []}
-        log.info("iTick authentication passed; endpoint=%s bars_returned=%d fields=%s",
-                 result["endpoint"], result["bars_returned"], result["first_bar_fields"])
+        result = {"authenticated": True, "bars_returned": len(data), "endpoint": "/forex/kline"}
+        log.info("iTick authentication passed; endpoint=%s bars_returned=%d",
+                 result["endpoint"], result["bars_returned"])
         return result
     finally:
         if owns_client:
