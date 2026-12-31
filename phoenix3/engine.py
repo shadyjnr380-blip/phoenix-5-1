@@ -282,7 +282,98 @@ def _walk_forward_candidate_score(X, y, folds, model_factory, instability_penalt
         (all_probs - np.eye(3)[all_labels]) ** 2
     ))
     result["fold_rows"] = [int(len(labels)) for labels in fold_labels]
+    result["fold_probabilities"] = fold_probabilities
+    result["fold_labels"] = fold_labels
     return result
+
+
+def _select_ensemble_weights(candidate_folds, fold_labels, instability_penalty=0.25,
+                             regularization=0.02):
+    """Fit simplex ensemble weights on chronological OOF folds, falling back to the best single model.
+
+    Weights are learned only from development tournament folds. The objective
+    penalizes fold-to-fold instability and distance from uniform weights; the
+    final ensemble is retained only when its unregularized robust score beats
+    the best individual candidate.
+    """
+    from scipy.optimize import minimize
+    if not isinstance(candidate_folds, dict) or len(candidate_folds) < 2:
+        raise ValueError("Ensemble selection needs at least two named candidates")
+    names = list(candidate_folds)
+    fold_count = len(fold_labels)
+    if fold_count < 2 or any(len(candidate_folds[name]) != fold_count for name in names):
+        raise ValueError("Every candidate must provide probabilities for every chronological fold")
+    labels = [np.asarray(v, dtype=int) for v in fold_labels]
+    normalized = {}
+    individual = {}
+    for name in names:
+        folds = []
+        for probabilities, truth in zip(candidate_folds[name], labels):
+            p = np.asarray(probabilities, dtype=float)
+            if p.shape != (len(truth), 3) or not np.isfinite(p).all() or (p < 0).any():
+                raise ValueError("Candidate OOF probabilities must be finite aligned N x 3 arrays")
+            sums = p.sum(axis=1)
+            if (sums <= 0).any():
+                raise ValueError("Candidate OOF probability rows must have positive sums")
+            folds.append(p / sums[:, None])
+        normalized[name] = folds
+        individual[name] = _walk_forward_log_loss(folds, labels, instability_penalty)
+
+    best_name = min(names, key=lambda name: individual[name]["robust_log_loss"])
+    uniform = np.full(len(names), 1.0 / len(names), dtype=float)
+    penalty = float(instability_penalty)
+    ridge = float(regularization)
+    if not np.isfinite(penalty) or penalty < 0 or not np.isfinite(ridge) or ridge < 0:
+        raise ValueError("Ensemble penalties must be finite and non-negative")
+
+    def fold_losses(weights):
+        losses = []
+        for fold_index, truth in enumerate(labels):
+            p = sum(weights[i] * normalized[name][fold_index]
+                    for i, name in enumerate(names))
+            p = np.clip(p, 1e-12, 1.0)
+            p /= p.sum(axis=1, keepdims=True)
+            losses.append(float(-np.mean(np.log(p[np.arange(len(truth)), truth + 1]))))
+        return np.asarray(losses, dtype=float)
+
+    def objective(weights):
+        losses = fold_losses(weights)
+        return float(losses.mean() + penalty * losses.std()
+                     + ridge * np.sum((weights - uniform) ** 2))
+
+    constraints = ({"type": "eq", "fun": lambda w: float(np.sum(w) - 1.0)},)
+    starts = [uniform, np.eye(len(names))[names.index(best_name)]]
+    results = [minimize(objective, start, method="SLSQP",
+                        bounds=[(0.0, 1.0)] * len(names), constraints=constraints,
+                        options={"maxiter": 300, "ftol": 1e-10}) for start in starts]
+    valid = [r for r in results if r.success and np.isfinite(r.x).all()
+             and np.all(r.x >= -1e-7) and np.all(r.x <= 1.0 + 1e-7)]
+    if not valid:
+        weights = np.eye(len(names))[names.index(best_name)]
+    else:
+        weights = min(valid, key=lambda r: objective(r.x)).x
+        weights = np.clip(weights, 0.0, 1.0)
+        weights /= weights.sum()
+
+    ensemble_losses = fold_losses(weights)
+    ensemble_robust = float(ensemble_losses.mean() + penalty * ensemble_losses.std())
+    best_robust = float(individual[best_name]["robust_log_loss"])
+    retained = bool(ensemble_robust + 1e-8 < best_robust)
+    if not retained:
+        weights = np.eye(len(names))[names.index(best_name)]
+        ensemble_losses = fold_losses(weights)
+        ensemble_robust = best_robust
+    return {
+        "weights": {name: float(weight) for name, weight in zip(names, weights)},
+        "mode": "weighted_ensemble" if retained else "best_single_model",
+        "best_single_model": best_name,
+        "best_single_robust_log_loss": best_robust,
+        "ensemble_robust_log_loss": ensemble_robust,
+        "fold_log_losses": [float(v) for v in ensemble_losses],
+        "regularization": ridge,
+        "instability_penalty": penalty,
+        "retained_only_if_better_than_best_single": True
+    }
 
 
 def _walk_forward_log_loss(fold_probabilities, fold_labels, instability_penalty=0.25):
@@ -689,10 +780,15 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
     if len(tournament_folds) != 3 or min(map(len, tournament_folds)) < 6:
         raise ValueError("Insufficient rows for three chronological tournament folds")
     tournament_scorecard = {}
+    candidate_oof = {}
+    common_fold_labels = None
     for name in fitted:
         walk = _walk_forward_candidate_score(
             X, y, tournament_folds, lambda name=name: _models()[name]
         )
+        candidate_oof[name] = walk["fold_probabilities"]
+        if common_fold_labels is None:
+            common_fold_labels = walk["fold_labels"]
         tournament_scorecard[name] = {
             "selection_log_loss": walk["robust_log_loss"],
             "selection_mean_log_loss": walk["mean_log_loss"],
@@ -706,8 +802,10 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
             "selection_only": True
         }
     selected_model = _select_model_tournament_winner(tournament_scorecard)
+    ensemble_selection = _select_ensemble_weights(candidate_oof, common_fold_labels)
     names = list(fitted)
-    weights = np.array([1.0 if name == selected_model else 0.0 for name in names])
+    weights = np.array([ensemble_selection["weights"][name] for name in names], dtype=float)
+    selected_model = ensemble_selection["best_single_model"]
 
     def calibrated_ensemble(rows):
         probs = np.zeros((len(rows), 3))
@@ -793,6 +891,7 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
             "policy_threshold_selection_rows": int(len(policy_rows)),
             "purged_rows_between_slices": int(split - len(tournament_rows)),
             "selected_model": selected_model,
+            "ensemble_selection": ensemble_selection,
             "candidates": tournament_scorecard,
             "locked_test_used_for_selection": False
         },
