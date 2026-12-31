@@ -237,8 +237,6 @@ def _flex_policy(selection_probs, min_confidence=0.40, target_side_coverage=0.35
     return {
         "enabled": True,
         "thresholds": thresholds,
-        "flex_policy": flex_policy,
-        "flex_test": _metrics(returns[te], y[te], test_probs, flex_codes, payout),
         "min_directional_margin": float(min_directional_margin),
         "target_side_coverage": float(target_side_coverage),
         "selection_rows": int(len(probs)),
@@ -396,6 +394,8 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
         "random_seed": 41,
         "ensemble_weights": dict(zip(names, map(float, weights))),
         "thresholds": thresholds,
+        "flex_policy": flex_policy,
+        "flex_test": _metrics(returns[te], y[te], test_probs, flex_codes, payout),
         "calibration_maps": calibration_maps,
         "locked_month": data.index[te[0]].strftime("%Y-%m"),
         "test_start": str(data.index[te[0]]),
