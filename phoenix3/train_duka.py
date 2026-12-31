@@ -101,10 +101,12 @@ def main():
         m1 = download_m1(pair, a.days)
         m15 = to_m15(m1)
         m15.to_csv(out / f"{pair}_source_m15.csv", index_label="timestamp")
+        m1.to_csv(out / f"{pair}_source_m1.csv", index_label="timestamp")
         report = research(
             pair, m15, payout=a.payout, expiry_bars=a.expiry_bars,
             neutral_move=a.neutral_move, output_dir=out,
-            feed_type="DUKASCOPY_BID — STANDARD FX; NOT BROKER EXECUTION FEED"
+            feed_type="DUKASCOPY_BID — STANDARD FX; NOT BROKER EXECUTION FEED",
+            execution_m1=m1, entry_lead_seconds=60, expiry_minutes=15
         )
         print(pair, report["test"])
 

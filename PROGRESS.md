@@ -135,3 +135,12 @@ Last updated: 2026-12-31
 - Made SQLite connection lifecycle explicit: commits/rollbacks are controlled and connections always close.
 - Added tests for fresh-feed health status and explicit model/feed identity mismatch rejection.
 - Collector data remains immutable/idempotent; invalid limits are rejected.
+
+
+## Exact scheduled-entry label correction — 2026-12-31
+- Replaced the research engine's trading labels with the requested execution schedule: signal after completed M15 close, entry at the M1 open 60 seconds later, and settlement at the M1 close exactly 15 minutes after entry.
+- Missing M1 bars anywhere in the 15-minute execution window invalidate that sample; the model cannot fill missing prices or silently fall back to M15 open/close.
+- Training now retains the source M1 execution candles and passes them separately from M15 feature candles.
+- Walk-forward split purging was increased to two M15 bars to cover the 16-minute signal-to-settlement horizon.
+- Added tests proving exact entry/expiry prices, missing-minute rejection, and fixed timing contract.
+- This corrects a material mismatch in the earlier research-label convention. Previous M15 next-open label results, if any, must not be used as evidence for the 60-second scheduled-entry strategy.

@@ -74,6 +74,51 @@ def make_labels(candles: pd.DataFrame, expiry_bars: int, neutral_move: float):
     return labels, returns
 
 
+def _validate_m1(execution_m1: pd.DataFrame):
+    if not isinstance(execution_m1.index, pd.DatetimeIndex) or execution_m1.index.tz is None:
+        raise ValueError("M1 execution candles must have a timezone-aware DatetimeIndex")
+    if execution_m1.index.has_duplicates or not execution_m1.index.is_monotonic_increasing:
+        raise ValueError("M1 execution timestamps must be unique and increasing")
+    deltas = execution_m1.index.to_series().diff().dt.total_seconds().dropna()
+    if deltas.empty or not np.isclose(float(deltas.median()), 60.0):
+        raise ValueError("Execution data must contain M1 candles with median spacing of 60 seconds")
+    if not {"open", "high", "low", "close"}.issubset(execution_m1.columns):
+        raise ValueError("M1 execution data needs OHLC columns")
+    prices = execution_m1[["open", "high", "low", "close"]].apply(pd.to_numeric, errors="coerce")
+    if not np.isfinite(prices.to_numpy()).all() or (prices <= 0).any().any():
+        raise ValueError("M1 execution OHLC prices must be finite and positive")
+
+
+def make_scheduled_labels(m15: pd.DataFrame, execution_m1: pd.DataFrame,
+                          entry_lead_seconds=60, expiry_minutes=15, neutral_move=0.0):
+    """Label the requested schedule: M15 close, +60s entry at M1 open, +15m expiry at M1 close."""
+    if entry_lead_seconds != 60 or expiry_minutes != 15:
+        raise ValueError("PHOENIX schedule is fixed to 60-second entry lead and 15-minute expiry")
+    if not np.isfinite(neutral_move) or neutral_move < 0:
+        raise ValueError("Invalid neutral band")
+    _validate_m15(m15)
+    execution_m1 = execution_m1.sort_index().copy()
+    _validate_m1(execution_m1)
+    signal_times = m15.index
+    entry_times = signal_times + pd.Timedelta(seconds=entry_lead_seconds)
+    expiry_bar_starts = entry_times + pd.Timedelta(minutes=expiry_minutes - 1)
+    entry = pd.to_numeric(execution_m1["open"], errors="coerce").reindex(entry_times)
+    exit_price = pd.to_numeric(execution_m1["close"], errors="coerce").reindex(expiry_bar_starts)
+    valid = entry.notna().to_numpy() & exit_price.notna().to_numpy()
+    # Require every one-minute bar from scheduled entry through expiry settlement.
+    for offset in range(expiry_minutes):
+        valid &= (entry_times + pd.Timedelta(minutes=offset)).isin(execution_m1.index)
+    returns = pd.Series(exit_price.to_numpy() / entry.to_numpy() - 1.0,
+                        index=signal_times, dtype=float)
+    labels = pd.Series(np.nan, index=signal_times, dtype=float)
+    labels.loc[returns > neutral_move] = 1
+    labels.loc[returns < -neutral_move] = -1
+    labels.loc[returns.between(-neutral_move, neutral_move)] = 0
+    labels.iloc[~valid] = np.nan
+    returns.iloc[~valid] = np.nan
+    return labels, returns
+
+
 def _models(seed=41):
     return {
         "logistic": make_pipeline(
@@ -171,12 +216,20 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
     if not {"open", "high", "low", "close"}.issubset(candles.columns):
         raise ValueError("Input needs OHLC columns")
     from .features import make_features
+    if execution_m1 is None:
+        raise ValueError("M1 execution candles are required for the 60-second scheduled-entry / 15-minute expiry research")
+    if entry_lead_seconds != 60 or expiry_minutes != 15:
+        raise ValueError("PHOENIX schedule is fixed to 60-second entry lead and 15-minute expiry")
     f = make_features(candles)
-    labels, trade_returns = make_labels(candles, expiry_bars, neutral_move)
+    labels, trade_returns = make_scheduled_labels(
+        candles, execution_m1, entry_lead_seconds=entry_lead_seconds,
+        expiry_minutes=expiry_minutes, neutral_move=neutral_move
+    )
     data = f[FEATURES].replace([np.inf, -np.inf], np.nan)
     valid = labels.notna() & trade_returns.notna() & data.notna().all(axis=1)
     data, labels, trade_returns = data.loc[valid], labels.loc[valid].astype(int), trade_returns.loc[valid]
-    parts = purged_partitions(len(data), expiry_bars, data.index)
+    # Purge two M15 bars because the label settles 16 minutes after the signal candle closes.
+    parts = purged_partitions(len(data), 2, data.index)
     X, y, returns = data.to_numpy(), labels.to_numpy(), trade_returns.to_numpy()
     tr, ca, se, te = (parts[k] for k in ("train", "calibration", "selection", "test"))
 
@@ -256,7 +309,9 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
         "version": "3.2.0",
         "pair": pair,
         "feed_type": feed_type,
-        "execution": "signal after candle close; entry next candle open; settlement expiry candle close",
+        "execution": "signal after completed M15 close; entry at M1 open exactly 60 seconds later; settle at M1 close exactly 15 minutes after entry",
+        "entry_lead_seconds": entry_lead_seconds,
+        "expiry_minutes": expiry_minutes,
         "expiry_bars": expiry_bars,
         "payout_net": payout,
         "payout_assumption": "Research assumption only; not a verified live Pocket Option quote.",

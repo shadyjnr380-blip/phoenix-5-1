@@ -27,7 +27,7 @@ python -m phoenix3.train_duka --pairs EURUSD --days 365 --expiry-bars 1
 ## Research protocol
 
 1. Audit candle timestamps, closed-candle handling, data gaps, and causal feature construction.
-2. Define the execution convention explicitly: enter at the next candle open; settle at the expiry candle close; document ties and invalid bars.
+2. Define the exact schedule: signal after a completed M15 close, enter at the M1 open 60 seconds later, and settle at the M1 close exactly 15 minutes after entry. Purge two M15 bars at split boundaries; document ties and missing execution bars.
 3. Keep the newest month locked. Use chronological walk-forward validation on earlier data.
 4. Compare against a simple baseline and a frequency-matched random directional baseline.
 5. Add one sourced candidate feature or filter at a time. Retain only if it beats the current baseline in at least three distinct periods.

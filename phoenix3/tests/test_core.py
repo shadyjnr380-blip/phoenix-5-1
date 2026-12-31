@@ -292,3 +292,49 @@ def test_biquote_collector_marks_fresh_data_healthy(tmp_path):
     assert result["status"] == "healthy"
     assert result["received"] == 1
     assert result["inserted"] == 1
+
+
+def test_scheduled_labels_use_exact_60_second_entry_and_15_minute_expiry():
+    from phoenix3.engine import make_scheduled_labels
+    m15_index = pd.date_range("2026-01-01T10:15:00Z", periods=3, freq="15min")
+    m15 = pd.DataFrame({
+        "open":[1.0,2.0,2.0], "high":[2.1,2.1,2.1],
+        "low":[.9,1.9,1.9], "close":[2.0,2.0,2.0]
+    }, index=m15_index)
+    m1_index = pd.date_range("2026-01-01T10:16:00Z", periods=30, freq="min")
+    m1 = pd.DataFrame({
+        "open":np.ones(30), "high":np.ones(30)*1.2,
+        "low":np.ones(30)*.9, "close":np.ones(30)*1.01
+    }, index=m1_index)
+    m1.loc[pd.Timestamp("2026-01-01T10:30:00Z"), "close"] = 1.10
+    labels, returns = make_scheduled_labels(m15, m1)
+    assert returns.iloc[0] == pytest.approx(1.10 / 1.0 - 1.0)
+    assert labels.iloc[0] == 1
+
+
+def test_scheduled_labels_discard_missing_m1_execution_bar():
+    from phoenix3.engine import make_scheduled_labels
+    m15_index = pd.date_range("2026-01-01T10:15:00Z", periods=3, freq="15min")
+    m15 = pd.DataFrame({
+        "open":[1.0]*3, "high":[1.1]*3, "low":[.9]*3, "close":[1.0]*3
+    }, index=m15_index)
+    m1_index = pd.date_range("2026-01-01T10:16:00Z", periods=30, freq="min").delete(5)
+    m1 = pd.DataFrame({
+        "open":[1.0]*len(m1_index), "high":[1.1]*len(m1_index),
+        "low":[.9]*len(m1_index), "close":[1.01]*len(m1_index)
+    }, index=m1_index)
+    labels, returns = make_scheduled_labels(m15, m1)
+    assert np.isnan(labels.iloc[0])
+    assert np.isnan(returns.iloc[0])
+
+
+def test_scheduled_labels_reject_different_timing_contract():
+    from phoenix3.engine import make_scheduled_labels
+    m15 = sample(2200)
+    m1_index = pd.date_range("2025-01-01", periods=33000, freq="min", tz="UTC")
+    m1 = pd.DataFrame({
+        "open":np.ones(len(m1_index)), "high":np.ones(len(m1_index))*1.1,
+        "low":np.ones(len(m1_index))*.9, "close":np.ones(len(m1_index))
+    }, index=m1_index)
+    with pytest.raises(ValueError, match="fixed to 60-second"):
+        make_scheduled_labels(m15, m1, entry_lead_seconds=30)
