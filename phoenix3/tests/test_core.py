@@ -104,11 +104,14 @@ def test_metrics_use_binary_trade_direction_and_ties_as_zero_pnl():
     assert metrics["longest_losing_streak"] == 2
 
 
-def test_purged_partitions_are_ordered_and_disjoint():
-    p = purged_partitions(2000, 8)
+def test_purged_partitions_lock_newest_calendar_month():
+    idx = pd.date_range("2025-01-01", periods=2000, freq="15min", tz="UTC")
+    p = purged_partitions(2000, 8, idx)
     assert p["train"][-1] < p["calibration"][0]
     assert p["calibration"][-1] < p["selection"][0]
     assert p["selection"][-1] < p["test"][0]
+    assert all(idx[i].year == idx[-1].year and idx[i].month == idx[-1].month for i in p["test"])
+    assert all(idx[i].month != idx[-1].month or idx[i].year != idx[-1].year for k in ("train", "calibration", "selection") for i in p[k])
 
 
 def test_wilson_interval():
