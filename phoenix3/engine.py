@@ -643,9 +643,9 @@ def predict_latest(pair: str, candles: pd.DataFrame, model_dir="models_phoenix3"
             decision = candidates[0][1]
     confidence_tier = "HIGHER_RELATIVE_CONFIDENCE" if directional_confidence >= 0.60 else "LOWER_RELATIVE_CONFIDENCE"
     return {
-        "pair": pair, "signal": directional_forecast,
+        "pair": pair, "signal": decision,
         "qualified_signal": decision, "flex_signal": flex_decision,
-        "recommended_signal": directional_forecast,
+        "recommended_signal": flex_decision if flex_decision != "WAIT" else decision,
         "directional_forecast": directional_forecast,
         "confidence_tier": confidence_tier,
         "forecast_confidence": directional_confidence,
