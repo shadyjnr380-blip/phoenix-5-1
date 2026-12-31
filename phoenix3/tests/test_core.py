@@ -1053,7 +1053,7 @@ def test_model_tournament_rejects_invalid_selection_scores():
 
 def test_hard_negative_review_is_development_only_and_separates_neutral_outcomes():
     from phoenix3.engine import _hard_negative_diagnostics
-    y = np.array([1, -1, 0, 1, -1])
+    y = np.array([1, 1, 0, 1, -1])
     p = np.array([
         [.05, .10, .85],  # correct BUY
         [.80, .10, .10],  # wrong high-confidence BUY/SELL direction
