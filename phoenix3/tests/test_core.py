@@ -174,6 +174,22 @@ def test_predictor_rejects_unsupported_cross_pair(tmp_path):
         predict_latest("EURGBP", sample(), model_dir=tmp_path)
 
     
+def test_m15_validator_rejects_non_finite_or_impossible_ohlc():
+    from phoenix3.engine import make_labels
+    candles = sample(2200)
+    corrupt = candles.copy()
+    corrupt.iloc[100, corrupt.columns.get_loc("close")] = np.nan
+    with pytest.raises(ValueError, match="finite and positive"):
+        make_labels(corrupt, expiry_bars=1, neutral_move=0.0)
+
+    impossible = candles.copy()
+    impossible.iloc[100, impossible.columns.get_loc("high")] = (
+        impossible.iloc[100]["low"] - 0.01
+    )
+    with pytest.raises(ValueError, match="high is below"):
+        make_labels(impossible, expiry_bars=1, neutral_move=0.0)
+
+
 def test_engine_rejects_non_m15_candle_spacing():
     candles = sample(2200)
     candles.index = pd.date_range("2025-01-01", periods=len(candles), freq="5min", tz="UTC")
