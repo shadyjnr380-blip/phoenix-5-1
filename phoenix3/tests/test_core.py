@@ -523,6 +523,9 @@ def test_extended_indicator_and_candlestick_features_are_present_and_causal():
     assert set(FEATURES).issubset(f.columns)
     assert f.iloc[-1].notna().all()
     changed = candles.copy()
-    changed.iloc[-1, changed.columns.get_loc("close")] *= 1.01
+    changed.iloc[-1, changed.columns.get_loc("close")] *= 1.0001
+    changed.iloc[-1, changed.columns.get_loc("high")] = max(
+        changed.iloc[-1]["high"], changed.iloc[-1]["open"], changed.iloc[-1]["close"]
+    ) + 1e-8
     changed_features = make_features(changed)
     pd.testing.assert_series_equal(f.iloc[-2], changed_features.iloc[-2], check_names=False)
