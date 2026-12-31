@@ -159,12 +159,31 @@ def _align_proba(model, X):
 
 
 def _metrics(actual_returns, y, p, chosen, payout):
+    # Validate raw classes before integer conversion: casting first would silently
+    # turn malformed values such as 0.7 into WAIT and contaminate research metrics.
     actual_returns = np.asarray(actual_returns, dtype=float)
-    y = np.asarray(y, dtype=int)
+    raw_y = np.asarray(y)
+    raw_chosen = np.asarray(chosen)
     p = np.asarray(p, dtype=float)
-    chosen = np.asarray(chosen, dtype=int)
-    if not np.isfinite(payout) or not 0 < float(payout) <= 1:
+    try:
+        payout = float(payout)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("payout must be a finite net return fraction in (0, 1]") from exc
+    if not np.isfinite(payout) or not 0 < payout <= 1:
         raise ValueError("payout must be a finite net return fraction in (0, 1]")
+    if raw_y.ndim != 1 or raw_chosen.ndim != 1:
+        raise ValueError("returns, labels, and decisions must be one-dimensional")
+    try:
+        numeric_y = raw_y.astype(float)
+        numeric_chosen = raw_chosen.astype(float)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("labels and decisions must be numeric SELL=-1, WAIT=0, BUY=1") from exc
+    if (not np.isfinite(numeric_y).all() or not np.isfinite(numeric_chosen).all()
+            or not np.equal(numeric_y, np.rint(numeric_y)).all()
+            or not np.equal(numeric_chosen, np.rint(numeric_chosen)).all()):
+        raise ValueError("labels and decisions must be exact integer classes")
+    y = numeric_y.astype(int)
+    chosen = numeric_chosen.astype(int)
     if actual_returns.ndim != 1 or y.ndim != 1 or chosen.ndim != 1:
         raise ValueError("returns, labels, and decisions must be one-dimensional")
     if not (len(actual_returns) == len(y) == len(chosen)) or len(y) == 0:
