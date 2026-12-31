@@ -431,6 +431,28 @@ def _specialist_tournament(data, y, returns, tr, ca, se, te, payout, seed=4103):
         "specialists": scorecard
     }
 
+def _validated_side_metrics(returns, y, probabilities, decisions, side_code, payout):
+    """Validate one qualified direction on the untouched locked test only."""
+    decisions = np.asarray(decisions, dtype=int)
+    mask = decisions == int(side_code)
+    if not mask.any():
+        return {"validated": False, "signals": 0, "wins": 0, "losses": 0, "ties": 0,
+                "validated_win_rate_pct": None, "wilson_95_pct_excluding_ties": [0.0, 0.0],
+                "expectancy_per_stake": 0.0}
+    metrics = _metrics(np.asarray(returns)[mask], np.asarray(y)[mask],
+                       np.asarray(probabilities)[mask], decisions[mask], payout)
+    lower = float(metrics["accuracy_wilson_95_pct_excluding_ties"][0])
+    decided = int(metrics["wins"] + metrics["losses"])
+    rate = float(metrics["accuracy_pct_excluding_ties"])
+    validated = bool(metrics["signals"] >= 30 and decided >= 30 and rate >= 60.0
+                      and lower > 50.0 and float(metrics["expectancy_per_stake"]) > 0.0)
+    return {"validated": validated, "signals": int(metrics["signals"]),
+            "wins": int(metrics["wins"]), "losses": int(metrics["losses"]),
+            "ties": int(metrics["ties"]),
+            "validated_win_rate_pct": rate if validated else None,
+            "wilson_95_pct_excluding_ties": [float(x) for x in metrics["accuracy_wilson_95_pct_excluding_ties"]],
+            "expectancy_per_stake": float(metrics["expectancy_per_stake"])}
+
 def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neutral_move=0.0,
              output_dir="models_phoenix3", feed_type="UNSPECIFIED",
              execution_m1: pd.DataFrame | None = None,
@@ -544,6 +566,10 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
     decision[both & (test_probs[:, 2] > test_probs[:, 0])] = 1
 
     specialist_tournament = _specialist_tournament(data, y, returns, tr, ca, se, te, payout)
+    qualified_side_validation = {
+        side: _validated_side_metrics(returns[te], y[te], test_probs, decision, code, payout)
+        for side, code in (("SELL", -1), ("BUY", 1))
+    }
     report = {
         "version": "4.1.0",
         "pair": pair,
@@ -566,6 +592,7 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
         "ensemble_weights": dict(zip(names, map(float, weights))),
         "specialist_tournament": specialist_tournament,
         "thresholds": thresholds,
+        "qualified_side_validation": qualified_side_validation,
         "flex_policy": flex_policy,
         "flex_test": _metrics(returns[te], y[te], test_probs, flex_codes, payout),
         "flex_cadence_30m": _opportunity_cadence(flex_codes, window_bars=2),
@@ -685,10 +712,17 @@ def predict_latest(pair: str, candles: pd.DataFrame, model_dir="models_phoenix3"
         candidates.sort(reverse=True)
         if len(candidates) == 1 or (candidates[0][0] - candidates[1][0]) >= 0.02:
             decision = candidates[0][1]
+    side_validation = report.get("qualified_side_validation", {}).get(decision, {})
+    if decision in ("BUY", "SELL") and not side_validation.get("validated", False):
+        decision = "WAIT"
+        side_validation = {}
+    validated_win_rate = side_validation.get("validated_win_rate_pct")
     confidence_tier = "HIGHER_RELATIVE_CONFIDENCE" if directional_confidence >= 0.60 else "LOWER_RELATIVE_CONFIDENCE"
     return {
         "pair": pair, "signal": decision,
         "qualified_signal": decision, "flex_signal": flex_decision,
+        "validated_win_rate_pct": validated_win_rate,
+        "validation_sample_size": int(side_validation.get("signals", 0)),
         "recommended_signal": decision,
         "recommendation_policy": "QUALIFIED_ONLY",
         "flex_signal_status": "EXPERIMENTAL_ONLY_NOT_RECOMMENDED",
