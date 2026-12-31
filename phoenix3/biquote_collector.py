@@ -14,15 +14,16 @@ import pandas as pd
 
 FEED_ID = "BIQUOTE_MID_V1"
 PAIR = "EURUSD"
+PAIRS = ("EURUSD", "GBPUSD")
 M15_INTERVAL = "15m"
 M1_INTERVAL = "1m"
-API_URL = "https://biquote.io/api/EURUSD/ohlc"
+API_URL = "https://biquote.io/api/{symbol}/ohlc"
 log = logging.getLogger("phoenix3.biquote_collector")
 
 
-def _parse_bars(payload: dict, interval: str, timestamp_shift_minutes: int) -> pd.DataFrame:
-    if payload.get("symbol") != PAIR or payload.get("interval") != interval:
-        raise ValueError(f"Biquote response must be EURUSD / {interval}")
+def _parse_bars(payload: dict, interval: str, timestamp_shift_minutes: int, pair: str = PAIR) -> pd.DataFrame:
+    if pair not in PAIRS or payload.get("symbol") != pair or payload.get("interval") != interval:
+        raise ValueError(f"Biquote response must be {pair} / {interval}")
     bars = payload.get("bars")
     if not isinstance(bars, list):
         raise ValueError("Biquote response is missing its bars list")
@@ -61,14 +62,14 @@ def _parse_bars(payload: dict, interval: str, timestamp_shift_minutes: int) -> p
     return frame[~frame.index.duplicated(keep="last")]
 
 
-def parse_biquote_m15(payload: dict) -> pd.DataFrame:
+def parse_biquote_m15(payload: dict, pair: str = PAIR) -> pd.DataFrame:
     """Completed M15 bars indexed by UTC bar-close time."""
-    return _parse_bars(payload, M15_INTERVAL, 15)
+    return _parse_bars(payload, M15_INTERVAL, 15, pair)
 
 
-def parse_biquote_m1(payload: dict) -> pd.DataFrame:
+def parse_biquote_m1(payload: dict, pair: str = PAIR) -> pd.DataFrame:
     """Completed M1 bars indexed by UTC bar-open time for execution labels."""
-    return _parse_bars(payload, M1_INTERVAL, 0)
+    return _parse_bars(payload, M1_INTERVAL, 0, pair)
 
 
 SCHEMA = """
@@ -95,7 +96,10 @@ CREATE TABLE IF NOT EXISTS collection_health (
 class BiquoteM15Collector:
     """Collect M15 features and M1 scheduled-entry/expiry prices."""
 
-    def __init__(self, db_path="phoenix_biquote.sqlite3", timeout=20):
+    def __init__(self, db_path="phoenix_biquote.sqlite3", timeout=20, pair=PAIR):
+        if pair not in PAIRS:
+            raise ValueError(f"Unsupported Biquote pair: {pair}")
+        self.pair = pair
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self.timeout = timeout
@@ -124,7 +128,7 @@ class BiquoteM15Collector:
                     """INSERT OR IGNORE INTO candles_m15
                     (feed_id,pair,open_time,close_time,open,high,low,close,tick_volume)
                     VALUES(?,?,?,?,?,?,?,?,?)""",
-                    (FEED_ID,PAIR,open_time.isoformat(),close_time.isoformat(),
+                    (FEED_ID,self.pair,open_time.isoformat(),close_time.isoformat(),
                      float(row.open),float(row.high),float(row.low),float(row.close),
                      None if pd.isna(row.volume) else float(row.volume)))
                 inserted += cur.rowcount
@@ -138,7 +142,7 @@ class BiquoteM15Collector:
                     """INSERT OR IGNORE INTO execution_m1
                     (feed_id,pair,open_time,open,high,low,close,tick_volume)
                     VALUES(?,?,?,?,?,?,?,?)""",
-                    (FEED_ID,PAIR,open_time.isoformat(),float(row.open),float(row.high),
+                    (FEED_ID,self.pair,open_time.isoformat(),float(row.open),float(row.high),
                      float(row.low),float(row.close),None if pd.isna(row.volume) else float(row.volume)))
                 inserted += cur.rowcount
         return inserted
@@ -147,7 +151,7 @@ class BiquoteM15Collector:
         if limit is not None and int(limit) < 1:
             raise ValueError("limit must be a positive integer")
         query = "SELECT close_time,open,high,low,close,tick_volume FROM candles_m15 WHERE feed_id=? AND pair=? ORDER BY close_time"
-        params = [FEED_ID,PAIR]
+        params = [FEED_ID,self.pair]
         if limit is not None:
             query = "SELECT close_time,open,high,low,close,tick_volume FROM candles_m15 WHERE feed_id=? AND pair=? ORDER BY close_time DESC LIMIT ?"
             params.append(int(limit))
@@ -195,12 +199,12 @@ class BiquoteM15Collector:
         if owns_client:
             client = httpx.AsyncClient(timeout=self.timeout)
         try:
-            r15 = await client.get(API_URL,params={"interval":M15_INTERVAL,"limit":192})
+            r15 = await client.get(API_URL.format(symbol=self.pair),params={"interval":M15_INTERVAL,"limit":192})
             r15.raise_for_status()
-            r1 = await client.get(API_URL,params={"interval":M1_INTERVAL,"limit":300})
+            r1 = await client.get(API_URL.format(symbol=self.pair),params={"interval":M1_INTERVAL,"limit":300})
             r1.raise_for_status()
-            m15 = parse_biquote_m15(r15.json())
-            m1 = parse_biquote_m1(r1.json())
+            m15 = parse_biquote_m15(r15.json(), self.pair)
+            m1 = parse_biquote_m1(r1.json(), self.pair)
             inserted15, inserted1 = self.store(m15), self.store_m1(m1)
             latest15 = m15.index[-1] if not m15.empty else None
             latest1_close = m1.index[-1] + pd.Timedelta(minutes=1) if not m1.empty else None
@@ -209,7 +213,7 @@ class BiquoteM15Collector:
             healthy = (age15 is not None and 0 <= age15 <= 1200 and
                        age1 is not None and 0 <= age1 <= 180)
             status = "healthy" if healthy else "stale"
-            details = {"pair":PAIR,"feed_id":FEED_ID,"price_basis":"mid",
+            details = {"pair":self.pair,"feed_id":FEED_ID,"price_basis":"mid",
                        "m15_received":len(m15),"m15_inserted":inserted15,
                        "m1_received":len(m1),"m1_inserted":inserted1,
                        "m1_latest_close_age_seconds":age1,"backfilled_excluded":True}
