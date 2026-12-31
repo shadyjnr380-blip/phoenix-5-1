@@ -828,3 +828,24 @@ def test_locked_test_side_validation_rejects_sub_60_percent():
     result = _validated_side_metrics(returns, y, probabilities, decisions, 1, 0.50)
     assert result["validated"] is False
     assert result["validated_win_rate_pct"] is None
+
+def test_higher_timeframe_context_features_are_populated_and_causal():
+    candles = sample()
+    before = make_features(candles)
+    columns = [
+        "ret64", "ret96", "ret192", "ema_gap_55_200", "ema_slope_55",
+        "regime_trend_efficiency_96", "regime_volatility_ratio_96",
+        "structure_distance_prior_high_96_atr", "structure_distance_prior_low_96_atr",
+        "structure_break_up_96", "structure_break_down_96",
+    ]
+    assert set(columns).issubset(before.columns)
+    assert before[columns].iloc[-2].notna().all()
+
+    changed = candles.copy()
+    changed.iloc[-1, changed.columns.get_loc("high")] *= 1.02
+    changed.iloc[-1, changed.columns.get_loc("low")] *= 0.98
+    changed.iloc[-1, changed.columns.get_loc("close")] *= 1.01
+    after = make_features(changed)
+    pd.testing.assert_series_equal(
+        before[columns].iloc[-2], after[columns].iloc[-2], check_names=False
+    )
