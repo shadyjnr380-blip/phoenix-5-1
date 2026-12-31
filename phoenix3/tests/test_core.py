@@ -949,6 +949,39 @@ def test_walk_forward_candidate_refits_and_never_uses_future_rows():
     assert first["fold_rows"] == [10, 10, 10]
 
 
+def test_walk_forward_candidate_rejects_invalid_or_overlapping_folds():
+    from sklearn.linear_model import LogisticRegression
+    rng = np.random.default_rng(31)
+    X = rng.normal(size=(220, 3))
+    y = np.where(X[:, 0] < -0.35, -1, np.where(X[:, 0] > 0.35, 1, 0))
+    factory = lambda: LogisticRegression(max_iter=500)
+    with pytest.raises(ValueError, match="ordered, disjoint"):
+        _walk_forward_candidate_score(
+            X, y, [np.arange(120, 130), np.arange(125, 135), np.arange(180, 190)], factory
+        )
+    with pytest.raises(ValueError, match="within the data"):
+        _walk_forward_candidate_score(
+            X, y, [np.arange(120, 130), np.arange(220, 230)], factory
+        )
+
+
+def test_walk_forward_candidate_rejects_fractional_or_nonfinite_labels():
+    from sklearn.linear_model import LogisticRegression
+    rng = np.random.default_rng(37)
+    X = rng.normal(size=(220, 3))
+    y = np.where(X[:, 0] < -0.35, -1, np.where(X[:, 0] > 0.35, 1, 0)).astype(float)
+    folds = [np.arange(120, 130), np.arange(150, 160), np.arange(180, 190)]
+    factory = lambda: LogisticRegression(max_iter=500)
+    bad_fractional = y.copy()
+    bad_fractional[0] = 0.5
+    with pytest.raises(ValueError, match="exact classes"):
+        _walk_forward_candidate_score(X, bad_fractional, folds, factory)
+    bad_nan = y.copy()
+    bad_nan[0] = np.nan
+    with pytest.raises(ValueError, match="exact classes"):
+        _walk_forward_candidate_score(X, bad_nan, folds, factory)
+
+
 def test_model_tournament_rejects_invalid_selection_scores():
     with pytest.raises(ValueError, match="finite and non-negative"):
         _select_model_tournament_winner({"candidate": {"selection_log_loss": float("nan")}})
