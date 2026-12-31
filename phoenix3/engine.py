@@ -502,25 +502,56 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
         calibration_maps[name] = maps
         fitted[name] = model
 
-    # Equal weights avoid selecting model weights on the same observations
-    # used to fit the probability calibrators.
+    # Keep model selection and trade-threshold selection on separate,
+    # chronological slices of the development selection partition. Purge the
+    # label horizon between them so candidate choice cannot reuse threshold rows.
+    if len(se) < 100:
+        raise ValueError("Insufficient selection rows for a purged model tournament")
+    split = len(se) // 2
+    tournament_rows = se[:max(0, split - 2)]
+    policy_rows = se[split:]
+    if len(tournament_rows) < 30 or len(policy_rows) < 30:
+        raise ValueError("Insufficient rows after separating tournament and policy selection")
+
+    def calibrated_model(name, rows):
+        raw = _align_proba(fitted[name], X[rows])
+        cp = np.zeros_like(raw)
+        for k in range(3):
+            m = calibration_maps[name][str(k)]
+            cp[:, k] = np.interp(raw[:, k], m["x"], m["y"])
+        cp = np.clip(cp, 1e-5, None)
+        return cp / cp.sum(axis=1, keepdims=True)
+
+    tournament_scorecard = {}
+    for name in fitted:
+        candidate_probs = calibrated_model(name, tournament_rows)
+        truth = y[tournament_rows] + 1
+        candidate_probs = np.clip(candidate_probs, 1e-12, 1.0)
+        tournament_scorecard[name] = {
+            "selection_log_loss": float(-np.mean(
+                np.log(candidate_probs[np.arange(len(truth)), truth])
+            )),
+            "selection_brier_score": float(np.mean(
+                (candidate_probs - np.eye(3)[truth]) ** 2
+            )),
+            "selection_rows": int(len(tournament_rows))
+        }
+    selected_model = min(
+        tournament_scorecard,
+        key=lambda name: (tournament_scorecard[name]["selection_log_loss"], name)
+    )
     names = list(fitted)
-    weights = np.full(len(names), 1.0 / len(names))
+    weights = np.array([1.0 if name == selected_model else 0.0 for name in names])
 
     def calibrated_ensemble(rows):
         probs = np.zeros((len(rows), 3))
         for weight, name in zip(weights, names):
-            raw = _align_proba(fitted[name], X[rows])
-            cp = np.zeros_like(raw)
-            for k in range(3):
-                m = calibration_maps[name][str(k)]
-                cp[:, k] = np.interp(raw[:, k], m["x"], m["y"])
-            cp = np.clip(cp, 1e-5, None)
-            cp /= cp.sum(axis=1, keepdims=True)
-            probs += weight * cp
+            if weight:
+                probs += weight * calibrated_model(name, rows)
         return probs
 
-    selection_probs = calibrated_ensemble(se)
+    # Thresholds are selected only on the later, disjoint policy-selection slice.
+    selection_probs = calibrated_ensemble(policy_rows)
     break_even = 1 / (1 + payout)
     thresholds = {}
     for side, col in (("SELL", 0), ("BUY", 2)):
@@ -531,7 +562,7 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
             if n < 30:
                 continue
             # Evaluate actual binary direction from next-open to expiry-close.
-            signed = returns[se][mask] * (-1 if side == "SELL" else 1)
+            signed = returns[policy_rows][mask] * (-1 if side == "SELL" else 1)
             wins = int((signed > 0).sum())
             losses = int((signed < 0).sum())
             decided = wins + losses
@@ -590,6 +621,15 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
         "class_counts": {str(int(k)): int(v) for k, v in zip(*np.unique(y, return_counts=True))},
         "random_seed": 41,
         "ensemble_weights": dict(zip(names, map(float, weights))),
+        "model_tournament": {
+            "selection_method": "lowest calibrated multiclass log loss",
+            "candidate_selection_rows": int(len(tournament_rows)),
+            "policy_threshold_selection_rows": int(len(policy_rows)),
+            "purged_rows_between_slices": int(split - len(tournament_rows)),
+            "selected_model": selected_model,
+            "candidates": tournament_scorecard,
+            "locked_test_used_for_selection": False
+        },
         "specialist_tournament": specialist_tournament,
         "thresholds": thresholds,
         "qualified_side_validation": qualified_side_validation,
