@@ -920,11 +920,18 @@ def test_walk_forward_log_loss_penalizes_unstable_candidates():
     assert unstable["robust_log_loss"] > unstable["mean_log_loss"]
 
 
-def test_training_tournament_includes_regularized_random_forest_challenger():
+def test_training_tournament_includes_diverse_regularized_model_candidates():
     from phoenix3.engine import _models
     candidates = _models(seed=91)
-    assert {"logistic", "extra_trees", "random_forest", "hist_gradient"} == set(candidates)
+    assert set(candidates) == {
+        "logistic", "logistic_strong_regularization",
+        "extra_trees", "extra_trees_conservative",
+        "random_forest", "random_forest_conservative",
+        "hist_gradient", "hist_gradient_conservative"
+    }
     assert candidates["random_forest"] is not candidates["extra_trees"]
+    assert candidates["extra_trees_conservative"] is not candidates["extra_trees"]
+    assert candidates["hist_gradient_conservative"] is not candidates["hist_gradient"]
 
 
 def test_walk_forward_candidate_refits_and_never_uses_future_rows():
