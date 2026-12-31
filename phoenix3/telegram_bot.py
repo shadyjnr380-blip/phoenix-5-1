@@ -14,6 +14,9 @@ from .biquote_collector import PAIRS
 from .itick_collector import ItickCollector, MODEL_FEED_TYPE
 
 log = logging.getLogger("phoenix3.telegram")
+# Telegram API URLs contain the bot token; never emit HTTP request URLs to Railway logs.
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
 
 
 class PhoenixTelegramBot:
