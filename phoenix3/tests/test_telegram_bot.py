@@ -9,6 +9,7 @@ import pandas as pd
 
 from phoenix3.telegram_bot import PhoenixTelegramBot
 from phoenix3.itick_collector import _metric_snapshot
+from phoenix3.learning import LearningStore
 
 
 class FakeCollector:
@@ -38,6 +39,7 @@ def make_bot(tmp_path, frame=None):
     bot.db_path = tmp_path / "phoenix-test.sqlite3"
     bot.token = "unit-test-token"
     bot.collector = FakeCollector(frame if frame is not None else pd.DataFrame())
+    bot.learning = LearningStore(bot.db_path)
     with bot.connect() as db:
         db.execute("""CREATE TABLE IF NOT EXISTS phoenix3_forecast_results (
             signal_candle TEXT PRIMARY KEY, pair TEXT NOT NULL,
@@ -168,3 +170,37 @@ def test_best_prediction_prefers_validated_signal_over_higher_raw_confidence(tmp
          "consensus_agreement_pct": 67},
     ]
     assert bot.best_prediction(results)["pair"] == "GBPUSD"
+
+
+
+def test_live_forecasts_are_recorded_in_learning_ledger(tmp_path):
+    bot = make_bot(tmp_path)
+    close_time = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+    bot.record_learning_forecasts([{
+        "pair": "EURUSD", "close_time": close_time, "model_version": "4.1:testhash",
+        "p_sell": 0.1, "p_wait": 0.2, "p_buy": 0.7,
+        "directional_forecast": "BUY", "qualified_signal": "WAIT",
+    }])
+    with bot.learning.connect() as db:
+        row = db.execute("SELECT pair,signal,model_version,p_buy FROM forecasts").fetchone()
+    assert row == ("EURUSD", "BUY", "4.1:testhash", 0.7)
+
+
+def test_learning_ledger_settles_verified_m1_outcome(tmp_path):
+    close_time = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0) - timedelta(minutes=20)
+    entry_time = close_time + timedelta(minutes=1)
+    times = [entry_time + timedelta(minutes=i) for i in range(15)]
+    frame = pd.DataFrame(
+        {"open": [1.1000] * 15, "close": [1.1000] * 14 + [1.1010]},
+        index=pd.DatetimeIndex(times),
+    )
+    bot = make_bot(tmp_path, frame)
+    bot.record_learning_forecasts([{
+        "pair": "EURUSD", "close_time": close_time, "model_version": "4.1:testhash",
+        "p_sell": 0.1, "p_wait": 0.2, "p_buy": 0.7,
+        "directional_forecast": "BUY", "qualified_signal": "WAIT",
+    }])
+    assert bot.settle_learning_forecasts() == 1
+    metrics = bot.learning.recent_performance("EURUSD", "4.1:testhash")
+    assert metrics["resolved"] == 1
+    assert metrics["accuracy"] == 1.0
