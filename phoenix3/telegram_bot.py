@@ -14,9 +14,12 @@ from .biquote_collector import PAIRS
 from .itick_collector import ItickCollector, MODEL_FEED_TYPE
 
 log = logging.getLogger("phoenix3.telegram")
-# Telegram API URLs contain the bot token; never emit HTTP request URLs to Railway logs.
-logging.getLogger("httpx").setLevel(logging.WARNING)
-logging.getLogger("httpcore").setLevel(logging.WARNING)
+# Telegram API URLs contain the bot token. Disable transport request logging
+# entirely: setting WARNING alone proved insufficient in the deployed runtime.
+for _transport_logger in ("httpx", "httpcore"):
+    _logger = logging.getLogger(_transport_logger)
+    _logger.disabled = True
+    _logger.propagate = False
 
 
 class PhoenixTelegramBot:
@@ -121,6 +124,9 @@ class PhoenixTelegramBot:
         if not results:
             return "PHOENIX 3: no validated iTick model is ready yet. No trade signal has been issued."
         best = self.best_prediction(results)
+        if best is None:
+            return "PHOENIX 3: no eligible forecast is available. No trade signal has been issued."
+        latest = best["close_time"]
         entry = latest + timedelta(seconds=60)
         expiry = entry + timedelta(minutes=15)
         now = datetime.now(timezone.utc)
