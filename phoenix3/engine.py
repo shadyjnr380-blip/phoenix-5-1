@@ -721,9 +721,20 @@ def predict_latest(pair: str, candles: pd.DataFrame, model_dir="models_phoenix3"
     if f.empty:
         raise ValueError("No complete feature row available")
     x = f[FEATURES].iloc[[-1]].to_numpy()
-    names = list(report["ensemble_weights"])
+    model_weights = report.get("ensemble_weights")
+    if not isinstance(model_weights, dict) or not model_weights:
+        raise ValueError("Model report has no valid ensemble weights")
+    try:
+        weight_values = {str(name): float(weight) for name, weight in model_weights.items()}
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Model ensemble weights must be finite non-negative numbers") from exc
+    if (not all(np.isfinite(weight) and weight >= 0 for weight in weight_values.values())
+            or not np.isclose(sum(weight_values.values()), 1.0, atol=1e-6)):
+        raise ValueError("Model ensemble weights must be non-negative and sum to one")
+    # Zero-weight challengers must not vote on the forecast: only the active
+    # champion contributes probabilities, directional consensus and confidence.
+    names = [name for name, weight in weight_values.items() if weight > 0]
     probs = np.zeros((1, 3))
-    # Load and integrity-check each model exactly once per inference call.
     calibrated_members = {}
     for name in names:
         artifact_path = root / f"{pair}_{name}.joblib"
@@ -738,7 +749,7 @@ def predict_latest(pair: str, candles: pd.DataFrame, model_dir="models_phoenix3"
         cp = np.clip(cp, 1e-5, None)
         cp /= cp.sum()
         calibrated_members[name] = cp
-        probs[0] += report["ensemble_weights"][name] * cp
+        probs[0] += weight_values[name] * cp
     p = probs[0]
     flex_decision = _flex_decision(p, report.get("flex_policy"))
     # These are ensemble-member votes, not the separate research specialist families.
