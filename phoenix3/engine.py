@@ -1,5 +1,6 @@
 from __future__ import annotations
 import json
+import hashlib
 from pathlib import Path
 import numpy as np
 import pandas as pd
@@ -13,6 +14,16 @@ from .features import FEATURES
 from .validation import purged_partitions, wilson
 
 CLASSES = np.array([-1, 0, 1])  # SELL, WAIT/neutral, BUY
+
+
+def _artifact_sha256(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def _verify_artifact(path, expected_sha256):
+    if not expected_sha256 or _artifact_sha256(path) != expected_sha256:
+        raise ValueError(f"Model artifact integrity check failed: {Path(path).name}")
+
 
 
 def _validate_m15(candles: pd.DataFrame):
@@ -220,7 +231,7 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
     decision[both & (test_probs[:, 2] > test_probs[:, 0])] = 1
 
     report = {
-        "version": "3.1.0",
+        "version": "3.2.0",
         "pair": pair,
         "feed_type": feed_type,
         "execution": "signal after candle close; entry next candle open; settlement expiry candle close",
@@ -230,6 +241,12 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
         "break_even_probability": break_even,
         "features": FEATURES,
         "class_order": ["SELL", "WAIT", "BUY"],
+        "data_start": str(data.index[0]),
+        "data_end": str(data.index[-1]),
+        "rows_total": int(len(data)),
+        "partition_rows": {key: int(len(value)) for key, value in parts.items()},
+        "class_counts": {str(int(k)): int(v) for k, v in zip(*np.unique(y, return_counts=True))},
+        "random_seed": 41,
         "ensemble_weights": dict(zip(names, map(float, weights))),
         "thresholds": thresholds,
         "calibration_maps": calibration_maps,
@@ -242,8 +259,12 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
     }
     out = Path(output_dir)
     out.mkdir(parents=True, exist_ok=True)
+    artifact_hashes = {}
     for name, model in fitted.items():
-        dump(model, out / f"{pair}_{name}.joblib")
+        artifact_path = out / f"{pair}_{name}.joblib"
+        dump(model, artifact_path)
+        artifact_hashes[name] = _artifact_sha256(artifact_path)
+    report["artifact_sha256"] = artifact_hashes
     (out / f"{pair}_report.json").write_text(json.dumps(report, indent=2, allow_nan=False))
     pd.DataFrame({
         "timestamp": data.index[te].astype(str), "actual_class": y[te],
@@ -273,7 +294,9 @@ def predict_latest(pair: str, candles: pd.DataFrame, model_dir="models_phoenix3"
     names = list(report["ensemble_weights"])
     probs = np.zeros((1, 3))
     for name in names:
-        model = load(root / f"{pair}_{name}.joblib")
+        artifact_path = root / f"{pair}_{name}.joblib"
+        _verify_artifact(artifact_path, report.get("artifact_sha256", {}).get(name))
+        model = load(artifact_path)
         raw = _align_proba(model, x)[0]
         cp = np.array([
             np.interp(raw[k], report["calibration_maps"][name][str(k)]["x"],

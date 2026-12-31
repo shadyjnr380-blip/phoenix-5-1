@@ -100,3 +100,10 @@ Last updated: 2026-12-31
 - Removed the payout question from the manual GitHub training workflow. Training now uses a documented 50% research assumption by default and records that it is not a verified Pocket Option quote.
 - The report continues to expose the payout assumption and corresponding break-even probability. This is not a claim about current broker payout.
 - EUR/USD and 15-minute expiry remain fixed. Production bot remains untouched.
+
+    
+## Model integrity and provenance — 2026-12-31
+- Added SHA-256 hashes for each trained model artifact and fail-closed verification before inference. A model file changed independently of its report is rejected.
+- Added training-data date range, row count, partition sizes, class counts, and deterministic random seed to the research report.
+- Bumped research artifact version to 3.2.0 and added tests for altered or missing model hashes.
+- This strengthens reproducibility and prevents silent model/report mismatches; it does not establish predictive performance or connect the production bot.

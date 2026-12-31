@@ -163,3 +163,22 @@ def test_m15_aggregation_rejects_non_minute_aligned_input():
     }, index=idx)
     with pytest.raises(ValueError, match="exact minute boundaries"):
         to_m15(m1)
+
+    
+def test_model_artifact_hash_detects_corruption(tmp_path):
+    from phoenix3.engine import _artifact_sha256, _verify_artifact
+    artifact = tmp_path / "model.joblib"
+    artifact.write_bytes(b"model-v1")
+    digest = _artifact_sha256(artifact)
+    _verify_artifact(artifact, digest)
+    artifact.write_bytes(b"corrupted-model")
+    with pytest.raises(ValueError, match="integrity check failed"):
+        _verify_artifact(artifact, digest)
+
+
+def test_model_artifact_hash_fails_closed_when_missing(tmp_path):
+    from phoenix3.engine import _verify_artifact
+    artifact = tmp_path / "model.joblib"
+    artifact.write_bytes(b"model")
+    with pytest.raises(ValueError, match="integrity check failed"):
+        _verify_artifact(artifact, None)
