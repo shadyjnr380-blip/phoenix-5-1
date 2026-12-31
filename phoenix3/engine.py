@@ -485,6 +485,9 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
     test_probs = calibrated_ensemble(te)
     flex_decisions = np.array([_flex_decision(row, flex_policy) for row in test_probs])
     flex_codes = np.where(flex_decisions == "BUY", 1, np.where(flex_decisions == "SELL", -1, 0))
+    # Continuous forecasts choose the stronger directional class on every eligible row.
+    # This guarantees coverage, not accuracy or profitability.
+    forced_direction_codes = np.where(test_probs[:, 2] >= test_probs[:, 0], 1, -1)
     decision = np.zeros(len(te), dtype=int)
     sell_threshold = thresholds["SELL"]["threshold"] if thresholds["SELL"] else 2.0
     buy_threshold = thresholds["BUY"]["threshold"] if thresholds["BUY"] else 2.0
@@ -530,6 +533,8 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
         "test_used_for_training_or_selection": False,
         "regime_metrics": {},
         "test": _metrics(returns[te], y[te], test_probs, decision, payout),
+        "forced_direction_test": _metrics(returns[te], y[te], test_probs, forced_direction_codes, payout),
+        "forced_direction_policy": "Every eligible M15 row receives BUY or SELL from the larger calibrated directional probability; confidence is separate.",
         "payout_sensitivity": payout_sensitivity(returns[te], decision),
         "frequency_matched_random_baseline": frequency_matched_random(returns[te], decision, payout),
         "momentum_baseline": momentum_baseline(
@@ -560,7 +565,8 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
         "timestamp": data.index[te].astype(str), "actual_class": y[te],
         "actual_return_entry_next_open_to_expiry_close": returns[te],
         "p_sell": test_probs[:, 0], "p_wait": test_probs[:, 1], "p_buy": test_probs[:, 2],
-        "decision": decision, "flex_decision": flex_codes
+        "decision": decision, "flex_decision": flex_codes,
+        "forced_direction_decision": forced_direction_codes
     }).to_csv(out / f"{pair}_oos.csv", index=False)
     return report
 
@@ -635,11 +641,13 @@ def predict_latest(pair: str, candles: pd.DataFrame, model_dir="models_phoenix3"
         candidates.sort(reverse=True)
         if len(candidates) == 1 or (candidates[0][0] - candidates[1][0]) >= 0.02:
             decision = candidates[0][1]
+    confidence_tier = "HIGHER_RELATIVE_CONFIDENCE" if directional_confidence >= 0.60 else "LOWER_RELATIVE_CONFIDENCE"
     return {
-        "pair": pair, "signal": decision, "qualified_signal": decision,
-        "flex_signal": flex_decision,
-        "recommended_signal": flex_decision if flex_decision != "WAIT" else decision,
+        "pair": pair, "signal": directional_forecast,
+        "qualified_signal": decision, "flex_signal": flex_decision,
+        "recommended_signal": directional_forecast,
         "directional_forecast": directional_forecast,
+        "confidence_tier": confidence_tier,
         "forecast_confidence": directional_confidence,
         "directional_probability_mass": directional_mass,
         "neutral_probability": float(p[1]),
