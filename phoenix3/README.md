@@ -1,55 +1,41 @@
-# PHOENIX 3 Research Engine
+# PHOENIX 3 — ordinary-FX research only
 
-Independent prediction research engine. It does not place orders and does not replace PHOENIX 5.1/2.0 or the production Telegram bot.
+PHOENIX 3 is an isolated research engine for standard, non-OTC foreign-exchange pairs. It does not place orders and does not replace PHOENIX 5.1/2.0 or the production Telegram bot.
 
-## Pocket Option OTC training (preferred target)
+## Safety and scope
 
-PHOENIX has a separate OTC-only pipeline. It supports:
-- Historical Pocket Option OTC candles through OTCharts' read-only API.
-- Licensed Pocket Option OTC CSV files, including Verihold-style `time_utc,open,high,low,close` files.
-- No fake volume: OTC OHLC-only feeds are handled without inventing exchange volume.
-- UTC+2 Pocket Option timestamps are normalized to UTC.
-- Missing-candle gaps are excluded from directional labels so a one-minute expiry never jumps over a missing bar.
-- A separate OTC model directory and report; OTC and ordinary FX models are never mixed.
+- BUY / SELL / WAIT signals only.
+- Standard FX pairs only; OTC symbols and OTC data are excluded.
+- Demo/paper testing only; no live order execution.
+- No martingale, stake doubling, or automatic stake escalation.
+- Never claim a win rate or profitability unless the exact test has been run and recorded.
+- No credentials, cookies, API keys, or session tokens in source control.
+- No model promotion without independent forward validation and explicit human approval.
 
-### Train from Pocket Option OTC API
+## Ordinary-FX research data
 
-Install `otcharts` and set `OTCHARTS_API_KEY` as an environment variable (never commit the key). Then:
+The isolated research route can download standard FX BID candles from Dukascopy. This is not Pocket Option broker pricing and must not be presented as a substitute for the broker's execution feed. It is suitable for preliminary research only; any conclusions must be verified on the exact intended demo feed before practical use.
 
-```bash
-pip install -r phoenix3/requirements-otc.txt
-python -m phoenix3.train_otc --days 365 --timeframe 60 --payout 0.80
-```
-
-The default watchlist is EURUSD_otc, GBPUSD_otc, USDJPY_otc, AUDUSD_otc and USDCAD_otc; symbols are checked against the live OTC catalogue before download.
-
-**History access:** the free OTCharts key is only a small trial and does not include paging into older history. Multi-month historical training requires an eligible paid history plan (Build or higher). Current plan/quotas must be checked with the provider before subscribing. OTCharts is an independent data provider, not Pocket Option's official API, and it is read-only.
-
-### Train from an OTC CSV
-
-```bash
-python -m phoenix3.train_otc --csv data_otc/EURUSD_otc_60s.csv --payout 0.80
-```
-
-CSV must contain a UTC `time_utc` or `timestamp` column and OHLC. Volume is optional. Only use datasets whose licence permits the intended use.
-
-## Ordinary FX research (separate and not an OTC substitute)
+Example command (only after the user confirms pairs, expiry and payout):
 
 ```bash
 pip install -r phoenix3/requirements.txt dukascopy-python
-python -m phoenix3.train_duka --pairs EURUSD GBPUSD USDJPY USDCAD --days 365
+python -m phoenix3.train_duka --pairs EURUSD GBPUSD USDJPY --days 365 --payout 0.80 --expiry-bars 1
 ```
 
-These models are tagged `DUKASCOPY_BID — NOT POCKET OPTION OTC` and must never be presented as OTC-trained.
+## Research protocol
 
-## Engine design
+1. Audit candle timestamps, closed-candle handling, data gaps, and causal feature construction.
+2. Define the execution convention explicitly: enter at the next candle open; settle at the expiry candle close; document ties and invalid bars.
+3. Keep the newest month locked. Use chronological walk-forward validation on earlier data.
+4. Compare against a simple baseline and a frequency-matched random directional baseline.
+5. Add one sourced candidate feature or filter at a time. Retain only if it beats the current baseline in at least three distinct periods.
+6. Test WAIT filters, parameter sensitivity, and delayed entry.
+7. Report trade count, accuracy, Wilson 95% interval, payout break-even, net stake-unit expectancy, and longest losing streak.
+8. Log every paper signal before its outcome is known. Never promote automatically.
 
-- BUY / SELL / WAIT three-class probabilities.
-- Logistic regression, ExtraTrees and histogram gradient boosting ensemble.
-- Calibration on a dedicated chronological segment.
-- Purged train / calibration / selection / untouched forward-test partitions.
-- Payout-aware thresholds and confidence intervals.
-- Features include EMA/RSI/ATR/breakouts and independently implemented MACD, CCI, Awesome Oscillator and Parabolic SAR candidates.
-- Learning journal, drift monitoring and gated model promotion are separate from live prediction.
+## Model design
 
-All results are feed-specific. No model can promise 99% accuracy or guaranteed profits. The final test period is never used to tune thresholds or select models.
+The current research prototype contains logistic regression, ExtraTrees and histogram gradient boosting candidates; EMA/RSI/ATR/price-action features; and separate chronological partitions. Static review has identified defects that must be fixed before any backtest is trusted. See the repository `PROGRESS.md`.
+
+All results are feed-specific. No model can promise 100% accuracy or guaranteed profits.
