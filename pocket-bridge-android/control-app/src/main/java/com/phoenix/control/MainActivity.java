@@ -100,7 +100,7 @@ public final class MainActivity extends Activity {
     LinearLayout bot=panel();add(bot,label("TELEGRAM DELIVERY",14,Color.WHITE,true));
     telegramSwitch=label("Checking delivery setting…",13,GOLD,true);add(bot,telegramSwitch);
     TextView toggle=pill("TOGGLE TELEGRAM DELIVERY",GOLD);add(bot,toggle);toggle.setOnClickListener(v->setTelegram(!telegramEnabled));content.addView(bot);
-    TextView hist=pill("OPEN PREDICTION HISTORY  →");add(content,hist);hist.setOnClickListener(v->showPage(1));
+    TextView hist=pill("OPEN PREDICTION HISTORY  →",BLUE);add(content,hist);hist.setOnClickListener(v->showPage(1));
   }
   private LinearLayout mini(String title,String value,int color){
     LinearLayout p=panel(); TextView h=label(title,10,MUTED,true);add(p,h);TextView v=label(value,16,color,true);add(p,v);return p;
@@ -113,8 +113,8 @@ public final class MainActivity extends Activity {
   }
   private void settings(){
     LinearLayout p=panel();add(p,label("SECURITY & CONNECTION",15,Color.WHITE,true));
-    add(p,label("Backend: "+API,11,MUTED,false));TextView key=pill("CHANGE ACCESS KEY");add(p,key);key.setOnClickListener(v->promptToken());
-    TextView refresh=pill("REFRESH LIVE STATUS");add(p,refresh);refresh.setOnClickListener(v->refreshLive());
+    add(p,label("Backend: "+API,11,MUTED,false));TextView key=pill("CHANGE ACCESS KEY",GOLD);add(p,key);key.setOnClickListener(v->promptToken());
+    TextView refresh=pill("REFRESH LIVE STATUS",GREEN);add(p,refresh);refresh.setOnClickListener(v->refreshLive());
     add(p,label("This app observes the Prediction Brain. It does not start, stop, or modify brain training.",12,MUTED,false));content.addView(p);
   }
 
