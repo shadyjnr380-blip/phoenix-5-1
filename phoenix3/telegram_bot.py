@@ -86,7 +86,7 @@ class PhoenixTelegramBot:
             return False
         response = await client.post(
             f"{self.canonical_api}/api/telegram/heartbeat",
-            headers={"Authorization": f"Bearer {self.canonical_token}"},
+            headers={"X-Phoenix-Telegram-Key": self.canonical_token},
             json={"bot_username": bot_username},
             timeout=8.0,
         )
