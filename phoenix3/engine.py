@@ -1103,21 +1103,25 @@ def _validated_side_metrics(returns, y, probabilities, decisions, side_code, pay
     mask = decisions == int(side_code)
     if not mask.any():
         return {"validated": False, "signals": 0, "wins": 0, "losses": 0, "ties": 0,
-                "validated_win_rate_pct": None, "wilson_95_pct_excluding_ties": [0.0, 0.0],
-                "expectancy_per_stake": 0.0}
+                "validated_win_rate_pct": None, "observed_win_rate_pct": None,
+                "wilson_95_pct_excluding_ties": [None, None],
+                "expectancy_per_stake": None}
     metrics = _metrics(np.asarray(returns)[mask], np.asarray(y)[mask],
                        np.asarray(probabilities)[mask], decisions[mask], payout)
     lower = float(metrics["accuracy_wilson_95_pct_excluding_ties"][0])
     decided = int(metrics["wins"] + metrics["losses"])
-    rate = float(metrics["accuracy_pct_excluding_ties"])
-    validated = bool(metrics["signals"] >= 30 and decided >= 30
-                      and lower > 50.0 and float(metrics["expectancy_per_stake"]) > 0.0)
+    rate = metrics["accuracy_pct_excluding_ties"]
+    validated = bool(metrics["signals"] >= 30 and decided >= 30 and rate is not None
+                      and rate >= 60.0 and lower > 50.0
+                      and metrics["expectancy_per_stake"] is not None
+                      and float(metrics["expectancy_per_stake"]) > 0.0)
     return {"validated": validated, "signals": int(metrics["signals"]),
             "wins": int(metrics["wins"]), "losses": int(metrics["losses"]),
             "ties": int(metrics["ties"]),
-            "validated_win_rate_pct": rate if validated else None,
-            "wilson_95_pct_excluding_ties": [float(x) for x in metrics["accuracy_wilson_95_pct_excluding_ties"]],
-            "expectancy_per_stake": float(metrics["expectancy_per_stake"])}
+            "validated_win_rate_pct": float(rate) if validated else None,
+            "observed_win_rate_pct": float(rate) if rate is not None else None,
+            "wilson_95_pct_excluding_ties": [None if x is None else float(x) for x in metrics["accuracy_wilson_95_pct_excluding_ties"]],
+            "expectancy_per_stake": None if metrics["expectancy_per_stake"] is None else float(metrics["expectancy_per_stake"])}
 
 
 def _decision_wait_reasons(direction, confidence, calibration, threshold_spec,
