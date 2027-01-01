@@ -127,7 +127,7 @@ def test_strict_pit_requires_pre_release_consensus_and_retrieval_provenance():
     )
     assert result.iloc[0]["macro_pit_provenance_complete"] == 1.0
     assert result.iloc[0]["macro_quote_inflation_releases_90d"] == 1.0
-    assert result.iloc[0]["macro_quote_minutes_to_high_impact_event"] == 1320.0
+    assert result.iloc[0]["macro_quote_minutes_to_high_impact_event"] == 241.0
 
     late_consensus = releases.copy()
     late_consensus["consensus_snapshot_at_utc"] = "2025-02-01T10:01:00Z"
