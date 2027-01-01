@@ -1,4 +1,4 @@
-name: ENGINE 3.0 PRO Android APK
+name: PHOENIX 3.0 PRO Android APK
 
 on:
   push:
@@ -10,7 +10,7 @@ on:
       - 'control_api.py'
       - 'requirements.txt'
       - 'start.sh'
-      - '.github/workflows/engine30pro-android.yml'
+      - '.github/workflows/phoenix30pro-android.yml'
   workflow_dispatch:
 
 permissions:
