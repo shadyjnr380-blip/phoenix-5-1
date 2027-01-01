@@ -144,7 +144,7 @@ def compare_macro_ablation(technical: pd.DataFrame, macro: pd.DataFrame,
                 StandardScaler(),
                 LogisticRegression(
                     max_iter=1500, class_weight="balanced",
-                    random_state=41, multi_class="auto"
+                    random_state=41
                 ),
             )
             model.fit(x.iloc[train_idx], yy[train_idx])
