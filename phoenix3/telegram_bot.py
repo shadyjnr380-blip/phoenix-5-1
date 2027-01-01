@@ -243,8 +243,10 @@ class PhoenixTelegramBot:
             expiry_time = datetime.fromisoformat(expiry_text)
             m1 = self.collector.load_m1(pair)
             expiry_bar_start = entry_time + timedelta(minutes=14)
-            required = [entry_time + timedelta(minutes=i) for i in range(15)]
-            if not all(ts in m1.index for ts in required):
+            # Only the two prices defining the 15-minute outcome are required.
+            # A missing intermediate M1 candle must not leave an otherwise
+            # scoreable forecast pending forever.
+            if entry_time not in m1.index or expiry_bar_start not in m1.index:
                 continue
             entry_price = float(m1.loc[entry_time]["open"])
             exit_price = float(m1.loc[expiry_bar_start]["close"])
@@ -408,17 +410,23 @@ class PhoenixTelegramBot:
                     if owner:
                         await self.settle_due_forecasts(client, owner)
                         results = self.predictions()
-                        if results:
-                            best = self.best_prediction(results)
-                            latest = best["close_time"]
+                        # Track and deliver each pair independently. A single
+                        # global candle key previously allowed the first pair
+                        # to suppress the other pair's forecast.
+                        for prediction in results:
+                            pair = prediction["pair"]
+                            latest = prediction["close_time"]
                             candle_key = latest.isoformat()
-                            if candle_key != last_sent:
-                                message = self.format_signal(results, scheduled=True)
-                                if message:
-                                    await self.send(client, owner, message)
-                                    self.record_forecast(best)
-                                    last_sent = candle_key
-                                    self.set_state("last_signal_candle", candle_key)
+                            state_key = f"last_signal_candle:{pair}"
+                            if candle_key == self.state(state_key):
+                                continue
+                            message = self.format_signal([prediction], scheduled=True)
+                            if not message:
+                                continue
+                            self.record_forecast(prediction)
+                            await self.send(client, owner, message)
+                            self.set_state(state_key, candle_key)
+                        
                 except Exception as exc:
                     # Do not log request URLs: they contain the bot token.
                     log.warning("Telegram polling/send attempt failed (%s)", type(exc).__name__)
