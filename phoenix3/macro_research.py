@@ -186,6 +186,7 @@ def compare_macro_ablation(technical: pd.DataFrame, macro: pd.DataFrame,
             fold_reports.append({
                 "fold": k,
                 "train_rows": int(len(train_idx)),
+                "train_end": str(idx[train_idx[-1]]),
                 "test_start": str(idx[test_idx[0]]),
                 "test_end": str(idx[test_idx[-1]]),
                 **_metrics(yy[test_idx], aligned),
