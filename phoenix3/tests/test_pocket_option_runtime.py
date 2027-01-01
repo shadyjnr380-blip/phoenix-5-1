@@ -96,15 +96,28 @@ def test_candidate_promotion_requires_real_locked_test_evidence():
     assert runtime._candidate_passes(report) is False
 
 
-def test_signal_loop_refuses_to_start_without_otc_champion(tmp_path, monkeypatch):
+def test_master_switch_can_start_signal_worker_while_waiting_for_otc_champion(tmp_path, monkeypatch):
     make_db(tmp_path, monkeypatch)
     monkeypatch.setattr(runtime, "MODEL_DIR", tmp_path / "no-model")
-    try:
-        runtime.start_signal_loop()
-    except RuntimeError as exc:
-        assert "No validated Pocket Option OTC champion" in str(exc)
-    else:
-        raise AssertionError("Signal worker must not start without an OTC-only champion")
+    started = []
+
+    class FakeThread:
+        def __init__(self, target, name, daemon):
+            self.target = target
+            self.name = name
+            self.daemon = daemon
+        def is_alive(self):
+            return False
+        def start(self):
+            started.append(self.name)
+
+    monkeypatch.setattr(runtime.threading, "Thread", FakeThread)
+    result = runtime.start_signal_loop()
+    assert result["status"] == "RUNNING"
+    assert started == ["phoenix-otc-signals"]
+    assert runtime._state_get("signals_enabled") == "1"
+    runtime.stop_signal_loop()
+    assert runtime._state_get("signals_enabled") == "0"
 
 
 
