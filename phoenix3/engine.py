@@ -653,13 +653,11 @@ def _flex_policy(selection_probs, min_confidence=0.40, target_side_coverage=0.35
 
 
 def _ensemble_vote_directions(member_probabilities, ensemble_probabilities):
-    """Match live forced BUY/SELL logic exactly for every backtest row.
+    """Choose direction from the weighted ensemble probabilities.
 
-    Each active (positive-weight) ensemble member casts BUY when p_buy >=
-    p_sell, otherwise SELL. A majority decides; an exact vote tie falls back
-    to the weighted ensemble's p_buy versus p_sell comparison, matching
-    predict_latest(). This keeps historical directional accuracy aligned with
-    the direction PHOENIX actually emits.
+    Member-level majority voting gives every model equal influence even when
+    the training tournament assigned unequal weights. The weighted ensemble is
+    the calibrated aggregate used for confidence and must also determine side.
     """
     ensemble = np.asarray(ensemble_probabilities, dtype=float)
     if ensemble.ndim != 2 or ensemble.shape[1] != 3:
@@ -670,40 +668,43 @@ def _ensemble_vote_directions(member_probabilities, ensemble_probabilities):
         raise ValueError("ensemble probability rows must have positive sums")
     if not isinstance(member_probabilities, dict) or not member_probabilities:
         raise ValueError("at least one active ensemble member is required")
-    votes = np.zeros(len(ensemble), dtype=int)
     for name, raw in member_probabilities.items():
         p = np.asarray(raw, dtype=float)
         if p.shape != ensemble.shape or not np.isfinite(p).all() or (p < 0).any():
             raise ValueError(f"member {name} probabilities must be finite and aligned")
         if not np.isfinite(p.sum(axis=1)).all() or (p.sum(axis=1) <= 0).any():
             raise ValueError(f"member {name} probability rows must have positive sums")
-        votes += np.where(p[:, 2] >= p[:, 0], 1, -1)
-    fallback = np.where(ensemble[:, 2] >= ensemble[:, 0], 1, -1)
-    return np.where(votes > 0, 1, np.where(votes < 0, -1, fallback))
+    return np.where(ensemble[:, 2] >= ensemble[:, 0], 1, -1)
 
 
 def _regime_ensemble_vote_directions(member_probabilities, regimes, weights_by_regime, ensemble_probabilities):
-    """Apply the live majority-vote rule using the active experts in each regime."""
+    """Choose direction from the regime-weighted ensemble, not equal member votes."""
     ensemble = np.asarray(ensemble_probabilities, dtype=float)
     regime_values = np.asarray(regimes)
     if ensemble.ndim != 2 or ensemble.shape[1] != 3 or regime_values.shape != (len(ensemble),):
         raise ValueError("Regime vote inputs must be aligned N x 3 probabilities and N regimes")
+    if not np.isfinite(ensemble).all() or (ensemble < 0).any():
+        raise ValueError("Ensemble probabilities must be finite and non-negative")
+    if (ensemble.sum(axis=1) <= 0).any():
+        raise ValueError("Ensemble probability rows must have positive sums")
     if not isinstance(member_probabilities, dict) or not member_probabilities:
         raise ValueError("Regime vote requires model probability matrices")
     names = list(member_probabilities)
     arrays = {name: np.asarray(value, dtype=float) for name, value in member_probabilities.items()}
-    if any(value.shape != ensemble.shape or not np.isfinite(value).all() for value in arrays.values()):
+    if any(value.shape != ensemble.shape or not np.isfinite(value).all()
+           or (value < 0).any() or (value.sum(axis=1) <= 0).any()
+           for value in arrays.values()):
         raise ValueError("Regime vote member probabilities must be finite and aligned")
-    output = np.empty(len(ensemble), dtype=int)
-    for i, regime in enumerate(regime_values):
+    if not isinstance(weights_by_regime, dict) or "__GLOBAL__" not in weights_by_regime:
+        raise KeyError("__GLOBAL__")
+    for regime in regime_values:
         mapping = weights_by_regime.get(str(regime), weights_by_regime["__GLOBAL__"])
-        active = [name for name in names if float(mapping.get(name, 0.0)) > 0]
-        if not active:
-            raise ValueError("Every regime must retain at least one active model")
-        votes = sum(1 if arrays[name][i, 2] >= arrays[name][i, 0] else -1 for name in active)
-        output[i] = 1 if votes > 0 else (-1 if votes < 0 else
-            (1 if ensemble[i, 2] >= ensemble[i, 0] else -1))
-    return output
+        if not isinstance(mapping, dict):
+            raise ValueError("Every regime must have a model-weight mapping")
+        active_weight = sum(float(mapping.get(name, 0.0)) for name in names)
+        if not np.isfinite(active_weight) or active_weight <= 0:
+            raise ValueError("Every regime must retain positive active model weight")
+    return np.where(ensemble[:, 2] >= ensemble[:, 0], 1, -1)
 
 
 def _flex_decision(probabilities, policy):
@@ -1414,7 +1415,7 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
             "SELL": _directional_side_accuracy(returns[te], forced_direction_codes, -1),
             "BUY": _directional_side_accuracy(returns[te], forced_direction_codes, 1),
         },
-        "forced_direction_policy": "Active ensemble-member majority vote; exact vote ties use weighted ensemble p_buy versus p_sell; confidence is separate.",
+        "forced_direction_policy": "Weighted regime ensemble p_buy versus p_sell; member vote share is diagnostic only; confidence is separate.",
         "forced_direction_active_members_by_regime": {
             str(regime): sorted(name for name, weight in mapping.items() if float(weight) > 0)
             for regime, mapping in regime_weights_by_regime.items()
@@ -1607,17 +1608,22 @@ def predict_latest(pair: str, candles: pd.DataFrame, model_dir="models_phoenix3"
     active_members = {name: cp for name, cp in calibrated_members.items()
                       if float(effective_weights.get(name, 0.0)) > 0}
     flex_decision = _flex_decision(p, report.get("flex_policy"))
-    # These are ensemble-member votes, not the separate research specialist families.
+    # The weighted/regime-weighted ensemble is the single source of truth
+    # for direction. Equal member voting would silently discard learned weights.
     ensemble_member_votes = {
         name: ("BUY" if cp[2] >= cp[0] else "SELL")
         for name, cp in active_members.items()
     }
-    buy_votes = sum(v == "BUY" for v in ensemble_member_votes.values())
-    sell_votes = sum(v == "SELL" for v in ensemble_member_votes.values())
-    if buy_votes == sell_votes:
-        directional_forecast = "BUY" if p[2] >= p[0] else "SELL"
-    else:
-        directional_forecast = "BUY" if buy_votes > sell_votes else "SELL"
+    directional_forecast = "BUY" if p[2] >= p[0] else "SELL"
+    total_active_weight = sum(float(effective_weights.get(name, 0.0))
+                              for name in active_members)
+    if total_active_weight <= 0:
+        raise ValueError("Active ensemble members have no positive effective weight")
+    directional_support_weight = sum(
+        float(effective_weights.get(name, 0.0))
+        for name, vote in ensemble_member_votes.items()
+        if vote == directional_forecast
+    )
     directional_mass = float(p[0] + p[2])
     directional_code = 1 if directional_forecast == "BUY" else -1
     raw_directional_score = float(_directional_score(
@@ -1627,8 +1633,7 @@ def predict_latest(pair: str, candles: pd.DataFrame, model_dir="models_phoenix3"
     directional_confidence = float(_apply_directional_confidence_calibrator(
         np.asarray([raw_directional_score]), confidence_calibration
     )[0])
-    consensus_count = max(buy_votes, sell_votes)
-    consensus_pct = float(100 * consensus_count / max(1, len(ensemble_member_votes)))
+    consensus_pct = float(100 * directional_support_weight / total_active_weight)
     decision = "WAIT"
     spec = report.get("thresholds", {}).get(directional_forecast)
     if (confidence_calibration.get("enabled") and spec
