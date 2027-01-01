@@ -59,7 +59,7 @@ def test_validation_rejects_sub_60_percent_even_when_payout_expectancy_is_positi
     )
     assert result["observed_win_rate_pct"] == 58.0
     assert result["validated"] is False
-    assert result["validated_win_rate_pct"] == 58.0
+    assert result["validated_win_rate_pct"] is None
 
 
 def test_wait_reason_diagnostics_separate_consensus_from_confidence_gates():
