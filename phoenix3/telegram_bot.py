@@ -158,11 +158,11 @@ class PhoenixTelegramBot:
             return ""
         if not scheduled and now > entry + timedelta(seconds=45):
             return (
-                "PHOENIX 3.0 PRO • LAST FORECAST (EXPIRED)\\n"
-                "PAIR: EUR/USD OTC\\n"
-                f"DIRECTION: {best.get('directional_forecast', 'NO SIGNAL')}\\n"
-                f"Original entry: {entry.strftime('%H:%M:%S UTC')} — MISSED\\n"
-                f"15-minute expiry: {expiry.strftime('%H:%M:%S UTC')}\\n"
+                "PHOENIX 3.0 PRO • LAST FORECAST (EXPIRED)\n"
+                "PAIR: EUR/USD OTC\n"
+                f"DIRECTION: {best.get('directional_forecast', 'NO SIGNAL')}\n"
+                f"Original entry: {entry.strftime('%H:%M:%S UTC')} — MISSED\n"
+                f"15-minute expiry: {expiry.strftime('%H:%M:%S UTC')}\n"
                 "No current entry is available from this forecast. Wait for the next completed M15 candle."
             )
         signal = str(best.get("directional_forecast", "NO SIGNAL")).upper()
