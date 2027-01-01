@@ -45,7 +45,7 @@ def test_telegram_reads_only_canonical_otc_journal(tmp_path):
     assert items[0]["directional_forecast"] == "BUY"
     assert called["url"] == "https://canonical.example/api/predictions"
     assert called["headers"] == {"X-Phoenix-Telegram-Key": "test-canonical-token"}
-    assert called["timeout"] == 20.0
+    assert called["timeout"] == 30.0
 
 
 def test_missing_canonical_configuration_fails_closed(tmp_path):
