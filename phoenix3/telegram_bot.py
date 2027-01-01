@@ -103,6 +103,23 @@ class PhoenixTelegramBot:
         if not payload.get("ok"):
             raise RuntimeError(f"Telegram sendMessage rejected error_code={payload.get('error_code')}")
 
+    async def notifications_enabled(self, client):
+        """Fail closed: prediction delivery requires the canonical control setting to be ON."""
+        if not self.canonical_api or not self.canonical_token:
+            return False
+        try:
+            response = await client.get(
+                f"{self.canonical_api}/api/telegram/notifications",
+                headers={"X-Phoenix-Telegram-Key": self.canonical_token},
+                timeout=8.0,
+            )
+            response.raise_for_status()
+            payload = response.json()
+            return payload.get("ok") is True and payload.get("predictions_enabled") is True
+        except Exception as exc:
+            log.warning("Telegram notification setting unavailable; prediction delivery paused (%s)", type(exc).__name__)
+            return False
+
     async def predictions(self, client):
         """Read only canonical journal records; never infer inside the Telegram process."""
         if not self.canonical_api or not self.canonical_token:
@@ -337,10 +354,11 @@ class PhoenixTelegramBot:
                         except Exception as heartbeat_exc:
                             log.warning("Canonical Telegram heartbeat retry failed: %s", _safe_telegram_error(heartbeat_exc))
                     owner = self.state("owner_chat_id")
+                    notifications_on = await self.notifications_enabled(client)
                     results = await self.predictions(client)
                     if results:
                         last_status_notice = None
-                        if owner:
+                        if owner and notifications_on:
                             best = self.best_prediction(results)
                             latest = best["close_time"]
                             candle_key = str(best.get("prediction_id") or latest.isoformat())
