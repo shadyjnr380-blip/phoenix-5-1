@@ -84,3 +84,17 @@ def test_calibration_reports_directional_confidence_separately_from_top_class():
     assert result["directional_ece"] == pytest.approx(1 - (.8 / .9))
     assert sum(row["count"] for row in result["directional_reliability_bins"]) == 2
     assert result["mean_directional_probability_mass"] == pytest.approx((.9 + .9 + .2) / 3)
+
+
+def test_integrity_ignores_old_weekend_gap_but_blocks_stale_latest_candle():
+    base = pd.Timestamp("2027-01-01T00:00:00Z")
+    idx = list(pd.date_range(base, periods=6, freq="15min"))
+    reopen = idx[-1] + pd.Timedelta(days=2)
+    idx.extend(pd.date_range(reopen, periods=4, freq="15min"))
+    frame = pd.DataFrame({"open":1.0,"high":1.0,"low":1.0,"close":1.0},
+                         index=pd.DatetimeIndex(idx))
+    fresh = data_integrity_report(frame, now=idx[-1] + pd.Timedelta(minutes=10))
+    assert fresh["healthy"]
+    stale = data_integrity_report(frame, now=idx[-1] + pd.Timedelta(minutes=31))
+    assert not stale["healthy"]
+    assert "STALE_LATEST_CANDLE" in {flag["code"] for flag in stale["flags"]}
