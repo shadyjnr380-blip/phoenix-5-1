@@ -3,6 +3,13 @@ name: PHOENIX 3 two-pair research, evaluation and deployment packaging
 # Legacy Dukascopy-only research. Kept manual so it cannot run or package
 # a mismatched feed automatically while PHOENIX 3 uses the iTick pipeline.
 on:
+  push:
+    branches: [phoenix-3-research]
+    paths:
+      - "phoenix3/engine.py"
+      - "phoenix3/features.py"
+      - "phoenix3/requirements.txt"
+      - ".github/workflows/phoenix3-train.yml"
   workflow_dispatch:
     inputs:
       days:
