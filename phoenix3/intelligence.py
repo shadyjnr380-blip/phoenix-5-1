@@ -116,6 +116,8 @@ def data_integrity_report(candles, *, expected_seconds=900, max_gap_multiple=1.5
         flags.append({"code": "MISSING_OHLC_COLUMNS", "details": missing})
         return {"healthy": False, "rows": len(candles), "flags": flags}
     idx = candles.index
+    if candles.empty:
+        flags.append({"code": "M15_EMPTY_DATA"})
     if not isinstance(idx, pd.DatetimeIndex) or idx.tz is None:
         flags.append({"code": "TIMEZONE_MISSING"})
     else:
@@ -163,6 +165,8 @@ def data_integrity_report(candles, *, expected_seconds=900, max_gap_multiple=1.5
         missing_m1 = [c for c in m1_required if c not in execution_m1.columns]
         if missing_m1:
             flags.append({"code": "M1_MISSING_OHLC_COLUMNS", "details": missing_m1})
+        elif execution_m1.empty:
+            flags.append({"code": "M1_EMPTY_DATA"})
         else:
             m1_idx = execution_m1.index
             if not isinstance(m1_idx, pd.DatetimeIndex) or m1_idx.tz is None:
