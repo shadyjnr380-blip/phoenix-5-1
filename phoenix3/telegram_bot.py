@@ -445,6 +445,42 @@ class PhoenixTelegramBot:
                     (datetime.now(timezone.utc).isoformat(), candle, pair),
                 )
 
+
+    def condition_diagnostics_text(self):
+        """Show verified win/loss patterns by regime, side and confidence band."""
+        predictions = self.predictions()
+        if not predictions:
+            return ("PHOENIX 3 • CONDITION DIAGNOSTICS\\n"
+                    "No current model context is available. No condition-level claims made.")
+        lines = ["PHOENIX 3 • VERIFIED CONDITION DIAGNOSTICS"]
+        any_rows = False
+        for prediction in predictions:
+            pair = prediction["pair"]
+            report = self.learning.condition_performance(
+                pair, prediction["model_version"], min_decisive=30
+            )
+            lines.append(f"{pair} — {report['verified_forecasts']} verified outcomes")
+            if not report["conditions"]:
+                lines.append("No condition-level outcomes recorded yet.")
+                continue
+            any_rows = True
+            for row in report["conditions"][:6]:
+                rate = row["win_rate_pct_excluding_ties"]
+                rate_text = f"{rate:.1f}%" if rate is not None else "n/a"
+                interval = row["wilson_95_pct_excluding_ties"]
+                ci_text = (f"95% Wilson {interval[0]:.1f}–{interval[1]:.1f}%"
+                           if interval else "95% Wilson n/a")
+                lines.append(
+                    f"{row['regime']} / {row['side']} / {row['confidence_band']}: "
+                    f"{row['wins']}W-{row['losses']}L-{row['ties']}T; "
+                    f"{rate_text}; n={row['decisive_signals']} decisive; "
+                    f"{row['evidence']} ({ci_text})"
+                )
+        if not any_rows:
+            lines.append("No verified condition samples yet. Continue paper observation.")
+        lines.append("Only verified outcomes are counted; small samples are labelled insufficient.")
+        return "\\n".join(lines)
+
     def availability_status_text(self):
         """Explain why no forecast is visible yet; never disguise missing inputs."""
         details = []
@@ -548,13 +584,15 @@ class PhoenixTelegramBot:
             await self.send(client, chat_id, "PHOENIX 3 is active. Checking market data and models now.")
             await self.send(client, chat_id, self.availability_status_text())
         elif command == "/help":
-            await self.send(client, chat_id, "Commands: /start — activate/check service; /status — feed and model status; /last — latest forecast; /results — settled paper outcomes. PHOENIX 3 scans automatically after activation and sends BUY/SELL forecasts when valid data is ready.")
+            await self.send(client, chat_id, "Commands: /start — activate/check service; /status — feed and model status; /last — latest forecast; /results — settled paper outcomes; /diagnostics — verified win/loss patterns by market condition. PHOENIX 3 scans automatically after activation and sends BUY/SELL forecasts when valid data is ready.")
         elif command == "/status":
             await self.send(client, chat_id, self.status_text())
         elif command == "/last":
             await self.send(client, chat_id, self.format_signal(self.predictions()))
         elif command == "/results":
             await self.send(client, chat_id, self.results_text())
+        elif command == "/diagnostics":
+            await self.send(client, chat_id, self.condition_diagnostics_text())
         else:
             await self.send(client, chat_id, "Unknown command. Send /help.")
 
