@@ -1,5 +1,7 @@
 name: PHOENIX 3 research checks
 on:
+  push:
+    branches: [phoenix-3-0-pro]
   pull_request:
 jobs:
   test:
