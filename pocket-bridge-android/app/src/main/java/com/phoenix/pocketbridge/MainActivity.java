@@ -441,7 +441,11 @@ public class MainActivity extends Activity {
                 for (int i=0; i<a.length() && i<5; i++) b.append(i==0?":":",").append(shapeOf(a.opt(i),depth+1));
                 return b.toString();
             }
-            if (node instanceof String) return "string:" + ((String)node).substring(0, Math.min(48, ((String)node).length()));
+            if (node instanceof String) {
+                String value = (String) node;
+                if (value.matches("(?i)EURUSD(_otc|-OTC)?")) return "asset:" + value;
+                return "string_length:" + value.length();
+            }
             if (node instanceof Number) return "number";
             if (node instanceof Boolean) return "boolean";
             return node.getClass().getSimpleName();
