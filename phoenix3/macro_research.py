@@ -161,10 +161,14 @@ def compare_macro_ablation(technical: pd.DataFrame, macro: pd.DataFrame,
             raise ValueError(f"{name} contains an entirely missing feature")
         fold_reports = []
         for k in range(1, len(blocks)):
-            train_idx = np.concatenate(blocks[:k])
             test_idx = blocks[k]
+            # PHOENIX labels settle 16 minutes after the signal close. Purge
+            # two M15 observations at the train/test boundary to prevent
+            # overlapping label horizons from leaking across folds.
+            train_idx = np.concatenate(blocks[:k])
+            train_idx = train_idx[train_idx < int(test_idx[0]) - 2]
             if len(train_idx) < min_train_rows:
-                raise ValueError("fold has too few training rows")
+                raise ValueError("fold has too few training rows after two-bar label purge")
             model = make_pipeline(
                 SimpleImputer(strategy="median", add_indicator=True),
                 StandardScaler(),
@@ -201,6 +205,7 @@ def compare_macro_ablation(technical: pd.DataFrame, macro: pd.DataFrame,
         "method": "expanding_window_matched_folds_logistic_baseline",
         "fold_count": folds,
         "min_train_rows": min_train_rows,
+        "purge_bars": 2,
         "locked_test": False,
         "model_promotion_allowed": False,
         "comparisons": results,
