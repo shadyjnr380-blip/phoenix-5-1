@@ -621,7 +621,10 @@ def get_telegram_notifications(_: None = Depends(require_read_access)):
         row = con.execute(
             "SELECT predictions_enabled,updated_at FROM telegram_delivery_settings WHERE id=1"
         ).fetchone()
-    return {"ok": True, "predictions_enabled": bool(row["predictions_enabled"]) if row else False,
+    enabled = bool(row["predictions_enabled"]) if row else False
+    signal_status_adapter = _adapter("phoenix3.pocket_option_runtime:signal_status")
+    signals = signal_status_adapter() if signal_status_adapter else {"status": "UNAVAILABLE", "detail": "Prediction runtime unavailable."}
+    return {"ok": True, "predictions_enabled": enabled, "signals": signals,
             "updated_at": row["updated_at"] if row else None}
 
 
@@ -630,15 +633,41 @@ async def set_telegram_notifications(request: Request, _: None = Depends(require
     try:
         payload = await request.json()
     except Exception:
-        raise HTTPException(status_code=400, detail="Notification setting must be valid JSON.")
+        raise HTTPException(status_code=400, detail="Prediction switch setting must be valid JSON.")
     if not isinstance(payload, dict) or not isinstance(payload.get("enabled"), bool):
         raise HTTPException(status_code=422, detail="A boolean enabled value is required.")
+    enabled = payload["enabled"]
+    # This is the master prediction switch: it controls the canonical brain
+    # worker and, through the same persisted flag, Telegram prediction delivery.
+    signal_start = _adapter("phoenix3.pocket_option_runtime:start_signal_loop")
+    signal_stop = _adapter("phoenix3.pocket_option_runtime:stop_signal_loop")
+    if enabled:
+        if signal_start is None:
+            raise HTTPException(status_code=503, detail="Prediction runtime is unavailable; switch was not enabled.")
+        try:
+            signal_start()
+        except Exception as exc:
+            raise HTTPException(status_code=503, detail=f"Prediction worker could not start: {type(exc).__name__}.")
+    else:
+        if signal_stop is None:
+            raise HTTPException(status_code=503, detail="Prediction runtime is unavailable; switch was not disabled.")
+        try:
+            signal_stop()
+        except Exception as exc:
+            raise HTTPException(status_code=503, detail=f"Prediction worker could not stop: {type(exc).__name__}.")
     with _db() as con:
         con.execute("""INSERT INTO telegram_delivery_settings(id,predictions_enabled,updated_at)
             VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET
             predictions_enabled=excluded.predictions_enabled,updated_at=excluded.updated_at""",
-            (1 if payload["enabled"] else 0, _utc()))
-    return {"ok": True, "predictions_enabled": payload["enabled"]}
+            (1 if enabled else 0, _utc()))
+    signal_status_adapter = _adapter("phoenix3.pocket_option_runtime:signal_status")
+    signals = signal_status_adapter() if signal_status_adapter else {"status": "UNAVAILABLE", "detail": "Prediction runtime unavailable."}
+    with _lock:
+        _state["activity"] = ("Master prediction switch turned ON; brain worker activated." if enabled
+                              else "Master prediction switch turned OFF; brain worker stopping.")
+    return {"ok": True, "predictions_enabled": enabled, "signals": signals,
+            "message": ("Brain prediction worker activated; waiting for verified OTC data/model if needed."
+                        if enabled else "Brain prediction worker stopped; Telegram prediction delivery disabled.")}
 
 
 @app.post("/api/telegram/verify")
