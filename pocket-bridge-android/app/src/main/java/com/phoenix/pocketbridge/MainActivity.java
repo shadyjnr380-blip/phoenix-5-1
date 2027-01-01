@@ -227,7 +227,7 @@ public class MainActivity extends Activity {
         try {
             JSONObject diagnostic = new JSONObject(health.toString());
             diagnostic.put("symbol", "EURUSD_otc");
-            diagnostic.put("diagnosticDetail", "Local bridge state; latest=" + store.latest().optJSONObject("latest"));
+            diagnostic.put("diagnosticDetail", "frames=" + health.optInt("textFrameCount") + "/" + health.optInt("binaryFrameCount") + "; parser=" + health.optString("lastParserEvent", "none"));
             HttpURLConnection diag = (HttpURLConnection) new URL(CLOUD_API + "/api/feed/diagnostic").openConnection();
             diag.setRequestMethod("POST");
             diag.setConnectTimeout(5000);
@@ -362,7 +362,7 @@ public class MainActivity extends Activity {
         private boolean websocketSeen, websocketConnected, authenticated, hookSupported, hookInstalled;
         private int streamEventCount, textFrameCount, binaryFrameCount;
         private JSONObject latest;
-        private String pendingBinaryEvent = "";
+        private String pendingBinaryEvent = "";\n        private String lastParserEvent = "none";
 
         private JSONObject one(String key, Object value) {
             JSONObject j = new JSONObject();
@@ -420,73 +420,82 @@ public class MainActivity extends Activity {
         synchronized void acceptText(String frame) {
             lastFrameAt = System.currentTimeMillis(); textFrameCount++;
             if (frame == null || frame.length() > 250000) return;
-            if (frame.startsWith("45")) {
-                int jsonStart = frame.indexOf('[');
-                if (jsonStart >= 0) {
-                    try {
-                        JSONArray packet = new JSONArray(frame.substring(jsonStart));
-                        pendingBinaryEvent = packet.optString(0, "");
-                        addMeta("binary_header", pendingBinaryEvent);
-                    } catch (Exception ignored) { pendingBinaryEvent = ""; }
-                }
-                return;
-            }
-            if (!frame.startsWith("42")) return;
             try {
-                JSONArray packet = new JSONArray(frame.substring(2));
-                String event = packet.optString(0, "");
-                if ("successauth".equals(event)) {
-                    authenticated = true; add("auth_confirmed", new JSONObject());
-                } else if ("updateStream".equals(event)) {
-                    streamEventCount++;
-                    latest = one("event", event);
-                    latest.put("packet", packet);
-                    add("updateStream", one("event", event));
-                } else if ("updateHistoryNewFast".equals(event)) {
-                    addHistory(packet.optJSONObject(1));
-                } else if ("updateAssets".equals(event)) {
-                    add("asset_catalogue_seen", new JSONObject());
+                SocketIoEventParser.Packet packet = SocketIoEventParser.parse(frame);
+                if (packet == null) return;
+                lastParserEvent = packet.event.isEmpty() ? "unnamed" : packet.event;
+                if (packet.type == 5) {
+                    if (packet.attachments != 1) {
+                        pendingBinaryEvent = "";
+                        addMeta("binary_attachment_count_unsupported", String.valueOf(packet.attachments));
+                        return;
+                    }
+                    pendingBinaryEvent = packet.event;
+                    addMeta("binary_header_seen", packet.event);
+                    return;
                 }
-            } catch (Exception ignored) {}
+                if ("successauth".equals(packet.event)) {
+                    authenticated = true;
+                    add("auth_confirmed", new JSONObject());
+                } else if ("updateStream".equals(packet.event)) {
+                    streamEventCount++;
+                    latest = one("event", packet.event);
+                    add("updateStream", one("event", packet.event));
+                } else if ("updateHistoryNewFast".equals(packet.event)) {
+                    addHistory(packet.data.optJSONObject(1));
+                } else if ("updateAssets".equals(packet.event)) {
+                    add("asset_catalogue_seen", new JSONObject());
+                } else if (!packet.event.isEmpty()) {
+                    addMeta("socket_event_seen", packet.event);
+                }
+            } catch (Exception parseError) {
+                lastParserEvent = "malformed_socketio_packet";
+                addMeta("socket_parse_error", parseError.getClass().getSimpleName());
+            }
         }
+
         synchronized void acceptBinary(String base64) {
             lastFrameAt = System.currentTimeMillis(); binaryFrameCount++;
             if (base64 == null || base64.isEmpty()) return;
+            String eventName = pendingBinaryEvent;
+            pendingBinaryEvent = "";
+            if (eventName.isEmpty()) {
+                addMeta("orphan_binary_frame", "no_pending_event_header");
+                return;
+            }
             try {
                 byte[] decoded = Base64.decode(base64, Base64.DEFAULT);
                 String json = new String(decoded, StandardCharsets.UTF_8);
                 String trimmed = json.trim();
-                if ("updateHistoryNewFast".equals(pendingBinaryEvent) && trimmed.startsWith("{")) {
+                if ("updateHistoryNewFast".equals(eventName) && trimmed.startsWith("{")) {
                     addHistory(new JSONObject(trimmed));
                 } else {
                     JSONArray payload = new JSONArray(json);
-                    if ("updateStream".equals(pendingBinaryEvent) && payload.length() > 0) {
-                    JSONArray tick = payload.optJSONArray(0);
-                    if (tick != null && tick.length() >= 3) {
-                        String symbol = tick.optString(0, "");
-                        double serverTimestamp = tick.optDouble(1, 0);
-                        double price = tick.optDouble(2, Double.NaN);
-                        if ("EURUSD_otc".equalsIgnoreCase(symbol) && !Double.isNaN(price) && price > 0) {
-                            latest = new JSONObject();
-                            latest.put("symbol", symbol);
-                            latest.put("timestamp", serverTimestamp);
-                            latest.put("price", price);
-                            latest.put("receivedAt", System.currentTimeMillis());
-                            latest.put("source", "Pocket Option DEMO WebSocket");
-                            streamEventCount++;
-                            add("price_tick", latest);
+                    if ("updateStream".equals(eventName) && payload.length() > 0) {
+                        JSONArray tick = payload.optJSONArray(0);
+                        if (tick != null && tick.length() >= 3) {
+                            String symbol = tick.optString(0, "");
+                            double serverTimestamp = tick.optDouble(1, 0);
+                            double price = tick.optDouble(2, Double.NaN);
+                            if ("EURUSD_otc".equalsIgnoreCase(symbol) && !Double.isNaN(price) && price > 0) {
+                                latest = new JSONObject();
+                                latest.put("symbol", symbol);
+                                latest.put("timestamp", serverTimestamp);
+                                latest.put("price", price);
+                                latest.put("receivedAt", System.currentTimeMillis());
+                                latest.put("source", "Pocket Option DEMO WebSocket");
+                                streamEventCount++;
+                                add("price_tick", latest);
+                            }
                         }
-                    }
-                    } else if ("updateHistoryNewFast".equals(pendingBinaryEvent) && payload.length() > 0) {
+                    } else if ("updateHistoryNewFast".equals(eventName) && payload.length() > 0) {
                         addHistory(payload.optJSONObject(0));
                     } else {
-                        addMeta("binary_payload", pendingBinaryEvent + ":" + json);
+                        addMeta("binary_event_ignored", eventName);
                     }
                 }
-            } catch (Exception e) {
-                addMeta("binary_decode_error", e.getClass().getSimpleName());
-            } finally {
-                pendingBinaryEvent = "";
+            } catch (Exception parseError) {
+                addMeta("binary_decode_error", parseError.getClass().getSimpleName());
             }
         }
         synchronized JSONObject health() {
@@ -497,7 +506,7 @@ public class MainActivity extends Activity {
                  .put("websocketSeen", websocketSeen).put("websocketConnected", websocketConnected)
                  .put("websocketHost", host).put("authenticated", authenticated)
                  .put("streamEventCount", streamEventCount).put("textFrameCount", textFrameCount)
-                 .put("binaryFrameCount", binaryFrameCount).put("lastFrameAt", lastFrameAt);
+                 .put("binaryFrameCount", binaryFrameCount).put("lastFrameAt", lastFrameAt)\n                 .put("lastParserEvent", lastParserEvent);
             } catch (JSONException ignored) {}
             return j;
         }
