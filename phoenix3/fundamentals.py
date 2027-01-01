@@ -228,7 +228,7 @@ def build_fundamental_features(decision_times, pair, releases=None,
             for category in CATEGORIES:
                 col = f"macro_{suffix}_{category}"
                 if end == 0:
-                    values = (0.0, 0.0, 0.0, 999999.0)
+                    values = (0.0, 0.0, 0.0, 999999.0, 0.0)
                 else:
                     cat = visible[visible["category"] == category]
                     r30 = cat[cat["actual_available_at"] >= t - pd.Timedelta(days=30)]
