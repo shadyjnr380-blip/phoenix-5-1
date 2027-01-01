@@ -426,10 +426,22 @@ def _walk_forward_selective_directional_metrics(
             total_buy += int(buy.sum())
             wins_sell += int((predicted[sell] == -1).sum())
             total_sell += int(sell.sum())
+            interval = wilson(w, n) if n else None
             fold_details.append({
                 "selected_rows": int(mask.sum()), "decisive_rows": n,
-                "wins": w, "accuracy_pct_excluding_wait": 100.0*w/n if n else None
+                "wins": w, "losses": int(n - w),
+                "accuracy_pct_excluding_wait": 100.0*w/n if n else None,
+                "wilson_95_pct": [100.0*value for value in interval] if interval else None,
             })
+        aggregate_interval = wilson(correct, decisive) if decisive else None
+        valid_fold_accuracies = [
+            fold["accuracy_pct_excluding_wait"] for fold in fold_details
+            if fold["accuracy_pct_excluding_wait"] is not None
+        ]
+        valid_fold_lowers = [
+            fold["wilson_95_pct"][0] for fold in fold_details
+            if fold["wilson_95_pct"] is not None
+        ]
         results.append({
             "confidence_threshold": threshold,
             "selected_rows": int(selected),
@@ -438,6 +450,13 @@ def _walk_forward_selective_directional_metrics(
             "wins": int(correct),
             "losses": int(decisive-correct),
             "accuracy_pct_excluding_wait": 100.0*correct/decisive if decisive else None,
+            "wilson_95_pct": [100.0*value for value in aggregate_interval] if aggregate_interval else None,
+            "minimum_fold_decisive_rows": min(
+                (fold["decisive_rows"] for fold in fold_details), default=0
+            ),
+            "worst_fold_accuracy_pct": min(valid_fold_accuracies) if valid_fold_accuracies else None,
+            "worst_fold_wilson_lower_95_pct": min(valid_fold_lowers) if valid_fold_lowers else None,
+            "fold_accuracy_std_pct": float(np.std(valid_fold_accuracies)) if len(valid_fold_accuracies) > 1 else None,
             "buy_recall_pct": 100.0*wins_buy/total_buy if total_buy else None,
             "sell_recall_pct": 100.0*wins_sell/total_sell if total_sell else None,
             "folds": fold_details,
