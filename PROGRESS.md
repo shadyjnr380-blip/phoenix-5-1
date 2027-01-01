@@ -204,3 +204,15 @@ Last updated: 2026-12-31
 - The supplied GBPUSD forecast cannot be outcome-verified: the Supabase prediction/candle ledger has zero rows, and Railway read access was refused for the connected viewer role. No exact iTick M1 entry-open/expiry-close prices were available. Do not infer a result from another feed.
 - Historical training run 53093932192 passed its preflight validation, but its EURUSD and GBPUSD training jobs were still running at the last check; no new artifact/result is claimed from that run.
 - Scope note: the existing research branch and the already-running historical workflow still include GBPUSD from prior branch work. This conflicts with the current EURUSD-only research instruction and must be reconciled before any future GBPUSD model use or promotion. Production remains unchanged; PR #2 remains draft and unmerged.
+
+
+## 2027-01-01 — independent side validation and leakage-safe confidence policy
+
+- Research branch head at this entry: `b2fe9acb665c94b8ed4b324aa4db965fdf844d64`.
+- Added chronological confidence-calibration and threshold-selection separation: the confidence mapping is fit on an earlier policy slice; thresholds are chosen on a later slice with a two-row purge between them. This avoids fitting and evaluating the confidence mapping on the same observations.
+- Added independent BUY and SELL empirical confidence calibrators. Each side receives its own threshold and locked-test validation; a failed BUY gate does not block an independently passing SELL gate.
+- Inference resolution is now explicit: only BUY passes → BUY; only SELL passes → SELL; both pass → WAIT (conflict); neither passes → WAIT.
+- Directional qualification requires at least 60% observed hit rate, at least 30 signals and decisive outcomes, a 95% Wilson lower bound above 50%, and positive payout-adjusted expectancy. Zero-signal metrics remain undefined rather than fabricated zeros.
+- Added regression coverage for chronological purging, side-specific gate resolution, and the inference case where BUY fails while SELL passes.
+- PHOENIX 3 research checks passed on this head: 194 tests passed, 1 expected numerical-overflow warning from an input-rejection test. Main PHOENIX checks also passed.
+- Latest retraining workflow run `53102717722` is pending with no jobs assigned yet. No new model artifact or post-change trading-performance result is claimed. Production remains unchanged and the research branch remains unmerged.
