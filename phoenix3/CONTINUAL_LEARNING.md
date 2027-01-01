@@ -1,6 +1,12 @@
 # PHOENIX 3 — continuous learning plan
 
-## Always-on loop (once a verified live feed is connected)
+## Always-on loop (iTick worker)
+
+The iTick worker runs on the always-on server, not the phone. It backfills the configured history, collects new M1 bars, derives complete M15 candles, and by default trains an isolated research candidate at startup and every six hours. Candidate artifacts are stored under `/data/phoenix3_candidates/<UTC timestamp>/`. The active inference directory is never a training output target. A failed candidate run leaves the current model artifacts untouched.
+
+Candidate retraining is a fresh chronological research run over the accumulated feed-specific archive; it is not an online weight update after every tick or candle. New data only becomes usable for supervised learning after its scheduled outcome horizon is available. Training cadence can be changed with `PHOENIX_RETRAIN_INTERVAL_SECONDS` (minimum one hour).
+
+## Always-on learning loop (once a verified live feed is connected)
 1. Validate feed identity, timestamps, completed-candle status, gaps, duplicates and stale data.
 2. Build causal features only from completed candles.
 3. Save each forecast, probabilities, model version, feed identity, candle time and expiry in the SQLite learning journal.
