@@ -26,6 +26,7 @@ def make_db(tmp_path, monkeypatch):
             expiry_at TEXT, entry_price REAL, confidence REAL, source TEXT,
             outcome TEXT DEFAULT 'PENDING', exit_price REAL, result_detail TEXT
         )""")
+        db.execute("""CREATE TABLE otc_history_candles (id INTEGER PRIMARY KEY, symbol TEXT, timeframe_s INTEGER, timestamp_s INTEGER, open REAL, high REAL, low REAL, close REAL, received_at TEXT, source TEXT, websocket_host TEXT, UNIQUE(symbol,timeframe_s,timestamp_s))""")
     return db_path
 
 
@@ -104,3 +105,27 @@ def test_signal_loop_refuses_to_start_without_otc_champion(tmp_path, monkeypatch
         assert "No validated Pocket Option OTC champion" in str(exc)
     else:
         raise AssertionError("Signal worker must not start without an OTC-only champion")
+
+
+
+def test_history_m1_candles_are_loaded_without_fabricating_ticks(tmp_path, monkeypatch):
+    db_path = make_db(tmp_path, monkeypatch)
+    start = datetime.now(timezone.utc).replace(second=0, microsecond=0) - timedelta(minutes=40)
+    rows = []
+    for minute in range(35):
+        ts = start + timedelta(minutes=minute)
+        price = 1.05 + minute * 0.00001
+        rows.append(("EURUSD_otc", 60, int(ts.timestamp()), price, price + 0.00002,
+                     price - 0.00002, price + 0.00001, ts.isoformat(),
+                     "Pocket Option EUR/USD OTC", "demo-api-eu.po.market"))
+    with sqlite3.connect(db_path) as db:
+        db.executemany(
+            """INSERT INTO otc_history_candles
+            (symbol,timeframe_s,timestamp_s,open,high,low,close,received_at,source,websocket_host)
+            VALUES(?,?,?,?,?,?,?,?,?,?)""",
+            rows,
+        )
+    m1, m15 = runtime.load_verified_candles()
+    assert len(m1) >= 30
+    assert len(m15) >= 2
+    assert m1.iloc[0]["open"] == rows[0][3]
