@@ -107,7 +107,7 @@ def load_macro_archive(macro_dir, pair):
     releases, rates, calendar = frames["releases"], frames["policy_rates"], frames["calendar"]
     required_release_fields = {
         "currency", "actual_available_at_utc", "consensus_snapshot_at_utc",
-        "released_at_utc", "point_in_time", "provider", "raw_record_hash",
+        "released_at_utc", "retrieved_at_utc", "point_in_time", "provider", "raw_record_hash",
     }
     if not required_release_fields.issubset(releases.columns):
         raise ValueError(f"Release archive lacks strict PIT/provenance fields: {sorted(required_release_fields-set(releases.columns))}")
@@ -123,14 +123,14 @@ def load_macro_archive(macro_dir, pair):
         if count < 30:
             raise ValueError(f"{pair}: only {count} macro releases for {currency}; require at least 30 before training")
         rate_rows = rates[rates["currency"].astype(str).str.upper() == currency]
-        if len(rate_rows) < 2 or "available_at_utc" not in rate_rows:
-            raise ValueError(f"{pair}: insufficient PIT policy-rate history for {currency}")
+        if len(rate_rows) < 2 or not {"available_at_utc", "provider", "raw_record_hash"}.issubset(rate_rows.columns):
+            raise ValueError(f"{pair}: insufficient PIT policy-rate history/provenance for {currency}")
         rate_times = pd.to_datetime(rate_rows["timestamp"], utc=True, errors="coerce").dropna()
         if len(rate_times) < 2 or (rate_times.max() - rate_times.min()).total_seconds() < 180 * 86400:
             raise ValueError(f"{pair}: policy-rate archive for {currency} must span at least 180 days")
         event_rows = calendar[calendar["currency"].astype(str).str.upper() == currency]
-        if len(event_rows) < 10 or "observed_at_utc" not in event_rows:
-            raise ValueError(f"{pair}: insufficient observed calendar history for {currency}")
+        if len(event_rows) < 10 or not {"observed_at_utc", "provider", "raw_record_hash"}.issubset(event_rows.columns):
+            raise ValueError(f"{pair}: insufficient observed calendar history/provenance for {currency}")
     return frames, hashes
 
 
