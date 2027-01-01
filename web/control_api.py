@@ -154,7 +154,7 @@ async def ingest_feed(request: Request, x_feed_key: str | None = Header(default=
         raise HTTPException(status_code=409, detail="The bridge must confirm an authenticated connected Pocket Option session.")
     ticks = payload.get("ticks")
     if not isinstance(ticks, list) or len(ticks) > 100:
-        raise HTTPException(status_code=422, detail="A batch must contain between 1 and 100 ticks.")
+        raise HTTPException(status_code=422, detail="A batch may contain between 0 and 100 ticks; an empty batch is a heartbeat.")
     now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
     accepted = 0
     with _db() as con:
