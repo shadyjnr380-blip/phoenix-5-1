@@ -547,14 +547,19 @@ public class MainActivity extends Activity {
                 if ("updateHistoryNewFast".equals(eventName) && trimmed.startsWith("{")) {
                     addHistory(new JSONObject(trimmed));
                 } else {
-                    JSONArray payload = new JSONArray(json);
-                    if ("updateStream".equals(eventName) && payload.length() > 0) {
-                        JSONObject tick = extractTick(payload, 0);
+                    if ("updateStream".equals(eventName) && trimmed.startsWith("{")) {
+                        JSONObject tick = extractTick(new JSONObject(trimmed), 0);
                         if (tick != null) recordTick(tick);
-                    } else if ("updateHistoryNewFast".equals(eventName) && payload.length() > 0) {
-                        addHistory(payload.optJSONObject(0));
                     } else {
-                        addMeta("binary_event_ignored", eventName);
+                        JSONArray payload = new JSONArray(json);
+                        if ("updateStream".equals(eventName) && payload.length() > 0) {
+                            JSONObject tick = extractTick(payload, 0);
+                            if (tick != null) recordTick(tick);
+                        } else if ("updateHistoryNewFast".equals(eventName) && payload.length() > 0) {
+                            addHistory(payload.optJSONObject(0));
+                        } else {
+                            addMeta("binary_event_ignored", eventName);
+                        }
                     }
                 }
             } catch (Exception parseError) {
