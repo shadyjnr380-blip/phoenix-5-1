@@ -5,6 +5,11 @@ on:
     branches: [phoenix-unified-research]
     paths:
       - 'android/**'
+      - 'web/**'
+      - 'phoenix3/**'
+      - 'control_api.py'
+      - 'requirements.txt'
+      - 'start.sh'
       - '.github/workflows/engine30pro-android.yml'
   workflow_dispatch:
 
