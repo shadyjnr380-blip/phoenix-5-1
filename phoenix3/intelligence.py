@@ -104,7 +104,7 @@ def calibration_report(probabilities, outcomes, bins=10):
             "mean_directional_probability_mass": float(np.mean(p[:, 0] + p[:, 2]))}
 
 
-def data_integrity_report(candles, *, expected_seconds=900, max_gap_multiple=1.5, now=None):
+def data_integrity_report(candles, *, expected_seconds=900, max_gap_multiple=1.5, execution_m1=None, max_m1_age_seconds=180, now=None):
     """Return explicit feed-quality flags without silently repairing source candles."""
     import pandas as pd
     if not isinstance(candles, pd.DataFrame):
@@ -155,7 +155,61 @@ def data_integrity_report(candles, *, expected_seconds=900, max_gap_multiple=1.5
         invalid = (h < np.maximum.reduce([o, l, c])) | (l > np.minimum.reduce([o, h, c]))
         if invalid.any():
             flags.append({"code": "IMPOSSIBLE_OHLC", "count": int(invalid.sum())})
-    return {"healthy": not flags, "rows": int(len(candles)), "flags": flags}
+
+    if execution_m1 is not None:
+        if not isinstance(execution_m1, pd.DataFrame):
+            raise TypeError("execution_m1 must be a pandas DataFrame")
+        m1_required = ["open", "high", "low", "close"]
+        missing_m1 = [c for c in m1_required if c not in execution_m1.columns]
+        if missing_m1:
+            flags.append({"code": "M1_MISSING_OHLC_COLUMNS", "details": missing_m1})
+        else:
+            m1_idx = execution_m1.index
+            if not isinstance(m1_idx, pd.DatetimeIndex) or m1_idx.tz is None:
+                flags.append({"code": "M1_TIMEZONE_MISSING"})
+            else:
+                if m1_idx.has_duplicates:
+                    flags.append({"code": "M1_DUPLICATE_TIMESTAMPS",
+                                  "count": int(m1_idx.duplicated().sum())})
+                if not m1_idx.is_monotonic_increasing:
+                    flags.append({"code": "M1_TIMESTAMPS_NOT_SORTED"})
+                if len(m1_idx):
+                    current_time = pd.Timestamp.now(tz="UTC") if now is None else pd.Timestamp(now)
+                    if current_time.tzinfo is None:
+                        raise ValueError("now must include a timezone")
+                    latest_m1_close = m1_idx[-1].tz_convert("UTC") + pd.Timedelta(minutes=1)
+                    m1_age = (current_time.tz_convert("UTC") - latest_m1_close).total_seconds()
+                    if m1_age > max_m1_age_seconds:
+                        flags.append({"code": "M1_STALE_LATEST_CANDLE",
+                                      "age_seconds": float(m1_age),
+                                      "max_age_seconds": int(max_m1_age_seconds)})
+                    if m1_age < -60:
+                        flags.append({"code": "M1_FUTURE_CANDLE_TIMESTAMP",
+                                      "ahead_seconds": float(-m1_age)})
+                if len(m1_idx) > 1:
+                    m1_gaps = m1_idx.to_series().diff().dt.total_seconds().dropna()
+                    abnormal_m1 = m1_gaps.tail(5)
+                    abnormal_m1 = abnormal_m1[abnormal_m1 > 180]
+                    if len(abnormal_m1):
+                        flags.append({"code": "M1_RECENT_MISSING_CANDLES",
+                                      "count": int(len(abnormal_m1)),
+                                      "largest_recent_gap_seconds": float(abnormal_m1.max())})
+            m1_values = execution_m1[m1_required].apply(
+                pd.to_numeric, errors="coerce"
+            ).to_numpy(dtype=float)
+            if not np.isfinite(m1_values).all():
+                flags.append({"code": "M1_NON_FINITE_OHLC",
+                              "count": int((~np.isfinite(m1_values)).sum())})
+            if np.isfinite(m1_values).all():
+                if (m1_values <= 0).any():
+                    flags.append({"code": "M1_NON_POSITIVE_PRICE"})
+                mo, mh, ml, mc = m1_values.T
+                invalid_m1 = ((mh < np.maximum.reduce([mo, ml, mc]))
+                              | (ml > np.minimum.reduce([mo, mh, mc])))
+                if invalid_m1.any():
+                    flags.append({"code": "M1_IMPOSSIBLE_OHLC",
+                                  "count": int(invalid_m1.sum())})
+    return {"healthy": not flags, "rows": int(len(candles)), "execution_m1_rows": int(len(execution_m1)) if execution_m1 is not None else None, "flags": flags}
 
 
 def adaptive_member_weights(member_probabilities: Mapping[str, np.ndarray],
