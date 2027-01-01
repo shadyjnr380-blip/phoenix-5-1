@@ -8,6 +8,22 @@
       if (bridge && typeof bridge[method] === 'function') bridge[method](value);
     } catch (_) {}
   };
+  let outboundDiagnostics = 0;
+  const observedSockets = new WeakSet();
+  const originalSend = NativeWebSocket.prototype.send;
+  NativeWebSocket.prototype.send = function(data) {
+    if (observedSockets.has(this) && outboundDiagnostics < 30 && typeof data === 'string') {
+      outboundDiagnostics++;
+      try {
+        const start = data.indexOf('["');
+        const end = start >= 0 ? data.indexOf(',', start) : -1;
+        const eventName = start >= 0 ? data.slice(start + 2, end > start ? end : data.indexOf(']', start)).replace(/["']/g, '') : 'unclassified';
+        const assets = Array.from(new Set((data.match(/EURUSD(?:_otc|-OTC)?|[A-Z]{3,8}_otc/g) || []))).slice(0, 8);
+        notify('onSocketSend', JSON.stringify({event: eventName, assets: assets}));
+      } catch (_) {}
+    }
+    return originalSend.apply(this, arguments);
+  };
   function WrappedWebSocket(url, protocols) {
     const socket = protocols === undefined ? new NativeWebSocket(url) : new NativeWebSocket(url, protocols);
     try {
@@ -15,6 +31,7 @@
       const host = parsed.hostname.toLowerCase();
       notify('onSocketConnecting', host);
       if (host === ALLOWED) {
+        observedSockets.add(socket);
         socket.addEventListener('open', () => notify('onSocketOpen', host));
         // Preserve WebSocket message order even when Blob conversion is asynchronous.
         let messageQueue = Promise.resolve();
