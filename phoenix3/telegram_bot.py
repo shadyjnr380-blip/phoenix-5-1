@@ -18,6 +18,18 @@ from .itick_collector import ItickCollector, MODEL_FEED_TYPE
 from .learning import LearningStore
 
 log = logging.getLogger("phoenix3.telegram")
+
+
+def _safe_telegram_error(exc):
+    """Summarize Telegram transport failures without ever logging token-bearing URLs."""
+    if isinstance(exc, httpx.HTTPStatusError):
+        response = exc.response
+        retry_after = response.headers.get("Retry-After")
+        suffix = f" retry_after={retry_after}" if retry_after else ""
+        return f"HTTPStatusError status={response.status_code}{suffix}"
+    if isinstance(exc, httpx.TimeoutException):
+        return f"{type(exc).__name__} (Telegram request timed out)"
+    return type(exc).__name__
 # Telegram API URLs contain the bot token. Disable transport request logging
 # entirely: setting WARNING alone proved insufficient in the deployed runtime.
 for _transport_logger in ("httpx", "httpcore"):
@@ -88,7 +100,7 @@ class PhoenixTelegramBot:
         response.raise_for_status()
         payload = response.json()
         if not payload.get("ok"):
-            raise RuntimeError("Telegram sendMessage was rejected")
+            raise RuntimeError(f"Telegram sendMessage rejected error_code={payload.get('error_code')}")
 
     def predictions(self):
         from .engine import predict_latest
@@ -522,7 +534,7 @@ class PhoenixTelegramBot:
                     response.raise_for_status()
                     payload = response.json()
                     if not payload.get("ok"):
-                        raise RuntimeError("Telegram getUpdates was rejected")
+                        raise RuntimeError(f"Telegram getUpdates rejected error_code={payload.get('error_code')}")
                     for update in payload.get("result", []):
                         offset = max(offset, int(update["update_id"]) + 1)
                         await self.handle_update(client, update)
@@ -553,7 +565,7 @@ class PhoenixTelegramBot:
                             last_status_notice = status
                 except Exception as exc:
                     # Do not log request URLs: they contain the bot token.
-                    log.warning("Telegram polling/send attempt failed (%s)", type(exc).__name__)
+                    log.warning("Telegram polling/send attempt failed: %s", _safe_telegram_error(exc))
                     owner = self.state("owner_chat_id")
                     error_notice = (
                         f"PHOENIX 3 • PROCESSING ERROR\\n"
@@ -575,4 +587,4 @@ async def run_telegram_bot():
         bot = PhoenixTelegramBot()
         await bot.run()
     except Exception as exc:
-        log.error("Telegram bot is not active (%s); market collection continues", type(exc).__name__)
+        log.error("Telegram bot is not active: %s; market collection continues", _safe_telegram_error(exc))
