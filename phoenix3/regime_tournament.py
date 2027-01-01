@@ -39,7 +39,18 @@ def select_regime_experts(
         name: np.asarray(oof_probabilities[name][-1], dtype=float) for name in names
     }
     if len(validation_labels) < 30:
-        raise ValueError("Final regime validation fold needs at least 30 rows")
+        return {
+            "mode": "global_fallback",
+            "weights_by_regime": {"__GLOBAL__": dict(global_weights)},
+            "global_validation_log_loss": None,
+            "regime_validation_log_loss": None,
+            "validation_rows": int(len(validation_labels)),
+            "validation_is_final_oof_fold_only": True,
+            "training_oof_folds": int(fold_count - 1),
+            "minimum_validation_rows": 30,
+            "retained_only_if_validation_improves": True,
+            "reason": "insufficient_final_validation_rows",
+        }
     if len(validation_regimes) != len(validation_labels):
         raise ValueError("Validation regimes and labels are misaligned")
 
