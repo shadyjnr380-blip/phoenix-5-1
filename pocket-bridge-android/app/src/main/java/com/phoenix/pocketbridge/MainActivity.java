@@ -317,6 +317,42 @@ public class MainActivity extends Activity {
         synchronized void socketOpen(String value) { host = value; websocketSeen = true; websocketConnected = true; authenticated = false; addMeta("socket_open", value); }
         synchronized void socketClose(String socketHost, String code) { if ("demo-api-eu.po.market".equals(socketHost)) { websocketConnected = false; authenticated = false; } addMeta("socket_close", socketHost + ":" + code); }
 
+        private void addHistory(JSONObject data) {
+            if (data == null || !"EURUSD_otc".equalsIgnoreCase(data.optString("asset"))) return;
+            int period = data.optInt("period", 0);
+            JSONArray raw = data.optJSONArray("candles");
+            if (raw == null) raw = data.optJSONArray("history");
+            if ((period != 60 && period != 900) || raw == null) return;
+            JSONArray candles = new JSONArray();
+            for (int i = 0; i < raw.length() && i < 1500; i++) {
+                JSONArray row = raw.optJSONArray(i);
+                if (row == null || row.length() < 5) continue;
+                double ts = row.optDouble(0, 0);
+                double open = row.optDouble(1, Double.NaN);
+                double close = row.optDouble(2, Double.NaN);
+                double high = row.optDouble(3, Double.NaN);
+                double low = row.optDouble(4, Double.NaN);
+                if (ts <= 0 || Double.isNaN(open) || Double.isNaN(close)
+                        || Double.isNaN(high) || Double.isNaN(low)) continue;
+                if (ts > 1e12) ts = ts / 1000.0;
+                if (open <= 0 || close <= 0 || high < Math.max(open, close)
+                        || low > Math.min(open, close) || low <= 0) continue;
+                JSONObject candle = new JSONObject();
+                try {
+                    candle.put("timestamp", ts).put("open", open).put("high", high)
+                          .put("low", low).put("close", close);
+                    candles.put(candle);
+                } catch (JSONException ignored) {}
+            }
+            if (candles.length() > 0) {
+                JSONObject history = new JSONObject();
+                try {
+                    history.put("symbol", "EURUSD_otc").put("period", period).put("candles", candles);
+                    add("history_candles", history);
+                } catch (JSONException ignored) {}
+            }
+        }
+
         synchronized void acceptText(String frame) {
             lastFrameAt = System.currentTimeMillis(); textFrameCount++;
             if (frame == null || frame.length() > 250000) return;
@@ -343,38 +379,7 @@ public class MainActivity extends Activity {
                     latest.put("packet", packet);
                     add("updateStream", one("event", event));
                 } else if ("updateHistoryNewFast".equals(event)) {
-                    JSONObject data = packet.optJSONObject(1);
-                    if (data != null && "EURUSD_otc".equalsIgnoreCase(data.optString("asset"))) {
-                        int period = data.optInt("period", 0);
-                        JSONArray raw = data.optJSONArray("candles");
-                        if (raw == null) raw = data.optJSONArray("history");
-                        if ((period == 60 || period == 900) && raw != null) {
-                            JSONArray candles = new JSONArray();
-                            for (int i = 0; i < raw.length() && i < 1500; i++) {
-                                JSONArray row = raw.optJSONArray(i);
-                                if (row == null || row.length() < 5) continue;
-                                double ts = row.optDouble(0, 0);
-                                double open = row.optDouble(1, Double.NaN);
-                                double close = row.optDouble(2, Double.NaN);
-                                double high = row.optDouble(3, Double.NaN);
-                                double low = row.optDouble(4, Double.NaN);
-                                if (ts <= 0 || Double.isNaN(open) || Double.isNaN(close)
-                                        || Double.isNaN(high) || Double.isNaN(low)) continue;
-                                if (ts > 1e12) ts = ts / 1000.0;
-                                if (open <= 0 || close <= 0 || high < Math.max(open, close)
-                                        || low > Math.min(open, close) || low <= 0) continue;
-                                JSONObject candle = new JSONObject();
-                                candle.put("timestamp", ts).put("open", open).put("high", high)
-                                      .put("low", low).put("close", close);
-                                candles.put(candle);
-                            }
-                            if (candles.length() > 0) {
-                                JSONObject history = new JSONObject();
-                                history.put("symbol", "EURUSD_otc").put("period", period).put("candles", candles);
-                                add("history_candles", history);
-                            }
-                        }
-                    }
+                    addHistory(packet.optJSONObject(1));
                 } else if ("updateAssets".equals(event)) {
                     add("asset_catalogue_seen", new JSONObject());
                 }
@@ -404,6 +409,8 @@ public class MainActivity extends Activity {
                             add("price_tick", latest);
                         }
                     }
+                } else if ("updateHistoryNewFast".equals(pendingBinaryEvent) && payload.length() > 0) {
+                    addHistory(payload.optJSONObject(0));
                 } else {
                     addMeta("binary_payload", pendingBinaryEvent + ":" + json);
                 }
