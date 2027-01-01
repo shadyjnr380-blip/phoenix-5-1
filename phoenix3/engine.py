@@ -368,6 +368,89 @@ def _walk_forward_directional_metrics(fold_probabilities, fold_labels):
     }
 
 
+
+def _walk_forward_selective_directional_metrics(
+    fold_probabilities, fold_labels, thresholds=(0.55, 0.60, 0.65, 0.70, 0.75, 0.80, 0.85, 0.90)
+):
+    """Measure OOF directional accuracy/coverage at fixed confidence cutoffs.
+
+    Confidence is the larger BUY/SELL probability divided by total directional
+    probability. It is a ranking score, not a calibrated win probability.
+    Neutral outcomes are excluded from directional accuracy but retained in
+    coverage accounting. No threshold is selected from these diagnostics.
+    """
+    if not fold_probabilities or len(fold_probabilities) != len(fold_labels):
+        raise ValueError("Selective OOF metrics need matching non-empty folds")
+    cutoffs = tuple(float(value) for value in thresholds)
+    if (not cutoffs or any(not np.isfinite(v) or v < 0.5 or v > 1 for v in cutoffs)
+            or tuple(sorted(set(cutoffs))) != cutoffs):
+        raise ValueError("Confidence thresholds must be unique, increasing and within [0.5, 1]")
+    prepared = []
+    total_rows = 0
+    for probabilities, labels in zip(fold_probabilities, fold_labels):
+        p = np.asarray(probabilities, dtype=float)
+        y = np.asarray(labels, dtype=int)
+        if p.shape != (len(y), 3) or len(y) == 0:
+            raise ValueError("Selective OOF folds need aligned N x 3 probabilities and labels")
+        if (not np.isfinite(p).all() or (p < 0).any()
+                or not np.isin(y, CLASSES).all()):
+            raise ValueError("Selective OOF fold contains invalid probabilities or labels")
+        sums = p.sum(axis=1)
+        if (sums <= 0).any():
+            raise ValueError("Selective OOF probability rows must have positive mass")
+        p = p / sums[:, None]
+        directional_mass = p[:, 0] + p[:, 2]
+        confidence = np.divide(
+            np.maximum(p[:, 0], p[:, 2]), directional_mass,
+            out=np.full(len(y), 0.5, dtype=float), where=directional_mass > 1e-12
+        )
+        predicted = np.where(p[:, 2] >= p[:, 0], 1, -1)
+        prepared.append((confidence, predicted, y))
+        total_rows += len(y)
+
+    results = []
+    for threshold in cutoffs:
+        selected = correct = decisive = wins_buy = total_buy = wins_sell = total_sell = 0
+        fold_details = []
+        for confidence, predicted, truth in prepared:
+            mask = confidence >= threshold
+            selected += int(mask.sum())
+            directional = mask & (truth != 0)
+            n = int(directional.sum())
+            w = int((predicted[directional] == truth[directional]).sum())
+            correct += w
+            decisive += n
+            buy = directional & (truth == 1)
+            sell = directional & (truth == -1)
+            wins_buy += int((predicted[buy] == 1).sum())
+            total_buy += int(buy.sum())
+            wins_sell += int((predicted[sell] == -1).sum())
+            total_sell += int(sell.sum())
+            fold_details.append({
+                "selected_rows": int(mask.sum()), "decisive_rows": n,
+                "wins": w, "accuracy_pct_excluding_wait": 100.0*w/n if n else None
+            })
+        results.append({
+            "confidence_threshold": threshold,
+            "selected_rows": int(selected),
+            "coverage_pct_all_rows": 100.0*selected/total_rows if total_rows else 0.0,
+            "decisive_rows": int(decisive),
+            "wins": int(correct),
+            "losses": int(decisive-correct),
+            "accuracy_pct_excluding_wait": 100.0*correct/decisive if decisive else None,
+            "buy_recall_pct": 100.0*wins_buy/total_buy if total_buy else None,
+            "sell_recall_pct": 100.0*wins_sell/total_sell if total_sell else None,
+            "folds": fold_details,
+            "diagnostic_only_not_used_for_threshold_selection": True,
+        })
+    return {
+        "definition": "max(P_BUY,P_SELL)/(P_BUY+P_SELL); ranking score, not calibrated win probability",
+        "accuracy_denominator": "selected non-neutral outcomes; ties/WAIT excluded",
+        "coverage_denominator": "all OOF rows, including neutral outcomes",
+        "thresholds": results,
+    }
+
+
 def _select_ensemble_weights(candidate_folds, fold_labels, instability_penalty=0.25,
                              regularization=0.02):
     """Learn blend weights on earlier OOF folds and verify on the final untouched fold.
@@ -1152,9 +1235,13 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
         directional_oof = _walk_forward_directional_metrics(
             walk["fold_probabilities"], walk["fold_labels"]
         )
+        selective_oof = _walk_forward_selective_directional_metrics(
+            walk["fold_probabilities"], walk["fold_labels"]
+        )
         tournament_scorecard[name] = {
             "selection_log_loss": walk["robust_log_loss"],
             "directional_oof_diagnostics": directional_oof,
+            "selective_directional_oof_diagnostics": selective_oof,
             "selection_mean_log_loss": walk["mean_log_loss"],
             "selection_log_loss_std": walk["std_log_loss"],
             "selection_fold_log_losses": walk["fold_log_losses"],
