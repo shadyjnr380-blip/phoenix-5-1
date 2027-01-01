@@ -1268,3 +1268,33 @@ def test_selective_directional_metrics_reject_invalid_thresholds():
     with pytest.raises(ValueError):
         _walk_forward_selective_directional_metrics(probs, labels, thresholds=(0.7, 0.6))
 
+
+
+def test_causal_hard_negative_weights_are_training_only_and_bounded():
+    from phoenix3.engine import _causal_hard_negative_sample_weights
+    rng = np.random.default_rng(991)
+    X = rng.normal(size=(240, 8))
+    y = np.where(X[:, 0] > 0, 1, -1).astype(int)
+    weights, report = _causal_hard_negative_sample_weights(X, y)
+    assert weights.shape == (len(y),)
+    assert np.isfinite(weights).all()
+    assert weights.min() >= 1.0
+    assert weights.max() <= 1.5
+    # The first half is the initial history and cannot be scored by a model
+    # trained on future rows.
+    assert np.all(weights[:120] == 1.0)
+    assert report["locked_test_used"] is False
+    assert report["purged_rows_before_each_scored_block"] == 2
+
+
+def test_pipeline_sample_weight_fit_uses_supported_final_estimator():
+    from phoenix3.engine import _fit_with_sample_weights, _models
+    rng = np.random.default_rng(992)
+    X = rng.normal(size=(180, 5))
+    y = np.where(X[:, 0] > 0, 1, -1).astype(int)
+    weights = np.ones(len(y), dtype=float)
+    weights[:10] = 1.5
+    model = _models()["logistic"]
+    assert _fit_with_sample_weights(model, X, y, weights) is True
+    probabilities = model.predict_proba(X[:4])
+    assert probabilities.shape[0] == 4
