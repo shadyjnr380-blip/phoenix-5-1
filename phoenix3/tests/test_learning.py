@@ -177,3 +177,41 @@ def test_adaptive_weight_proposal_uses_only_verified_member_snapshots(tmp_path):
     assert not store.record_adaptive_proposal(proposal)
     with store.connect() as db:
         assert db.execute("SELECT COUNT(*) FROM adaptive_weight_proposals").fetchone()[0] == 1
+
+
+def test_condition_performance_groups_only_verified_outcomes(tmp_path):
+    from datetime import datetime, timedelta, timezone
+    store = LearningStore(tmp_path / "conditions.sqlite")
+    start = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    cases = [
+        ("BUY", 1, "trending_normal", 0.70),
+        ("BUY", -1, "trending_normal", 0.70),
+        ("SELL", -1, "ranging_quiet", 0.60),
+        ("SELL", 0, "ranging_quiet", 0.60),
+    ]
+    for i, (side, outcome, regime, confidence) in enumerate(cases):
+        candle = start + timedelta(minutes=15*i)
+        probs = [0.1, 0.1, 0.8] if side == "BUY" else [0.8, 0.1, 0.1]
+        fid = store.record_forecast(
+            pair="EURUSD", feed_id="feed", candle_time=candle.isoformat(),
+            expiry_time=(candle + timedelta(minutes=16)).isoformat(),
+            probabilities=probs, signal=side, model_version="v1",
+            features={"market_regime": regime, "directional_confidence": confidence},
+        )
+        assert store.resolve_forecast(
+            fid, outcome, verification_source="feed",
+            entry_time=(candle + timedelta(minutes=1)).isoformat(),
+            expiry_time=(candle + timedelta(minutes=16)).isoformat(),
+            entry_price=1.1,
+            exit_price=1.101 if outcome == 1 else (1.099 if outcome == -1 else 1.1),
+        )
+    report = store.condition_performance("EURUSD", "v1", min_decisive=1)
+    assert report["verified_outcomes_only"] is True
+    assert report["verified_forecasts"] == 4
+    trend = next(row for row in report["conditions"] if row["regime"] == "trending_normal")
+    assert trend["signals"] == 2
+    assert trend["wins"] == 1 and trend["losses"] == 1
+    assert trend["win_rate_pct_excluding_ties"] == 50.0
+    assert trend["evidence"] == "SUFFICIENT"
+    ranging = next(row for row in report["conditions"] if row["regime"] == "ranging_quiet")
+    assert ranging["ties"] == 1
