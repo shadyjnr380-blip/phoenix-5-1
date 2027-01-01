@@ -26,26 +26,37 @@ public final class MainActivity extends Activity {
     private static final String PREFS = "phoenix_control";
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private TextView status, toggle, history;
+    private Button alerts;
+    private boolean updating = false;
     private boolean enabled = false;
     private String token = "";
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         token = getSharedPreferences(PREFS, MODE_PRIVATE).getString("control_token", "");
+        getWindow().setStatusBarColor(Color.rgb(10, 18, 34));
+        getWindow().setNavigationBarColor(Color.rgb(7, 13, 25));
+        if (android.os.Build.VERSION.SDK_INT >= 23) getWindow().getDecorView().setSystemUiVisibility(0);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(20, 22, 20, 20);
+        root.setFitsSystemWindows(true);
+        root.setPadding(18, 8, 18, 16);
         root.setBackgroundColor(Color.rgb(10, 18, 34));
         TextView title = new TextView(this);
         title.setText("PHOENIX 3.0 PRO\nCONTROL CENTRE");
-        title.setTextColor(Color.WHITE); title.setTextSize(23); title.setGravity(Gravity.CENTER);
+        title.setTextColor(Color.WHITE); title.setTextSize(22); title.setTypeface(null, 1);
+        title.setGravity(Gravity.CENTER); title.setPadding(0, 10, 0, 12);
         root.addView(title);
         status = text("Connecting to the central brain…", 14);
         root.addView(status);
-        toggle = text("Telegram predictions: checking…", 19);
-        toggle.setPadding(0, 22, 0, 22); root.addView(toggle);
-        Button alerts = button("TURN TELEGRAM PREDICTIONS ON / OFF");
-        alerts.setOnClickListener(v -> setNotifications(!enabled)); root.addView(alerts);
+        toggle = text("Telegram prediction notifications: checking…", 18);
+        toggle.setGravity(Gravity.CENTER);
+        toggle.setPadding(12, 18, 12, 18);
+        toggle.setBackgroundColor(Color.rgb(20, 34, 56));
+        root.addView(toggle);
+        alerts = button("TURN NOTIFICATIONS ON");
+        alerts.setOnClickListener(v -> setNotifications(!enabled));
+        root.addView(alerts);
         Button refresh = button("REFRESH BRAIN STATUS");
         refresh.setOnClickListener(v -> refreshAll()); root.addView(refresh);
         Button journal = button("VIEW PREDICTION HISTORY & RESULTS");
@@ -61,7 +72,7 @@ public final class MainActivity extends Activity {
 
     private TextView text(String value, int size) {
         TextView t = new TextView(this); t.setText(value); t.setTextColor(Color.rgb(205,218,238));
-        t.setTextSize(size); t.setPadding(0, 12, 0, 12); return t;
+        t.setTextSize(size); t.setPadding(0, 10, 0, 10); return t;
     }
     private Button button(String value) {
         Button b = new Button(this); b.setText(value); return b;
@@ -128,21 +139,43 @@ public final class MainActivity extends Activity {
     }
 
     private void updateToggle() {
-        toggle.setText("Telegram prediction notifications: " + (enabled ? "ON" : "OFF") +
-            "\nOnly new predictions are controlled by this switch.");
+        toggle.setText("TELEGRAM PREDICTIONS: " + (enabled ? "ON" : "OFF") +
+            "\n" + (enabled
+                ? "Enabled. Telegram will send only when a new eligible prediction is recorded."
+                : "Disabled. No prediction alerts will be sent."));
+        if (alerts != null) alerts.setText(enabled ? "TURN NOTIFICATIONS OFF" : "TURN NOTIFICATIONS ON");
     }
 
     private void setNotifications(boolean value) {
         if (token.isEmpty()) { promptToken(); return; }
-        toggle.setText("Updating Telegram setting…");
+        if (updating) return;
+        updating = true;
+        if (alerts != null) alerts.setEnabled(false);
+        toggle.setText("Saving notification setting to the PHOENIX server…");
         io.execute(() -> {
             try {
                 JSONObject body = new JSONObject().put("enabled", value);
-                JSONObject result = request("/api/telegram/notifications", "POST", body);
-                boolean on = result.optBoolean("predictions_enabled", false);
-                runOnUiThread(() -> { enabled = on; updateToggle(); });
+                JSONObject saved = request("/api/telegram/notifications", "POST", body);
+                boolean requested = saved.optBoolean("predictions_enabled", false);
+                JSONObject verified = request("/api/telegram/notifications", "GET", null);
+                boolean confirmed = verified.optBoolean("predictions_enabled", false);
+                if (requested != value || confirmed != value) {
+                    throw new Exception("Server did not confirm the requested setting.");
+                }
+                runOnUiThread(() -> {
+                    enabled = confirmed;
+                    updating = false;
+                    if (alerts != null) alerts.setEnabled(true);
+                    updateToggle();
+                    status.setText("Telegram notification setting saved and verified on the server.");
+                });
             } catch (Exception e) {
-                runOnUiThread(() -> toggle.setText("Could not change setting: " + e.getMessage()));
+                runOnUiThread(() -> {
+                    updating = false;
+                    if (alerts != null) alerts.setEnabled(true);
+                    toggle.setText("SETTING NOT CONFIRMED\n" + e.getMessage());
+                    refreshAll();
+                });
             }
         });
     }
