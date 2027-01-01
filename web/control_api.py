@@ -1,4 +1,4 @@
-"""Authenticated fail-closed control API for the ENGINE 3.0 PRO dashboard.
+"""Authenticated fail-closed control API for the PHOENIX 3.0 PRO dashboard.
 
 Signal and OTC-training adapters are deliberately fail-closed: until the
 Pocket Option cloud feed and OTC-only training pipeline are installed and
@@ -20,7 +20,7 @@ from fastapi.staticfiles import StaticFiles
 
 ROOT = Path(__file__).resolve().parent
 WEB = ROOT
-app = FastAPI(title="ENGINE 3.0 PRO Control API", docs_url=None, redoc_url=None)
+app = FastAPI(title="PHOENIX 3.0 PRO Control API", docs_url=None, redoc_url=None)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["https://appassets.androidplatform.net"],
@@ -72,7 +72,7 @@ async def security_headers(request: Request, call_next):
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "service": "ENGINE 3.0 PRO control gateway", "mode": "development", "feed": "unverified"}
+    return {"status": "ok", "service": "PHOENIX 3.0 PRO control gateway", "mode": "development", "feed": "unverified"}
 
 def record_prediction(symbol: str, direction: str, created_at: str,
                       expiry_at: str, entry_price: float,
