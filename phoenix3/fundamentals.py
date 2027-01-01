@@ -140,15 +140,26 @@ def build_fundamental_features(decision_times, pair, releases=None,
         events = events.sort_values("timestamp", kind="stable")
     for currency, suffix in ((base, "base"), (quote, "quote")):
         e = events[(events["currency"] == currency) & (events["importance"] >= 2)] if len(events) else events
-        mins = []
+        mins, since, recent_flags = [], [], []
         for t in times:
             upcoming = e[e["timestamp"] >= t]
+            previous = e[e["timestamp"] <= t]
             if upcoming.empty:
                 mins.append(float(event_horizon_minutes + 1))
             else:
                 mins.append(float((upcoming.iloc[0]["timestamp"]-t).total_seconds()/60))
+            if previous.empty:
+                since.append(float(event_horizon_minutes + 1))
+                recent_flags.append(0.0)
+            else:
+                age = max(0.0, (t-previous.iloc[-1]["timestamp"]).total_seconds()/60)
+                since.append(age)
+                recent_flags.append(float(age <= 60.0))
         out[f"macro_{suffix}_minutes_to_high_impact_event"] = np.clip(
             mins, 0, event_horizon_minutes + 1)
+        out[f"macro_{suffix}_minutes_since_high_impact_event"] = np.clip(
+            since, 0, event_horizon_minutes + 1)
+        out[f"macro_{suffix}_high_impact_event_within_60m_after"] = recent_flags
     out["macro_data_available"] = (
         out[["macro_base_policy_rate", "macro_quote_policy_rate"]].notna().all(axis=1)
     ).astype(float)
