@@ -14,6 +14,7 @@ def test_pit_audit_rejects_consensus_snapshots_after_release_or_decision():
             "currency": "USD", "indicator": "CPI",
             "scheduled_at_utc": "2025-01-02T13:30:00Z",
             "released_at_utc": "2025-01-02T13:30:00Z",
+            "actual_available_at_utc": "2025-01-02T13:30:00Z",
             "consensus": 2.5, "actual": 2.6,
             "consensus_snapshot_at_utc": "2025-01-02T13:00:00Z",
             "retrieved_at_utc": "2025-01-02T13:01:00Z",
@@ -24,6 +25,7 @@ def test_pit_audit_rejects_consensus_snapshots_after_release_or_decision():
             "currency": "EUR", "indicator": "HICP",
             "scheduled_at_utc": "2025-01-02T10:00:00Z",
             "released_at_utc": "2025-01-02T10:00:00Z",
+            "actual_available_at_utc": "2025-01-02T10:00:00Z",
             "consensus": 2.1, "actual": 2.3,
             "consensus_snapshot_at_utc": "2025-01-02T10:01:00Z",
             "retrieved_at_utc": "2025-01-02T10:02:00Z",
@@ -42,7 +44,7 @@ def test_pit_audit_rejects_consensus_snapshots_after_release_or_decision():
 def test_pit_audit_requires_provider_lineage_and_valid_timestamps():
     frame = pd.DataFrame([{
         "currency": "USD", "indicator": "CPI",
-        "scheduled_at_utc": "bad", "released_at_utc": None,
+        "scheduled_at_utc": "bad", "released_at_utc": None, "actual_available_at_utc": None,
         "consensus": 2.5, "actual": None, "consensus_snapshot_at_utc": "bad",
         "retrieved_at_utc": "bad", "decision_at_utc": "bad",
         "provider": "fixture", "raw_record_hash": "hash",
