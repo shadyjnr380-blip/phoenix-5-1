@@ -1885,15 +1885,39 @@ def predict_latest(pair: str, candles: pd.DataFrame, model_dir="models_phoenix3"
     consensus_pct = float(100 * directional_support_weight / total_active_weight)
     buy_votes = sum(vote == "BUY" for vote in ensemble_member_votes.values())
     sell_votes = sum(vote == "SELL" for vote in ensemble_member_votes.values())
-    decision = "WAIT"
-    spec = report.get("thresholds", {}).get(directional_forecast)
-    if (confidence_calibration.get("enabled") and spec
-            and directional_confidence >= float(spec["threshold"])):
-        decision = directional_forecast
-    side_validation = report.get("qualified_side_validation", {}).get(decision, {})
-    if decision in ("BUY", "SELL") and not side_validation.get("validated", False):
-        decision = "WAIT"
-        side_validation = {}
+
+    side_calibrations = report.get("directional_side_calibrations")
+    if not isinstance(side_calibrations, dict) or not {"BUY", "SELL"}.issubset(side_calibrations):
+        raise ValueError("Model report lacks independent BUY/SELL confidence calibration; retrain required")
+    side_analysis = {}
+    side_passes = {}
+    for side, side_code in (("BUY", 1), ("SELL", -1)):
+        calibration = side_calibrations.get(side, {})
+        side_score = float(_directional_score(
+            p.reshape(1, 3), np.asarray([side_code])
+        )[0])
+        side_confidence = float(_apply_directional_confidence_calibrator(
+            np.asarray([side_score]), calibration
+        )[0])
+        side_spec = report.get("thresholds", {}).get(side)
+        side_validation_record = report.get("qualified_side_validation", {}).get(side, {})
+        confidence_passes = bool(
+            calibration.get("enabled") and side_spec
+            and side_confidence >= float(side_spec["threshold"])
+        )
+        validation_passes = bool(side_validation_record.get("validated", False))
+        side_passes[side] = bool(confidence_passes and validation_passes)
+        side_analysis[side] = {
+            "calibrated_hit_rate_estimate_pct": round(100 * side_confidence, 2),
+            "required_threshold_pct": round(100 * float(side_spec["threshold"]), 2) if side_spec else None,
+            "confidence_passes": confidence_passes,
+            "locked_test_validation_passes": validation_passes,
+            "passed": side_passes[side],
+        }
+    decision, side_conflict = _resolve_side_candidates(
+        side_passes["BUY"], side_passes["SELL"]
+    )
+    side_validation = report.get("qualified_side_validation", {}).get(decision, {}) if decision != "WAIT" else {}
     validated_win_rate = side_validation.get("validated_win_rate_pct")
     confidence_tier = "HIGHER_RELATIVE_CONFIDENCE" if directional_confidence >= 0.60 else "LOWER_RELATIVE_CONFIDENCE"
     from .intelligence import data_integrity_report, prediction_explanation
@@ -1904,11 +1928,23 @@ def predict_latest(pair: str, candles: pd.DataFrame, model_dir="models_phoenix3"
         decision = "WAIT"
         side_validation = {}
         validated_win_rate = None
-    wait_reasons = _decision_wait_reasons(
-        directional_forecast, directional_confidence, confidence_calibration,
-        spec, report.get("qualified_side_validation", {}).get(directional_forecast, {}),
-        data_health,
-    ) if decision == "WAIT" else []
+    wait_reasons = []
+    if decision == "WAIT":
+        if side_conflict == "BOTH_SIDES_PASS_CONFLICT":
+            wait_reasons.append("BOTH_DIRECTIONS_PASS_CONFLICT")
+        else:
+            for side in ("BUY", "SELL"):
+                detail = side_analysis[side]
+                if not side_calibrations[side].get("enabled", False):
+                    wait_reasons.append(f"{side}_CONFIDENCE_NOT_CALIBRATED")
+                if detail["required_threshold_pct"] is None:
+                    wait_reasons.append(f"{side}_NO_QUALIFIED_THRESHOLD")
+                elif not detail["confidence_passes"]:
+                    wait_reasons.append(f"{side}_CONFIDENCE_BELOW_THRESHOLD")
+                if not detail["locked_test_validation_passes"]:
+                    wait_reasons.append(f"{side}_LOCKED_TEST_NOT_VALIDATED")
+    if not data_health.get("healthy", False):
+        wait_reasons.append("MARKET_DATA_INTEGRITY_FAILED")
     explanation = prediction_explanation(p, calibrated_members, regime=regime, data_health=data_health)
     return {
         "wait_reasons": wait_reasons,
@@ -1918,6 +1954,9 @@ def predict_latest(pair: str, candles: pd.DataFrame, model_dir="models_phoenix3"
             "required_confidence_pct": round(float(spec["threshold"]) * 100, 2) if spec else None,
             "ensemble_consensus_pct": round(consensus_pct, 2),
             "locked_test_side_validated": bool(report.get("qualified_side_validation", {}).get(directional_forecast, {}).get("validated", False)),
+            "buy_analysis": side_analysis["BUY"],
+            "sell_analysis": side_analysis["SELL"],
+            "side_conflict": side_conflict,
             "market_data_healthy": bool(data_health.get("healthy", False)),
         },
         "pair": pair, "signal": decision,
@@ -1946,7 +1985,8 @@ def predict_latest(pair: str, candles: pd.DataFrame, model_dir="models_phoenix3"
         "forecast_status": "CONSENSUS_FORECAST" if consensus_pct >= 50.0 else "LOW_CONSENSUS_FORECAST",
         "p_sell": float(p[0]),
         "p_wait": float(p[1]), "p_buy": float(p[2]),
-        "thresholds": report["thresholds"], "feed_type": report["feed_type"],
+        "thresholds": report["thresholds"], "side_analysis": side_analysis,
+        "feed_type": report["feed_type"],
         "market_regime": regime, "data_integrity": data_health,
         "prediction_explanation": explanation,
         "entry_lead_seconds": report["entry_lead_seconds"], "expiry_minutes": report["expiry_minutes"],
