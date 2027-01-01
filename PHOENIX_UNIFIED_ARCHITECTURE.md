@@ -87,3 +87,19 @@ The system is not complete because the dashboard renders or CI passes. Completio
 The unification applies to the entire application, not only the prediction engine or Telegram bot. The mobile app frontend, backend/API, signal scheduler/worker, OTC feed adapter, training jobs, prediction journal, outcome settlement, daily review and Telegram bot must all be parts of the same Engine 3.0 Pro system and share the same backend services, database contracts and canonical prediction records. Do not leave the dashboard attached to a separate legacy component set backend or create a parallel API/runtime.
 
 Preserve the existing dashboard buttons as normal, straightforward controls. Do not replace them with unusual widgets, animated controls, a different interaction pattern or decorative-only buttons. Keep their familiar labels, placement and expected behavior wherever possible; connect each to the unified backend and show truthful running/stopped/error status. A button must perform its real backend action and must not report success when the worker or job did not start/stop. Only change button appearance or behavior when a specific functional fix requires it.
+
+
+
+## Cross-platform update and release contract
+
+This is a mandatory product-wide rule: **one canonical Engine 3.0 Pro system, one release source of truth**.
+
+- The deployed backend/API, canonical database, inference service, active champion/policy, feed adapter, journal, settlement service and Telegram delivery adapter are shared services. Android and web are clients of that same deployed system; neither client contains an independent prediction implementation.
+- Every signal is generated once by the canonical signal worker, persisted once, and then read by the dashboard and delivered by Telegram from that same journal record.
+- A web/dashboard release is deployed to the canonical dashboard origin. The Android shell must load that same origin, so dashboard changes become visible in the installed app without requiring users to install a new APK.
+- Backend, inference, feed, journal, settlement, learning and Telegram changes are deployed as one compatible backend release. API contracts are versioned and compatibility-tested against both web and Android clients.
+- Native Android changes (launcher icon, native screens, permissions, WebView/container behavior, app metadata) require a new Android build and release artifact. App-related source changes must run Android CI; a green CI run is not a substitute for backend integration tests.
+- No component may be updated in isolation if that would leave the app, API, database, inference service or Telegram on incompatible contracts. Use one release manifest/commit SHA and report the exact components deployed.
+- Before a release is called complete, run API contract tests, client compatibility tests, signal-parity tests (dashboard and Telegram show the same journal ID and decision), journal/settlement tests, feed provenance/freshness tests, and Android build verification.
+- If any shared service is unavailable or a contract is incompatible, clients must show a clear unavailable/error state; never display fabricated live status or stale signals as current.
+- Production remains protected: changes are built and verified on the isolated development branch/environment first. No production deployment, branch merge or live trading activation without explicit authorization.
