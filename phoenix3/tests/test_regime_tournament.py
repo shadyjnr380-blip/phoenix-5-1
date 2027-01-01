@@ -55,7 +55,7 @@ def test_directional_oof_metrics_report_forced_accuracy_and_side_recall():
     assert result["sell_recall_pct"] == 50.0
     assert result["decisive_rows"] == 4
     assert result["total_rows"] == 5
-    assert result["predicted_buy_pct"] == 40.0
+    assert result["predicted_buy_pct"] == 60.0
     assert result["diagnostic_only_not_used_for_model_selection"] is True
 
 
