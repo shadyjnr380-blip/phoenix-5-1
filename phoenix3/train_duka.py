@@ -2,6 +2,7 @@ from __future__ import annotations
 import argparse
 import importlib
 import time
+import hashlib
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import numpy as np
@@ -82,6 +83,32 @@ def to_m15(m1):
     return out.loc[counts == 15].dropna(subset=["open", "high", "low", "close"])
 
 
+def load_macro_archive(macro_dir, pair):
+    """Load normalized provider exports; never synthesize missing macro history."""
+    root = Path(macro_dir)
+    paths = {
+        "releases": root / f"{pair}_releases.csv",
+        "policy_rates": root / f"{pair}_policy_rates.csv",
+        "calendar": root / f"{pair}_calendar.csv",
+    }
+    frames = {}
+    hashes = {}
+    for name, path in paths.items():
+        if not path.is_file():
+            frames[name] = None
+            continue
+        raw = path.read_bytes()
+        if not raw:
+            raise ValueError(f"Macro archive is empty: {path}")
+        hashes[name] = hashlib.sha256(raw).hexdigest()
+        frames[name] = pd.read_csv(path)
+        if frames[name].empty:
+            raise ValueError(f"Macro archive has no rows: {path}")
+    if not any(v is not None for v in frames.values()):
+        raise ValueError(f"No macro archive files found for {pair} in {root}")
+    return frames, hashes
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--pairs", nargs="+", choices=sorted(INSTRUMENTS), default=["EURUSD"])
@@ -90,6 +117,7 @@ def main():
     ap.add_argument("--expiry-bars", type=int, choices=[1], default=1)
     ap.add_argument("--neutral-move", type=float, default=0.0)
     ap.add_argument("--output", default="models_phoenix3")
+    ap.add_argument("--macro-dir", default=None, help="Optional directory with PIT {PAIR}_releases.csv, _policy_rates.csv and _calendar.csv archives")
     a = ap.parse_args()
     if not 180 <= a.days <= 2000:
         raise ValueError("Training history must be 180–2,000 days")
@@ -106,13 +134,27 @@ def main():
         m15 = to_m15(m1)
         m15.to_csv(out / f"{pair}_source_m15.csv", index_label="timestamp")
         m1.to_csv(out / f"{pair}_source_m1.csv", index_label="timestamp")
+        macro_kwargs = {}
+        macro_hashes = {}
+        if a.macro_dir:
+            archives, macro_hashes = load_macro_archive(a.macro_dir, pair)
+            macro_kwargs = {
+                "macro_releases": archives["releases"],
+                "macro_policy_rates": archives["policy_rates"],
+                "macro_calendar": archives["calendar"],
+                "macro_strict_pit": True,
+            }
         report = research(
             pair, m15, payout=a.payout, expiry_bars=a.expiry_bars,
             neutral_move=a.neutral_move, output_dir=out,
             feed_type="DUKASCOPY_BID — STANDARD FX; NOT BROKER EXECUTION FEED",
-            execution_m1=m1, entry_lead_seconds=60, expiry_minutes=15
+            execution_m1=m1, entry_lead_seconds=60, expiry_minutes=15,
+            **macro_kwargs
         )
-        print(pair, report["test"])
+        if macro_hashes:
+            report["fundamental_intelligence"]["source_archive_sha256"] = macro_hashes
+            (out / f"{pair}_report.json").write_text(__import__("json").dumps(report, indent=2, allow_nan=False))
+        print(pair, report["test"], report.get("fundamental_intelligence"))
 
 
 if __name__ == "__main__":
