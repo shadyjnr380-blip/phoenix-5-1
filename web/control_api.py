@@ -151,7 +151,7 @@ def _init_db():
         con.execute("""
             INSERT OR IGNORE INTO telegram_delivery_settings(id,predictions_enabled,updated_at)
             VALUES(1,0,?)
-        """, (_utc(),))
+        """, (datetime.now(timezone.utc).isoformat(),))
 _init_db()
 
 @app.middleware("http")
