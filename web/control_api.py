@@ -109,6 +109,23 @@ def _init_db():
         """)
         con.execute("CREATE INDEX IF NOT EXISTS idx_otc_history_time ON otc_history_candles(timeframe_s,timestamp_s)")
         con.execute("""
+            CREATE TABLE IF NOT EXISTS otc_bridge_diagnostic (
+                id INTEGER PRIMARY KEY CHECK(id=1),
+                reported_at TEXT NOT NULL,
+                hook_supported INTEGER NOT NULL,
+                hook_installed INTEGER NOT NULL,
+                websocket_seen INTEGER NOT NULL,
+                websocket_connected INTEGER NOT NULL,
+                authenticated INTEGER NOT NULL,
+                websocket_host TEXT NOT NULL,
+                stream_event_count INTEGER NOT NULL,
+                text_frame_count INTEGER NOT NULL,
+                binary_frame_count INTEGER NOT NULL,
+                last_frame_at_ms INTEGER NOT NULL,
+                diagnostic_detail TEXT NOT NULL
+            )
+        """)
+        con.execute("""
             CREATE TABLE IF NOT EXISTS otc_feed_heartbeat (
                 id INTEGER PRIMARY KEY CHECK(id=1),
                 authenticated INTEGER NOT NULL,
@@ -203,6 +220,51 @@ def require_control_token(authorization: str | None = Header(default=None)) -> N
         raise HTTPException(status_code=503, detail="Control API is locked: set ENGINE30_CONTROL_TOKEN in the deployment environment.")
     if authorization != f"Bearer {expected}":
         raise HTTPException(status_code=401, detail="Dashboard access token is missing or invalid.")
+
+@app.post("/api/feed/diagnostic")
+async def ingest_feed_diagnostic(request: Request, x_feed_key: str | None = Header(default=None)):
+    expected = os.getenv("ENGINE30_FEED_INGEST_TOKEN", "")
+    if not expected:
+        control_key = os.getenv("ENGINE30_CONTROL_TOKEN", "")
+        if control_key:
+            expected = hmac.new(control_key.encode("utf-8"), b"phoenix3-feed-ingest-v1", hashlib.sha256).hexdigest()
+    if not expected or not x_feed_key or not hmac.compare_digest(x_feed_key, expected):
+        raise HTTPException(status_code=401, detail="Feed relay key is missing or invalid.")
+    try:
+        payload = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Diagnostic must be valid JSON.")
+    if not isinstance(payload, dict) or payload.get("symbol") != "EURUSD_otc":
+        raise HTTPException(status_code=422, detail="Only EUR/USD OTC bridge diagnostics are accepted.")
+    host = str(payload.get("websocketHost", ""))[:160]
+    if host and host != "demo-api-eu.po.market":
+        host = "REJECTED:" + host
+    def flag(key):
+        return 1 if payload.get(key) is True else 0
+    values = (
+        _utc(), flag("hookSupported"), flag("hookInstalled"), flag("websocketSeen"),
+        flag("websocketConnected"), flag("authenticated"), host,
+        max(0, min(int(payload.get("streamEventCount", 0) or 0), 2147483647)),
+        max(0, min(int(payload.get("textFrameCount", 0) or 0), 2147483647)),
+        max(0, min(int(payload.get("binaryFrameCount", 0) or 0), 2147483647)),
+        max(0, min(int(payload.get("lastFrameAt", 0) or 0), 9223372036854775807)),
+        str(payload.get("diagnosticDetail", ""))[:500],
+    )
+    with _db() as con:
+        con.execute("""INSERT INTO otc_bridge_diagnostic
+            (id,reported_at,hook_supported,hook_installed,websocket_seen,websocket_connected,
+             authenticated,websocket_host,stream_event_count,text_frame_count,binary_frame_count,
+             last_frame_at_ms,diagnostic_detail)
+            VALUES(1,?,?,?,?,?,?,?,?,?,?,?,?)
+            ON CONFLICT(id) DO UPDATE SET reported_at=excluded.reported_at,
+             hook_supported=excluded.hook_supported,hook_installed=excluded.hook_installed,
+             websocket_seen=excluded.websocket_seen,websocket_connected=excluded.websocket_connected,
+             authenticated=excluded.authenticated,websocket_host=excluded.websocket_host,
+             stream_event_count=excluded.stream_event_count,text_frame_count=excluded.text_frame_count,
+             binary_frame_count=excluded.binary_frame_count,last_frame_at_ms=excluded.last_frame_at_ms,
+             diagnostic_detail=excluded.diagnostic_detail""", values)
+    return {"ok": True, "diagnostic_received": True, "reported_at": values[0]}
+
 
 @app.post("/api/feed/ingest")
 async def ingest_feed(request: Request, x_feed_key: str | None = Header(default=None)):
@@ -329,7 +391,22 @@ def _feed_status() -> dict[str, str]:
             "SELECT MAX(timestamp_ms) AS latest_ms FROM otc_ticks WHERE symbol='EURUSD_otc'"
         ).fetchone()
     if heartbeat is None or latest is None or latest["latest_ms"] is None:
-        return {"status": "NOT CONNECTED", "detail": "No authenticated Pocket Option EUR/USD OTC bridge data has reached the cloud relay."}
+        with _db() as con:
+            diagnostic = con.execute("SELECT * FROM otc_bridge_diagnostic WHERE id=1").fetchone()
+        if diagnostic is None:
+            return {"status": "NOT CONNECTED", "detail": "No bridge diagnostic or authenticated Pocket Option EUR/USD OTC data has reached the cloud relay."}
+        age = (datetime.now(timezone.utc) - datetime.fromisoformat(diagnostic["reported_at"])).total_seconds()
+        if age > 60:
+            return {"status": "BRIDGE OFFLINE", "detail": f"Last bridge diagnostic was {int(age)} seconds ago."}
+        if not diagnostic["hook_supported"] or not diagnostic["hook_installed"]:
+            return {"status": "BRIDGE HOOK ERROR", "detail": "Android WebView did not install the Pocket Option WebSocket capture hook."}
+        if not diagnostic["websocket_seen"]:
+            return {"status": "WAITING FOR POCKET OPTION", "detail": "Bridge is online, but no Pocket Option market WebSocket has been observed. Keep the logged-in DEMO EURUSD_otc chart open."}
+        if not diagnostic["websocket_connected"]:
+            return {"status": "WEBSOCKET DISCONNECTED", "detail": "Pocket Option WebSocket was observed but is currently disconnected."}
+        if not diagnostic["authenticated"]:
+            return {"status": "WAITING FOR AUTH", "detail": "Pocket Option WebSocket is connected but its success-auth confirmation has not been observed."}
+        return {"status": "WAITING FOR OTC TICKS", "detail": f"Authenticated socket has no accepted EURUSD_otc ticks yet. Text frames: {diagnostic['text_frame_count']}; binary frames: {diagnostic['binary_frame_count']}; detail: {diagnostic['diagnostic_detail'] or 'No parser error recorded.'}"}
     try:
         last_seen_ms = int(datetime.fromisoformat(heartbeat["last_seen_at"]).timestamp() * 1000)
     except (TypeError, ValueError):
