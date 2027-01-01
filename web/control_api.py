@@ -14,12 +14,12 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse\nfrom fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
 ROOT = Path(__file__).resolve().parent
 WEB = ROOT
-app = FastAPI(title="ENGINE 3.0 PRO Control API", docs_url=None, redoc_url=None)
+app = FastAPI(title="ENGINE 3.0 PRO Control API", docs_url=None, redoc_url=None)\napp.add_middleware(\n    CORSMiddleware,\n    allow_origins=["https://appassets.androidplatform.net"],\n    allow_credentials=False,\n    allow_methods=["GET", "POST", "OPTIONS"],\n    allow_headers=["Authorization", "Content-Type"],\n)
 app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
 _lock = threading.RLock()
 
