@@ -60,11 +60,9 @@ def test_otc_training_uses_separate_candidate_and_wilson_gate():
 def test_otc_candidate_export_requires_exact_pocket_option_provenance(monkeypatch):
     import pytest
     import phoenix.otc_training as training
-    class Runtime:
-        @staticmethod
-        def load_verified_otc_candles():
-            return {"symbol": "EURUSD", "source": "Dukascopy", "verified": True, "timeframes": {}}
-    import sys
-    monkeypatch.setitem(sys.modules, "phoenix.pocket_option_runtime", Runtime)
+    import sys, types
+    runtime = types.ModuleType("phoenix.pocket_option_runtime")
+    runtime.load_verified_otc_candles = lambda: {"symbol": "EURUSD", "source": "Dukascopy", "verified": True, "timeframes": {}}
+    monkeypatch.setitem(sys.modules, "phoenix.pocket_option_runtime", runtime)
     with pytest.raises(RuntimeError, match="exact EURUSD_otc"):
         training._verified_frames()
