@@ -982,7 +982,7 @@ def test_training_tournament_includes_diverse_regularized_model_candidates():
         "logistic", "logistic_strong_regularization",
         "extra_trees", "extra_trees_conservative",
         "random_forest", "random_forest_conservative",
-        "hist_gradient", "hist_gradient_conservative"
+        "hist_gradient", "hist_gradient_conservative", "temporal_window_mlp"
     }
     assert candidates["random_forest"] is not candidates["extra_trees"]
     assert candidates["extra_trees_conservative"] is not candidates["extra_trees"]
