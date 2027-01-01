@@ -74,3 +74,13 @@ def test_challenger_gate_keeps_human_approval():
     assert challenger_decision(champ, challenger)["eligible"]
     weak={**challenger,"win_rate":.59}
     assert not challenger_decision(champ, weak)["eligible"]
+
+
+def test_calibration_reports_directional_confidence_separately_from_top_class():
+    p = np.array([[.8,.1,.1],[.1,.1,.8],[.1,.8,.1]])
+    result = calibration_report(p, [-1,1,0])
+    assert result["decisive_outcome_rows"] == 2
+    assert result["directional_accuracy_excluding_neutral"] == 1.0
+    assert result["directional_ece"] == pytest.approx(1 - (.8 / .9))
+    assert sum(row["count"] for row in result["directional_reliability_bins"]) == 2
+    assert result["mean_directional_probability_mass"] == pytest.approx(.9)
