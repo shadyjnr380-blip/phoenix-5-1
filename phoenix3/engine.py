@@ -1194,26 +1194,34 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
             "descriptive_locked_test_only": True,
         }
     non_temporal_candidates = [n for n in names if n != "temporal_window_mlp"]
-    non_temporal_champion = min(
-        non_temporal_candidates,
-        key=lambda n: tournament_scorecard[n]["selection_log_loss"],
-    )
-    temporal_challenger_comparison = {
-        "temporal_model": "temporal_window_mlp",
-        "comparison_champion": non_temporal_champion,
-        "champion_chosen_on": "chronological_development_oof_only",
-        "locked_test_rows": int(len(te)),
-        "temporal_log_loss_minus_champion": float(
-            locked_test_candidate_metrics["temporal_window_mlp"]["multiclass_log_loss"]
-            - locked_test_candidate_metrics[non_temporal_champion]["multiclass_log_loss"]
-        ),
-        "temporal_brier_minus_champion": float(
-            locked_test_candidate_metrics["temporal_window_mlp"]["multiclass_brier_score"]
-            - locked_test_candidate_metrics[non_temporal_champion]["multiclass_brier_score"]
-        ),
-        "locked_test_used_for_selection_or_promotion": False,
-        "promotion_status": "NOT_PROMOTED_RESEARCH_ONLY",
-    }
+    if "temporal_window_mlp" in locked_test_candidate_metrics and non_temporal_candidates:
+        non_temporal_champion = min(
+            non_temporal_candidates,
+            key=lambda n: tournament_scorecard[n]["selection_log_loss"],
+        )
+        temporal_challenger_comparison = {
+            "temporal_model": "temporal_window_mlp",
+            "comparison_champion": non_temporal_champion,
+            "champion_chosen_on": "chronological_development_oof_only",
+            "locked_test_rows": int(len(te)),
+            "temporal_log_loss_minus_champion": float(
+                locked_test_candidate_metrics["temporal_window_mlp"]["multiclass_log_loss"]
+                - locked_test_candidate_metrics[non_temporal_champion]["multiclass_log_loss"]
+            ),
+            "temporal_brier_minus_champion": float(
+                locked_test_candidate_metrics["temporal_window_mlp"]["multiclass_brier_score"]
+                - locked_test_candidate_metrics[non_temporal_champion]["multiclass_brier_score"]
+            ),
+            "locked_test_used_for_selection_or_promotion": False,
+            "promotion_status": "NOT_PROMOTED_RESEARCH_ONLY",
+        }
+    else:
+        temporal_challenger_comparison = {
+            "temporal_model": "temporal_window_mlp",
+            "status": "NOT_PRESENT_IN_INJECTED_TEST_MODEL_SET",
+            "locked_test_used_for_selection_or_promotion": False,
+            "promotion_status": "NOT_PROMOTED_RESEARCH_ONLY",
+        }
     report = {
         "version": "4.1.0",
         "pair": pair,
