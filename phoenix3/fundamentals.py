@@ -82,12 +82,13 @@ def build_fundamental_features(decision_times, pair, releases=None,
 
     for currency, suffix in ((base, "base"), (quote, "quote")):
         subset = rel[rel["currency"] == currency] if len(rel) else rel
-        latest_z, latest_age, surprise_30d, release_count = [], [], [], []
+        latest_z, latest_age, surprise_30d, release_count, release_available = [], [], [], [], []
         for t in times:
             visible = subset[subset["timestamp"] <= t]
             if visible.empty:
                 latest_z.append(0.0); latest_age.append(9999.0)
                 surprise_30d.append(0.0); release_count.append(0.0)
+                release_available.append(0.0)
                 continue
             last = visible.iloc[-1]
             age = max(0.0, (t - last["timestamp"]).total_seconds() / 60)
@@ -97,10 +98,12 @@ def build_fundamental_features(decision_times, pair, releases=None,
             latest_age.append(age)
             surprise_30d.append(float(z.mean()) if len(z) else 0.0)
             release_count.append(float(len(recent)))
+            release_available.append(1.0)
         out[f"macro_{suffix}_latest_surprise_z"] = latest_z
         out[f"macro_{suffix}_minutes_since_release"] = latest_age
         out[f"macro_{suffix}_surprise_mean_30d"] = surprise_30d
         out[f"macro_{suffix}_releases_30d"] = release_count
+        out[f"macro_{suffix}_release_data_available"] = release_available
 
     rates = _validate_frame(policy_rates, RATE_COLUMNS, "policy_rates")
     if len(rates):
