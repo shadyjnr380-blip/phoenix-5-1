@@ -338,7 +338,10 @@ def make_features(m15: pd.DataFrame, execution_m1: pd.DataFrame | None = None) -
     f=pd.concat([f,micro],axis=1)
     # A fixed, ordered M15 history window gives the temporal challenger access
     # to recent sequence shape. Positive shifts guarantee causal past-only input.
-    for lag in TEMPORAL_CONTEXT_LAGS:
-        for name in TEMPORAL_CONTEXT_BASE:
-            f[f"{name}_lag{lag}"] = f[name].shift(lag)
+    temporal_columns = {
+        f"{name}_lag{lag}": f[name].shift(lag)
+        for lag in TEMPORAL_CONTEXT_LAGS
+        for name in TEMPORAL_CONTEXT_BASE
+    }
+    f = pd.concat([f, pd.DataFrame(temporal_columns, index=f.index)], axis=1)
     return f.replace([np.inf,-np.inf],np.nan)
