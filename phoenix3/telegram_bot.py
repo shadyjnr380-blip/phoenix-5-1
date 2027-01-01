@@ -36,13 +36,15 @@ class PhoenixTelegramBot:
                 key TEXT PRIMARY KEY, value TEXT NOT NULL
             )""")
             db.execute("""CREATE TABLE IF NOT EXISTS phoenix3_forecast_results (
-                signal_candle TEXT PRIMARY KEY, pair TEXT NOT NULL,
+                signal_candle TEXT NOT NULL, pair TEXT NOT NULL,
                 direction TEXT NOT NULL, qualified_direction TEXT NOT NULL,
                 entry_time TEXT NOT NULL, expiry_time TEXT NOT NULL,
                 entry_price REAL, exit_price REAL,
                 forced_result TEXT, qualified_result TEXT,
-                settled_at TEXT, notified_at TEXT
+                settled_at TEXT, notified_at TEXT,
+                PRIMARY KEY (pair, signal_candle)
             )""")
+        self.ensure_forecast_schema()
 
     @contextmanager
     def connect(self):
@@ -70,6 +72,33 @@ class PhoenixTelegramBot:
                 ON CONFLICT(key) DO UPDATE SET value=excluded.value""",
                 (key, str(value)),
             )
+
+    def ensure_forecast_schema(self):
+        """Migrate legacy candle-only keys to pair+candle keys without losing results."""
+        with self.connect() as db:
+            info = db.execute("PRAGMA table_info(phoenix3_forecast_results)").fetchall()
+            primary_key = [row[1] for row in sorted(info, key=lambda row: row[5]) if row[5]]
+            if primary_key == ["pair", "signal_candle"]:
+                return
+            if info:
+                db.execute("ALTER TABLE phoenix3_forecast_results RENAME TO phoenix3_forecast_results_legacy")
+            db.execute("""CREATE TABLE phoenix3_forecast_results (
+                signal_candle TEXT NOT NULL, pair TEXT NOT NULL,
+                direction TEXT NOT NULL, qualified_direction TEXT NOT NULL,
+                entry_time TEXT NOT NULL, expiry_time TEXT NOT NULL,
+                entry_price REAL, exit_price REAL,
+                forced_result TEXT, qualified_result TEXT,
+                settled_at TEXT, notified_at TEXT,
+                PRIMARY KEY (pair, signal_candle)
+            )""")
+            if info:
+                db.execute("""INSERT OR IGNORE INTO phoenix3_forecast_results
+                    (signal_candle,pair,direction,qualified_direction,entry_time,expiry_time,
+                     entry_price,exit_price,forced_result,qualified_result,settled_at,notified_at)
+                    SELECT signal_candle,pair,direction,qualified_direction,entry_time,expiry_time,
+                           entry_price,exit_price,forced_result,qualified_result,settled_at,notified_at
+                    FROM phoenix3_forecast_results_legacy""")
+                db.execute("DROP TABLE phoenix3_forecast_results_legacy")
 
     def api_url(self, method):
         return f"https://api.telegram.org/bot{self.token}/{method}"
@@ -219,9 +248,9 @@ class PhoenixTelegramBot:
                 db.execute(
                     """UPDATE phoenix3_forecast_results SET entry_price=?,exit_price=?,
                     forced_result=?,qualified_result=?,settled_at=?
-                    WHERE signal_candle=? AND settled_at IS NULL""",
+                    WHERE signal_candle=? AND pair=? AND settled_at IS NULL""",
                     (entry_price, exit_price, forced_result, qualified_result,
-                     now.isoformat(), candle),
+                     now.isoformat(), candle, pair),
                 )
 
         # Retry result notifications if Telegram was briefly unavailable.
@@ -248,8 +277,8 @@ class PhoenixTelegramBot:
             await self.send(client, chat_id, message)
             with self.connect() as db:
                 db.execute(
-                    "UPDATE phoenix3_forecast_results SET notified_at=? WHERE signal_candle=?",
-                    (datetime.now(timezone.utc).isoformat(), candle),
+                    "UPDATE phoenix3_forecast_results SET notified_at=? WHERE pair=? AND signal_candle=?",
+                    (datetime.now(timezone.utc).isoformat(), pair, candle),
                 )
 
     def status_text(self):

@@ -49,6 +49,7 @@ def make_bot(tmp_path, frame=None):
         db.execute("""CREATE TABLE IF NOT EXISTS phoenix3_telegram_state (
             key TEXT PRIMARY KEY, value TEXT NOT NULL
         )""")
+    bot.ensure_forecast_schema()
     return bot
 
 
@@ -123,3 +124,19 @@ def test_metric_snapshot_preserves_separate_validation_tracks():
     assert snapshot["signals"] == 25
     assert snapshot["accuracy_pct_excluding_ties"] == 54.0
     assert "internal_debug" not in snapshot
+
+
+
+def test_forecasts_for_different_pairs_do_not_overwrite_each_other(tmp_path):
+    bot = make_bot(tmp_path)
+    close_time = datetime(2027, 1, 1, 10, 0, tzinfo=timezone.utc)
+    for pair, direction in (("EURUSD", "BUY"), ("GBPUSD", "SELL")):
+        bot.record_forecast({
+            "pair": pair, "close_time": close_time,
+            "directional_forecast": direction, "qualified_signal": "WAIT",
+        })
+    with bot.connect() as db:
+        rows = db.execute(
+            "SELECT pair,direction FROM phoenix3_forecast_results ORDER BY pair"
+        ).fetchall()
+    assert rows == [("EURUSD", "BUY"), ("GBPUSD", "SELL")]
