@@ -214,7 +214,7 @@ public class MainActivity extends Activity {
                     ticks.put(tick);
                 } else if ("history_candles".equals(event.optString("type"))) {
                     JSONObject data = event.optJSONObject("data");
-                    if (data != null && "EURUSD_otc".equals(data.optString("symbol"))) history.put(data);
+                    if (data != null && "EURUSD_otc".equals(data.optString("symbol")) && history.length() < 8) history.put(data);
                 }
             }
             JSONObject payload = new JSONObject();
@@ -247,8 +247,9 @@ public class MainActivity extends Activity {
                 JSONObject response = new JSONObject(responseText);
                 lastRelayedId = maxId;
                 int accepted = response.optInt("accepted", 0);
-                runOnUiThread(() -> cloudStatus.setText("Cloud relay: connected · accepted ticks " + accepted
-                    + " · bridge session authenticated"));
+                int acceptedHistory = response.optInt("accepted_history", 0);
+                runOnUiThread(() -> cloudStatus.setText("Cloud relay: connected · ticks " + accepted
+                    + " · historical candles " + acceptedHistory + " · authenticated"));
             } else if (code == 401) {
                 runOnUiThread(() -> cloudStatus.setText("Cloud relay key rejected. Tap Connect cloud to re-enter your key."));
             } else {
