@@ -29,6 +29,22 @@ FEATURES = [
     "m1_close_location_15","m1_tick_volume_z","m1_tick_volume_available"
 ]
 
+# Ordered historical context for the temporal-window challenger. Each lag is
+# strictly from a previously completed M15 feature row; no future values enter.
+TEMPORAL_CONTEXT_BASE = (
+    "ret1", "ret4", "ret8", "realized_vol", "ema_gap_8_21",
+    "rsi", "adx_14", "m1_ret_5", "m1_efficiency_15",
+    "regime_trend_efficiency_20",
+)
+TEMPORAL_CONTEXT_LAGS = (1, 2, 4, 8)
+TEMPORAL_CONTEXT_FEATURES = tuple(
+    f"{name}_lag{lag}"
+    for lag in TEMPORAL_CONTEXT_LAGS
+    for name in TEMPORAL_CONTEXT_BASE
+)
+FEATURES += list(TEMPORAL_CONTEXT_FEATURES)
+
+
 
 def _m1_microstructure_features(m15: pd.DataFrame, m1: pd.DataFrame | None,
                                 atr: pd.Series) -> pd.DataFrame:
@@ -320,4 +336,9 @@ def make_features(m15: pd.DataFrame, execution_m1: pd.DataFrame | None = None) -
     # Concatenate the aligned feature block once to avoid repeated DataFrame
     # column insertion and fragmentation during long historical retraining.
     f=pd.concat([f,micro],axis=1)
+    # A fixed, ordered M15 history window gives the temporal challenger access
+    # to recent sequence shape. Positive shifts guarantee causal past-only input.
+    for lag in TEMPORAL_CONTEXT_LAGS:
+        for name in TEMPORAL_CONTEXT_BASE:
+            f[f"{name}_lag{lag}"] = f[name].shift(lag)
     return f.replace([np.inf,-np.inf],np.nan)
