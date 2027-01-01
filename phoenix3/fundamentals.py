@@ -81,17 +81,23 @@ def _prepare_releases(releases, strict_pit):
     rel["consensus_snapshot_at_utc"] = _optional_utc(
         rel, "consensus_snapshot_at_utc", rel["timestamp"], "releases"
     )
-    rel["retrieved_at_utc"] = _optional_utc(
-        rel, "retrieved_at_utc", rel["released_at_utc"], "releases"
+    # Historical vendor "retrieved_at" is ingestion time, not when the
+    # market first knew the actual. Keep it for provenance, but use the
+    # provider's historical first-available timestamp for causal visibility.
+    if "retrieved_at_utc" in rel:
+        rel["retrieved_at_utc"] = _utc_times(rel["retrieved_at_utc"], "release retrieval timestamps")
+    rel["actual_available_at"] = _optional_utc(
+        rel, "actual_available_at_utc", rel["released_at_utc"], "releases"
     )
-    rel["actual_available_at"] = rel[["released_at_utc", "retrieved_at_utc"]].max(axis=1)
     rel["pit_valid"] = (
         (rel["consensus_snapshot_at_utc"] < rel["released_at_utc"])
-        & (rel["retrieved_at_utc"] >= rel["released_at_utc"])
+        & (rel["actual_available_at"] >= rel["released_at_utc"])
     )
+    if strict_pit and "actual_available_at_utc" not in rel:
+        raise ValueError("strict PIT releases require actual_available_at_utc (historical first-seen time)")
     if strict_pit and not rel["pit_valid"].all():
         bad = int((~rel["pit_valid"]).sum())
-        raise ValueError(f"strict PIT release archive rejected: {bad} rows lack valid pre-release consensus/release provenance")
+        raise ValueError(f"strict PIT release archive rejected: {bad} rows lack valid pre-release consensus/actual availability provenance")
     rel["surprise"] = rel["actual"] - rel["consensus"]
     rel["category"] = rel["indicator"].map(_category)
     rel = rel.sort_values("actual_available_at", kind="stable").reset_index(drop=True)
@@ -147,6 +153,8 @@ def _prepare_events(calendar, strict_pit):
     )
     if strict_pit and "observed_at_utc" not in events:
         raise ValueError("strict PIT calendar requires observed_at_utc snapshots")
+    if (events["known_at"] > events["timestamp"]).any():
+        raise ValueError("calendar snapshot was observed after its scheduled event")
     return events.sort_values("timestamp", kind="stable")
 
 
