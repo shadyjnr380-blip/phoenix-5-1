@@ -2,7 +2,7 @@ name: PHOENIX 3.0 PRO Pocket Bridge APK
 
 on:
   push:
-    branches: [phoenix-3-0-pro]
+    branches: [phoenix-3-0-pro, phoenix-3-0-pro-apk-release]
     paths:
       - 'pocket-bridge-android/**'
       - '.github/workflows/phoenix30pro-pocket-bridge.yml'
