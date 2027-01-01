@@ -978,6 +978,45 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
         "realized_volatility_high": float(volatility_high),
         "training_rows": int(len(tr)),
     }
+    # Locked-test regime and UTC-hour breakdowns are descriptive only. They
+    # are never fed back into feature, threshold, or model selection.
+    from .intelligence import classify_regime
+    test_regimes = [
+        classify_regime(
+            trend_efficiency=float(data["regime_trend_efficiency_20"].iloc[i]),
+            realized_volatility=float(data["realized_vol"].iloc[i]),
+            trend_low=float(market_regime_cutoffs["trend_efficiency_low"]),
+            trend_high=float(market_regime_cutoffs["trend_efficiency_high"]),
+            volatility_low=float(market_regime_cutoffs["realized_volatility_low"]),
+            volatility_high=float(market_regime_cutoffs["realized_volatility_high"]),
+        )
+        for i in te
+    ]
+    regime_metrics = {}
+    for regime_name in sorted(set(test_regimes)):
+        mask = np.asarray([value == regime_name for value in test_regimes], dtype=bool)
+        regime_metrics[regime_name] = {
+            "rows": int(mask.sum()),
+            "forced_direction": _metrics(returns[te][mask], y[te][mask],
+                test_probs[mask], forced_direction_codes[mask], payout),
+            "qualified": _metrics(returns[te][mask], y[te][mask],
+                test_probs[mask], decision[mask], payout),
+            "descriptive_only": True,
+        }
+    time_of_day_metrics = {}
+    test_hours = pd.DatetimeIndex(data.index[te]).hour
+    for start_hour in range(0, 24, 4):
+        mask = (test_hours >= start_hour) & (test_hours < start_hour + 4)
+        if not mask.any():
+            continue
+        time_of_day_metrics[f"UTC_{start_hour:02d}_{start_hour+3:02d}"] = {
+            "rows": int(mask.sum()),
+            "forced_direction": _metrics(returns[te][mask], y[te][mask],
+                test_probs[mask], forced_direction_codes[mask], payout),
+            "qualified": _metrics(returns[te][mask], y[te][mask],
+                test_probs[mask], decision[mask], payout),
+            "descriptive_only": True,
+        }
     qualified_side_validation = {
         side: _validated_side_metrics(returns[te], y[te], test_probs, decision, code, payout)
         for side, code in (("SELL", -1), ("BUY", 1))
@@ -1025,7 +1064,8 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
         "test_start": str(data.index[te[0]]),
         "test_end": str(data.index[te[-1]]),
         "test_used_for_training_or_selection": False,
-        "regime_metrics": {},
+        "regime_metrics": regime_metrics,
+        "time_of_day_metrics": time_of_day_metrics,
         "test": _metrics(returns[te], y[te], test_probs, decision, payout),
         "forced_direction_test": _metrics(returns[te], y[te], test_probs, forced_direction_codes, payout),
         "forced_direction_policy": "Every eligible M15 row receives BUY or SELL from the larger calibrated directional probability; confidence is separate.",
