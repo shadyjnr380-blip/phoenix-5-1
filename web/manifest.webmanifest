@@ -1,0 +1,12 @@
+{
+  "name":"PHOENIX ENGINE 5.1",
+  "short_name":"PHOENIX 5.1",
+  "description":"EUR/USD OTC paper forecast command centre",
+  "start_url":"/",
+  "scope":"/",
+  "display":"standalone",
+  "orientation":"portrait",
+  "background_color":"#03070d",
+  "theme_color":"#071321",
+  "icons":[{"src":"/static/phoenix-icon.svg","sizes":"any","type":"image/svg+xml","purpose":"any maskable"}]
+}
