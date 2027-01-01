@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import sqlite3
+import hmac
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
@@ -58,6 +59,28 @@ def _init_db():
             )
         """)
         con.execute("CREATE INDEX IF NOT EXISTS idx_predictions_created ON predictions(created_at)")
+        con.execute("""
+            CREATE TABLE IF NOT EXISTS otc_ticks (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                symbol TEXT NOT NULL,
+                timestamp_ms INTEGER NOT NULL,
+                price REAL NOT NULL,
+                received_at TEXT NOT NULL,
+                source TEXT NOT NULL,
+                websocket_host TEXT NOT NULL,
+                UNIQUE(symbol, timestamp_ms, price)
+            )
+        """)
+        con.execute("CREATE INDEX IF NOT EXISTS idx_otc_ticks_time ON otc_ticks(timestamp_ms)")
+        con.execute("""
+            CREATE TABLE IF NOT EXISTS otc_feed_heartbeat (
+                id INTEGER PRIMARY KEY CHECK(id=1),
+                authenticated INTEGER NOT NULL,
+                websocket_connected INTEGER NOT NULL,
+                websocket_host TEXT NOT NULL,
+                last_seen_at TEXT NOT NULL
+            )
+        """)
 _init_db()
 
 @app.middleware("http")
@@ -79,7 +102,7 @@ def record_prediction(symbol: str, direction: str, created_at: str,
                       confidence: float | None = None,
                       source: str = "Pocket Option EUR/USD OTC") -> int:
     """Persist one forecast from the verified prediction runtime."""
-    if symbol != "EURUSD_otc" or direction not in {"BUY", "SELL", "NO SIGNAL"}:
+    if symbol != "EURUSD_otc" or direction not in {"BUY", "SELL", "WAIT", "NO SIGNAL"}:
         raise ValueError("Only EUR/USD OTC BUY/SELL/NO SIGNAL forecasts may be journaled.")
     if source != "Pocket Option EUR/USD OTC":
         raise ValueError("Prediction source must be Pocket Option EUR/USD OTC.")
@@ -108,6 +131,62 @@ def require_control_token(authorization: str | None = Header(default=None)) -> N
     if authorization != f"Bearer {expected}":
         raise HTTPException(status_code=401, detail="Dashboard access token is missing or invalid.")
 
+@app.post("/api/feed/ingest")
+async def ingest_feed(request: Request, x_feed_key: str | None = Header(default=None)):
+    expected = os.getenv("ENGINE30_FEED_INGEST_TOKEN", "")
+    if not expected or not x_feed_key or not hmac.compare_digest(x_feed_key, expected):
+        raise HTTPException(status_code=401, detail="Feed relay key is missing or invalid.")
+    content_length = request.headers.get("content-length")
+    if content_length and int(content_length) > 65536:
+        raise HTTPException(status_code=413, detail="Feed batch is too large.")
+    try:
+        payload = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Feed batch must be valid JSON.")
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=400, detail="Feed batch must be an object.")
+    if payload.get("symbol") != "EURUSD_otc" or payload.get("source") != "Pocket Option EUR/USD OTC":
+        raise HTTPException(status_code=422, detail="Only Pocket Option EUR/USD OTC data is accepted.")
+    host = str(payload.get("websocket_host", ""))
+    if host != "demo-api-eu.po.market":
+        raise HTTPException(status_code=422, detail="WebSocket host is not on the Pocket Option demo allow-list.")
+    if payload.get("authenticated") is not True or payload.get("websocket_connected") is not True:
+        raise HTTPException(status_code=409, detail="The bridge must confirm an authenticated connected Pocket Option session.")
+    ticks = payload.get("ticks")
+    if not isinstance(ticks, list) or len(ticks) > 100:
+        raise HTTPException(status_code=422, detail="A batch must contain between 1 and 100 ticks.")
+    now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+    accepted = 0
+    with _db() as con:
+        for tick in ticks:
+            if not isinstance(tick, dict):
+                continue
+            try:
+                timestamp = float(tick.get("timestamp"))
+                timestamp_ms = int(timestamp if timestamp > 1e12 else timestamp * 1000)
+                price = float(tick.get("price"))
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if not (0.5 <= price <= 2.0) or abs(now_ms - timestamp_ms) > 30000:
+                continue
+            cur = con.execute(
+                """INSERT OR IGNORE INTO otc_ticks
+                (symbol,timestamp_ms,price,received_at,source,websocket_host)
+                VALUES(?,?,?,?,?,?)""",
+                ("EURUSD_otc", timestamp_ms, price, _utc(),
+                 "Pocket Option EUR/USD OTC", host),
+            )
+            accepted += int(cur.rowcount > 0)
+        con.execute(
+            """INSERT INTO otc_feed_heartbeat
+            (id,authenticated,websocket_connected,websocket_host,last_seen_at)
+            VALUES(1,1,1,?,?)
+            ON CONFLICT(id) DO UPDATE SET authenticated=1,websocket_connected=1,
+            websocket_host=excluded.websocket_host,last_seen_at=excluded.last_seen_at""",
+            (host, _utc()),
+        )
+    return {"ok": True, "accepted": accepted, "feed": _feed_status()}
+
 def _adapter(name: str):
     try:
         module_name, attr = name.rsplit(":", 1)
@@ -117,18 +196,29 @@ def _adapter(name: str):
         return None
 
 def _feed_status() -> dict[str, str]:
-    # The Android bridge currently exposes a phone-local API. It is not
-    # reachable from Railway unless a secure cloud relay is deployed.
-    check = _adapter("phoenix.pocket_option_runtime:feed_status")
-    if check is None:
-        return {"status": "NOT CONNECTED", "detail": "Pocket Option cloud relay is not installed."}
+    now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+    with _db() as con:
+        heartbeat = con.execute(
+            "SELECT authenticated,websocket_connected,websocket_host,last_seen_at FROM otc_feed_heartbeat WHERE id=1"
+        ).fetchone()
+        latest = con.execute(
+            "SELECT MAX(timestamp_ms) AS latest_ms FROM otc_ticks WHERE symbol='EURUSD_otc'"
+        ).fetchone()
+    if heartbeat is None or latest is None or latest["latest_ms"] is None:
+        return {"status": "NOT CONNECTED", "detail": "No authenticated Pocket Option EUR/USD OTC bridge data has reached the cloud relay."}
     try:
-        result = check()
-        if not isinstance(result, dict) or not result.get("healthy"):
-            return {"status": "STALE / OFFLINE", "detail": str((result or {}).get("detail", "Feed health check failed."))}
-        return {"status": "CONNECTED", "detail": str(result.get("detail", "Pocket Option EUR/USD OTC verified."))}
-    except Exception as exc:
-        return {"status": "ERROR", "detail": f"Feed check failed: {exc}"}
+        last_seen_ms = int(datetime.fromisoformat(heartbeat["last_seen_at"]).timestamp() * 1000)
+    except (TypeError, ValueError):
+        return {"status": "STALE / OFFLINE", "detail": "Feed heartbeat timestamp is invalid."}
+    tick_age = now_ms - int(latest["latest_ms"])
+    heartbeat_age = now_ms - last_seen_ms
+    if not bool(heartbeat["authenticated"]) or not bool(heartbeat["websocket_connected"]):
+        return {"status": "STALE / OFFLINE", "detail": "Pocket Option session or WebSocket is not authenticated and connected."}
+    if heartbeat["websocket_host"] != "demo-api-eu.po.market":
+        return {"status": "REJECTED", "detail": "Only the allow-listed Pocket Option demo WebSocket host is accepted."}
+    if tick_age < -5000 or tick_age > 20000 or heartbeat_age > 30000:
+        return {"status": "STALE / OFFLINE", "detail": f"Latest OTC tick age is {tick_age} ms; a fresh heartbeat and tick are required."}
+    return {"status": "CONNECTED", "detail": f"Authenticated Pocket Option EUR/USD OTC demo feed is fresh ({tick_age} ms old)."}
 
 def _telegram_status() -> dict[str, str]:
     if not os.getenv("TELEGRAM_BOT_TOKEN") or not os.getenv("TELEGRAM_CHAT_ID"):
