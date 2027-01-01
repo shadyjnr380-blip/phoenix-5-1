@@ -1919,6 +1919,9 @@ def predict_latest(pair: str, candles: pd.DataFrame, model_dir="models_phoenix3"
     decision, side_conflict = _resolve_side_candidates(
         side_passes["BUY"], side_passes["SELL"]
     )
+    confidence_side = decision if decision in ("BUY", "SELL") else directional_forecast
+    confidence_calibration = side_calibrations[confidence_side]
+    directional_confidence = side_analysis[confidence_side]["calibrated_hit_rate_estimate_pct"] / 100.0
     side_validation = report.get("qualified_side_validation", {}).get(decision, {}) if decision != "WAIT" else {}
     validated_win_rate = side_validation.get("validated_win_rate_pct")
     confidence_tier = "HIGHER_RELATIVE_CONFIDENCE" if directional_confidence >= 0.60 else "LOWER_RELATIVE_CONFIDENCE"
@@ -1969,6 +1972,7 @@ def predict_latest(pair: str, candles: pd.DataFrame, model_dir="models_phoenix3"
         "recommendation_policy": "QUALIFIED_ONLY",
         "flex_signal_status": "EXPERIMENTAL_ONLY_NOT_RECOMMENDED",
         "directional_forecast": directional_forecast,
+        "directional_forecast_confidence_pct": side_analysis[directional_forecast]["calibrated_hit_rate_estimate_pct"],
         "confidence_tier": confidence_tier,
         "forecast_confidence": directional_confidence,
         "forecast_confidence_type": (
