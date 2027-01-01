@@ -104,7 +104,7 @@ def calibration_report(probabilities, outcomes, bins=10):
             "mean_directional_probability_mass": float(np.mean(p[:, 0] + p[:, 2]))}
 
 
-def data_integrity_report(candles, *, expected_seconds=900, max_gap_multiple=1.5):
+def data_integrity_report(candles, *, expected_seconds=900, max_gap_multiple=1.5, now=None):
     """Return explicit feed-quality flags without silently repairing source candles."""
     import pandas as pd
     if not isinstance(candles, pd.DataFrame):
@@ -125,14 +125,27 @@ def data_integrity_report(candles, *, expected_seconds=900, max_gap_multiple=1.5
             flags.append({"code": "TIMESTAMPS_NOT_SORTED"})
         if len(idx) and ((idx.minute % 15 != 0) | (idx.second != 0) | (idx.microsecond != 0)).any():
             flags.append({"code": "MISALIGNED_M15_TIMESTAMP"})
+        if len(idx):
+            import pandas as pd
+            current_time = pd.Timestamp.now(tz="UTC") if now is None else pd.Timestamp(now)
+            if current_time.tzinfo is None:
+                raise ValueError("now must include a timezone")
+            age_seconds = (current_time.tz_convert("UTC") - idx[-1].tz_convert("UTC")).total_seconds()
+            if age_seconds > expected_seconds * 2:
+                flags.append({"code": "STALE_LATEST_CANDLE", "age_seconds": float(age_seconds)})
+            if age_seconds < -expected_seconds:
+                flags.append({"code": "FUTURE_CANDLE_TIMESTAMP", "ahead_seconds": float(-age_seconds)})
         if len(idx) > 1:
             gaps = idx.to_series().diff().dt.total_seconds().dropna()
-            abnormal = gaps[gaps > expected_seconds * max_gap_multiple]
-            if len(abnormal):
-                flags.append({"code": "MISSING_OR_STALE_CANDLES", "count": int(len(abnormal)),
-                              "largest_gap_seconds": float(abnormal.max())})
             if (gaps <= 0).any():
                 flags.append({"code": "NON_POSITIVE_TIME_GAP"})
+            # Only the newest three intervals matter for live actionability.
+            # Older weekend/holiday closures must not make a fresh feed unhealthy.
+            recent_gaps = gaps.tail(3)
+            abnormal = recent_gaps[recent_gaps > expected_seconds * max_gap_multiple]
+            if len(abnormal):
+                flags.append({"code": "MISSING_OR_STALE_CANDLES", "count": int(len(abnormal)),
+                              "largest_recent_gap_seconds": float(abnormal.max())})
     values = candles[required].apply(pd.to_numeric, errors="coerce").to_numpy(dtype=float)
     if not np.isfinite(values).all():
         flags.append({"code": "NON_FINITE_OHLC", "count": int((~np.isfinite(values)).sum())})
