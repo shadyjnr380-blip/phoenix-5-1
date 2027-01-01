@@ -1634,6 +1634,8 @@ def predict_latest(pair: str, candles: pd.DataFrame, model_dir="models_phoenix3"
         np.asarray([raw_directional_score]), confidence_calibration
     )[0])
     consensus_pct = float(100 * directional_support_weight / total_active_weight)
+    buy_votes = sum(vote == "BUY" for vote in ensemble_member_votes.values())
+    sell_votes = sum(vote == "SELL" for vote in ensemble_member_votes.values())
     decision = "WAIT"
     spec = report.get("thresholds", {}).get(directional_forecast)
     if (confidence_calibration.get("enabled") and spec
@@ -1692,7 +1694,7 @@ def predict_latest(pair: str, candles: pd.DataFrame, model_dir="models_phoenix3"
         "specialist_votes": ensemble_member_votes,
         "consensus_votes": {"BUY": buy_votes, "SELL": sell_votes},
         "consensus_agreement_pct": consensus_pct,
-        "forecast_status": "CONSENSUS_FORECAST" if consensus_count >= 2 else "LOW_CONSENSUS_FORECAST",
+        "forecast_status": "CONSENSUS_FORECAST" if consensus_pct >= 50.0 else "LOW_CONSENSUS_FORECAST",
         "p_sell": float(p[0]),
         "p_wait": float(p[1]), "p_buy": float(p[2]),
         "thresholds": report["thresholds"], "feed_type": report["feed_type"],
