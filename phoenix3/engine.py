@@ -730,6 +730,17 @@ def _split_purged_policy_rows(policy_rows, horizon=2, min_rows=100):
     return fit_rows, threshold_rows
 
 
+def _resolve_side_candidates(buy_passes, sell_passes):
+    """Resolve independent BUY/SELL gates without treating a failed side as support for the other."""
+    if bool(buy_passes) and bool(sell_passes):
+        return "WAIT", "BOTH_SIDES_PASS_CONFLICT"
+    if bool(buy_passes):
+        return "BUY", None
+    if bool(sell_passes):
+        return "SELL", None
+    return "WAIT", "NO_SIDE_PASSED"
+
+
 def _fit_directional_confidence_calibrator(scores, correct, min_samples=100):
     """Map directional scores to empirical hit-rate estimates using development rows only."""
     from sklearn.isotonic import IsotonicRegression
@@ -1374,13 +1385,31 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
     )
 
     break_even = 1 / (1 + payout)
+    directional_side_calibrations = {}
     thresholds = {}
     for side, side_code in (("SELL", -1), ("BUY", 1)):
+        fit_side_scores = _directional_score(
+            confidence_fit_probs, np.full(len(confidence_fit_probs), side_code, dtype=int)
+        )
+        fit_side_correct = (confidence_fit_actual == side_code).astype(int)
+        side_calibration = _fit_directional_confidence_calibrator(
+            fit_side_scores[decisive_fit], fit_side_correct[decisive_fit]
+        )
+        side_calibration["fit_rows"] = int(decisive_fit.sum())
+        side_calibration["threshold_selection_rows"] = int(len(threshold_selection_rows))
+        side_calibration["purged_rows_between_slices"] = 2
+        directional_side_calibrations[side] = side_calibration
+
         best = None
-        if confidence_calibration.get("enabled"):
+        if side_calibration.get("enabled"):
+            threshold_side_scores = _directional_score(
+                threshold_probs, np.full(len(threshold_probs), side_code, dtype=int)
+            )
+            threshold_side_confidence = _apply_directional_confidence_calibrator(
+                threshold_side_scores, side_calibration
+            )
             for threshold in np.arange(max(.50, break_even), .996, .005):
-                mask = ((threshold_directions == side_code)
-                        & (calibrated_threshold_confidence >= threshold))
+                mask = threshold_side_confidence >= threshold
                 n = int(mask.sum())
                 if n < 30:
                     continue
@@ -1394,8 +1423,6 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
                 rate = wins / decided if decided else 0.0
                 profit = wins * payout - losses
                 ev = profit / n
-                # Keep the agreed minimum hit-rate floor as well as positive
-                # payout-adjusted expectancy and a Wilson lower bound above chance.
                 if (rate >= 0.60 and ev > 0 and lower > 0.50
                         and (best is None or ev > best["ev"])):
                     best = {"threshold": round(float(threshold), 3), "ev": float(ev),
@@ -1617,6 +1644,7 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
         "thresholds": thresholds,
         "qualified_side_validation": qualified_side_validation,
         "directional_confidence_calibration": confidence_calibration,
+        "directional_side_calibrations": directional_side_calibrations,
         "directional_confidence_locked_test_diagnostics": directional_confidence_test_diagnostics,
         "flex_policy": flex_policy,
         "flex_test": _metrics(returns[te], y[te], test_probs, flex_codes, payout),
