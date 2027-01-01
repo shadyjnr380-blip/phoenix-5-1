@@ -1153,6 +1153,67 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
         side: _validated_side_metrics(returns[te], y[te], test_probs, decision, code, payout)
         for side, code in (("SELL", -1), ("BUY", 1))
     }
+    # Per-candidate locked-test diagnostics are reported only after all
+    # selection decisions are frozen. They never feed back into training,
+    # weighting, threshold selection, or model promotion.
+    locked_test_candidate_metrics = {}
+    test_truth_index = y[te] + 1
+    test_rows = np.arange(len(te))
+    one_hot_truth = np.eye(3)[test_truth_index]
+    for name in names:
+        candidate_probs = calibrated_model(name, te)
+        candidate_choice = np.argmax(candidate_probs, axis=1)
+        candidate_direction = CLASSES[candidate_choice]
+        actual_direction = np.sign(returns[te]).astype(int)
+        directional_mask = candidate_direction != 0
+        decisive_mask = directional_mask & (actual_direction != 0)
+        wins = int((candidate_direction[decisive_mask] == actual_direction[decisive_mask]).sum())
+        losses = int(decisive_mask.sum() - wins)
+        ties = int((directional_mask & (actual_direction == 0)).sum())
+        lower, upper = wilson(wins, wins + losses) if wins + losses else (None, None)
+        locked_test_candidate_metrics[name] = {
+            "rows": int(len(te)),
+            "multiclass_log_loss": float(-np.mean(np.log(np.clip(
+                candidate_probs[test_rows, test_truth_index], 1e-12, 1.0
+            )))),
+            "multiclass_brier_score": float(np.mean(np.sum(
+                (candidate_probs - one_hot_truth) ** 2, axis=1
+            ))),
+            "argmax_accuracy_pct": float(100 * np.mean(candidate_choice == test_truth_index)),
+            "directional_coverage_pct": float(100 * directional_mask.mean()),
+            "directional_signals": int(directional_mask.sum()),
+            "directional_wins": wins,
+            "directional_losses": losses,
+            "directional_ties": ties,
+            "directional_win_rate_pct_excluding_ties": (
+                float(100 * wins / (wins + losses)) if wins + losses else None
+            ),
+            "directional_win_rate_wilson_95_pct": (
+                [float(100 * lower), float(100 * upper)] if lower is not None else None
+            ),
+            "descriptive_locked_test_only": True,
+        }
+    non_temporal_candidates = [n for n in names if n != "temporal_window_mlp"]
+    non_temporal_champion = min(
+        non_temporal_candidates,
+        key=lambda n: tournament_scorecard[n]["selection_log_loss"],
+    )
+    temporal_challenger_comparison = {
+        "temporal_model": "temporal_window_mlp",
+        "comparison_champion": non_temporal_champion,
+        "champion_chosen_on": "chronological_development_oof_only",
+        "locked_test_rows": int(len(te)),
+        "temporal_log_loss_minus_champion": float(
+            locked_test_candidate_metrics["temporal_window_mlp"]["multiclass_log_loss"]
+            - locked_test_candidate_metrics[non_temporal_champion]["multiclass_log_loss"]
+        ),
+        "temporal_brier_minus_champion": float(
+            locked_test_candidate_metrics["temporal_window_mlp"]["multiclass_brier_score"]
+            - locked_test_candidate_metrics[non_temporal_champion]["multiclass_brier_score"]
+        ),
+        "locked_test_used_for_selection_or_promotion": False,
+        "promotion_status": "NOT_PROMOTED_RESEARCH_ONLY",
+    }
     report = {
         "version": "4.1.0",
         "pair": pair,
@@ -1174,6 +1235,8 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
         "random_seed": 41,
         "ensemble_weights": dict(zip(names, map(float, weights))),
         "regime_tournament": regime_tournament,
+        "locked_test_candidate_metrics": locked_test_candidate_metrics,
+        "temporal_challenger_comparison": temporal_challenger_comparison,
         "regime_weights_by_regime": regime_weights_by_regime,
         "model_tournament": {
             "selection_method": "three-fold expanding-window calibrated log loss with instability penalty",
