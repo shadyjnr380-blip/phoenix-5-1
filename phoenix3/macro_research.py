@@ -56,21 +56,28 @@ def audit_point_in_time_releases(releases: pd.DataFrame) -> dict:
     before_release = x["consensus_snapshot_at_utc"] < x["scheduled_at_utc"]
     available = x["retrieved_at_utc"] <= x["decision_at_utc"]
     not_future = x["consensus_snapshot_at_utc"] <= x["decision_at_utc"]
+    # Consensus and actual are separate point-in-time facts. A later actual
+    # value in a historical provider row must not invalidate a valid pre-release
+    # consensus snapshot; it is simply unavailable to that earlier decision.
     actual_visible = (
         x["actual"].isna() |
         (x["released_at_utc"].notna() &
          (x["released_at_utc"] <= x["decision_at_utc"]) &
          (x["retrieved_at_utc"] <= x["decision_at_utc"]))
     )
-    valid = before_release & available & not_future & actual_visible
+    valid = before_release & available & not_future
+    actual_valid = valid & actual_visible & x["actual"].notna()
     duplicate_hashes = int(x["raw_record_hash"].duplicated(keep=False).sum())
     return {
         "rows": int(len(x)),
         "pit_valid_rows": int(valid.sum()),
         "pit_invalid_rows": int((~valid).sum()),
         "pit_coverage_pct": float(100 * valid.mean()) if len(x) else 0.0,
+        "actual_visible_rows": int(actual_valid.sum()),
+        "actual_unavailable_rows": int((valid & ~actual_visible).sum()),
         "duplicate_hash_rows": duplicate_hashes,
         "valid_mask": valid.to_numpy(dtype=bool).tolist(),
+        "actual_valid_mask": actual_valid.to_numpy(dtype=bool).tolist(),
         "rules": {
             "consensus_snapshot_before_scheduled_release": True,
             "provider_retrieval_no_later_than_decision": True,
