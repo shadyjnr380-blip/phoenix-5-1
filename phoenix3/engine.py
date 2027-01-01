@@ -1723,7 +1723,7 @@ def predict_latest(pair: str, candles: pd.DataFrame, model_dir="models_phoenix3"
     validated_win_rate = side_validation.get("validated_win_rate_pct")
     confidence_tier = "HIGHER_RELATIVE_CONFIDENCE" if directional_confidence >= 0.60 else "LOWER_RELATIVE_CONFIDENCE"
     from .intelligence import data_integrity_report, prediction_explanation
-    data_health = data_integrity_report(candles)
+    data_health = data_integrity_report(candles, execution_m1=execution_m1)
     if not data_health.get("healthy", False):
         # Preserve the forced directional forecast, but never qualify a trade
         # when the latest market data is stale, malformed or incomplete.
