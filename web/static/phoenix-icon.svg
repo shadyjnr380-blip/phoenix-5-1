@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+<rect width="512" height="512" rx="112" fill="#fff"/>
+<circle cx="256" cy="245" r="210" fill="#f5faf7" stroke="#138a55" stroke-width="12"/>
+<path d="M246 154Q216 93 155 76Q168 139 209 176L184 213Q165 250 191 292L211 356L244 356L256 296L279 356L312 356L325 291Q351 249 329 211L303 176Q344 139 357 76Q296 93 266 154Z" fill="#138a55" stroke="#0b5133" stroke-width="9" stroke-linejoin="round"/>
+<path d="M220 174Q163 144 119 163Q139 202 191 211M292 174Q349 144 393 163Q373 202 321 211" fill="none" stroke="#0b5133" stroke-width="17" stroke-linecap="round"/>
+<path d="M201 238L235 246M277 246L311 238" stroke="#fff" stroke-width="12" stroke-linecap="round"/>
+<path d="M231 282Q256 300 281 282" fill="none" stroke="#fff" stroke-width="10" stroke-linecap="round"/>
+<path d="M92 395Q158 365 223 393M289 393Q354 365 420 395" fill="none" stroke="#138a55" stroke-width="9" stroke-linecap="round"/>
+<text x="256" y="448" text-anchor="middle" font-family="Arial,sans-serif" font-size="31" font-weight="800" letter-spacing="2" fill="#103d2a">ENGINE 3.0 PRO</text>
+</svg>
