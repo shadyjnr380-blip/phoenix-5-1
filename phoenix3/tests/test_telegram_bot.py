@@ -223,6 +223,7 @@ def test_learning_ledger_settles_verified_m1_outcome(tmp_path):
         "pair": "EURUSD", "close_time": close_time, "model_version": "4.1:testhash",
         "p_sell": 0.1, "p_wait": 0.2, "p_buy": 0.7,
         "directional_forecast": "BUY", "qualified_signal": "WAIT",
+        "data_integrity": {"healthy": True, "flags": []},
     }])
     assert bot.settle_learning_forecasts() == 1
     metrics = bot.learning.recent_performance("EURUSD", "4.1:testhash")
@@ -316,6 +317,7 @@ def test_verified_outcomes_trigger_and_persist_adaptive_weight_proposal(tmp_path
             "pair": "EURUSD", "close_time": candle, "model_version": "v-test",
             "p_sell": 0.2, "p_wait": 0.1, "p_buy": 0.7,
             "directional_forecast": "BUY", "qualified_signal": "WAIT",
+            "data_integrity": {"healthy": True, "flags": []},
             "ensemble_member_probabilities": {
                 "good": [0.05, 0.05, 0.90],
                 "bad": [0.90, 0.05, 0.05],
