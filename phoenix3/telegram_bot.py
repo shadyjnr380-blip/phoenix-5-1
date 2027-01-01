@@ -195,6 +195,7 @@ class PhoenixTelegramBot:
     def settle_learning_forecasts(self):
         """Verify due outcomes from the scheduled iTick M1 entry and expiry prices."""
         settled = 0
+        settled_pairs = set()
         for forecast_id, pair, feed_id, candle_text, expiry_text in self.learning.pending(limit=500):
             candle = datetime.fromisoformat(candle_text)
             entry_time = candle + timedelta(minutes=1)
@@ -213,6 +214,13 @@ class PhoenixTelegramBot:
                 entry_price=entry_price, exit_price=exit_price,
             ):
                 settled += 1
+                settled_pairs.add(pair)
+        # Once a new outcome matures, calculate a research-only adaptive proposal
+        # from verified per-member snapshots. It is stored for review, never applied.
+        for pair in sorted(settled_pairs):
+            proposal = self.learning.adaptive_weight_proposal(pair, min_outcomes=100)
+            if proposal.get("adapted"):
+                self.learning.record_adaptive_proposal(proposal)
         return settled
 
     def ensure_forecast_results_v2(self):
