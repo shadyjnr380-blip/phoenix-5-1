@@ -1170,6 +1170,14 @@ def predict_latest(pair: str, candles: pd.DataFrame, model_dir="models_phoenix3"
         side_validation = {}
     validated_win_rate = side_validation.get("validated_win_rate_pct")
     confidence_tier = "HIGHER_RELATIVE_CONFIDENCE" if directional_confidence >= 0.60 else "LOWER_RELATIVE_CONFIDENCE"
+    from .intelligence import classify_regime, data_integrity_report, prediction_explanation
+    latest_features = f.iloc[-1]
+    regime = classify_regime(
+        trend_efficiency=float(latest_features["regime_trend_efficiency_20"]),
+        realized_volatility=float(latest_features["realized_vol"]),
+    )
+    data_health = data_integrity_report(candles)
+    explanation = prediction_explanation(p, calibrated_members, regime=regime, data_health=data_health)
     return {
         "pair": pair, "signal": decision,
         "qualified_signal": decision, "flex_signal": flex_decision,
@@ -1192,6 +1200,8 @@ def predict_latest(pair: str, candles: pd.DataFrame, model_dir="models_phoenix3"
         "p_sell": float(p[0]),
         "p_wait": float(p[1]), "p_buy": float(p[2]),
         "thresholds": report["thresholds"], "feed_type": report["feed_type"],
+        "market_regime": regime, "data_integrity": data_health,
+        "prediction_explanation": explanation,
         "entry_lead_seconds": report["entry_lead_seconds"], "expiry_minutes": report["expiry_minutes"],
         "mode": "SHADOW / PAPER ONLY"
     }
