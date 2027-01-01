@@ -888,7 +888,11 @@ def _validated_side_metrics(returns, y, probabilities, decisions, side_code, pay
 def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neutral_move=0.0,
              output_dir="models_phoenix3", feed_type="UNSPECIFIED",
              execution_m1: pd.DataFrame | None = None,
-             entry_lead_seconds=60, expiry_minutes=15):
+             entry_lead_seconds=60, expiry_minutes=15,
+             macro_releases: pd.DataFrame | None = None,
+             macro_policy_rates: pd.DataFrame | None = None,
+             macro_calendar: pd.DataFrame | None = None,
+             macro_strict_pit=False):
     if pair not in SUPPORTED_PAIRS:
         raise ValueError("Unsupported pair " + pair + "; PHOENIX supports " + ", ".join(SUPPORTED_PAIRS))
     if expiry_bars != 1:
@@ -905,11 +909,34 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
     if entry_lead_seconds != 60 or expiry_minutes != 15:
         raise ValueError("PHOENIX schedule is fixed to 60-second entry lead and 15-minute expiry")
     f = make_features(candles, execution_m1=execution_m1)
+    feature_columns = list(FEATURES)
+    macro_supplied = any(x is not None for x in (macro_releases, macro_policy_rates, macro_calendar))
+    macro_metadata = {"enabled": bool(macro_supplied), "strict_pit": bool(macro_strict_pit),
+                      "provider_data_supplied": bool(macro_supplied),
+                      "training_status": "NOT_ENABLED" if not macro_supplied else "RESEARCH_TRAINING"}
+    if macro_supplied:
+        from .fundamentals import build_fundamental_features
+        macro = build_fundamental_features(
+            f.index, pair, macro_releases, macro_policy_rates, macro_calendar,
+            strict_pit=macro_strict_pit,
+        )
+        if macro.columns.duplicated().any() or set(macro.columns) & set(f.columns):
+            raise ValueError("Macro feature names collide with technical feature schema")
+        f = pd.concat([f, macro], axis=1)
+        feature_columns.extend(macro.columns.tolist())
+        macro_metadata.update({
+            "feature_count": int(len(macro.columns)),
+            "feature_names": macro.columns.tolist(),
+            "pit_provenance_complete": bool(macro["macro_pit_provenance_complete"].iloc[0] == 1.0) if len(macro) else False,
+            "mean_data_coverage": float(macro["macro_data_coverage"].mean()) if len(macro) else 0.0,
+            "strict_pit_required_for_promotion": True,
+            "promotion_status": "NOT_PROMOTED_RESEARCH_ONLY",
+        })
     labels, trade_returns = make_scheduled_labels(
         candles, execution_m1, entry_lead_seconds=entry_lead_seconds,
         expiry_minutes=expiry_minutes, neutral_move=neutral_move
     )
-    data = f[FEATURES].replace([np.inf, -np.inf], np.nan)
+    data = f[feature_columns].replace([np.inf, -np.inf], np.nan)
     valid = labels.notna() & trade_returns.notna() & data.notna().all(axis=1)
     data, labels, trade_returns = data.loc[valid], labels.loc[valid].astype(int), trade_returns.loc[valid]
     # Purge two M15 bars because the label settles 16 minutes after the signal candle closes.
@@ -1233,7 +1260,8 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
         "payout_net": payout,
         "payout_assumption": "Research assumption only; not a verified live Pocket Option quote.",
         "break_even_probability": break_even,
-        "features": FEATURES,
+        "features": feature_columns,
+        "fundamental_intelligence": macro_metadata,
         "class_order": ["SELL", "WAIT", "BUY"],
         "data_start": str(data.index[0]),
         "data_end": str(data.index[-1]),
@@ -1363,7 +1391,10 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
     return report
 
 
-def predict_latest(pair: str, candles: pd.DataFrame, model_dir="models_phoenix3", expected_feed_type=None, execution_m1: pd.DataFrame | None = None):
+def predict_latest(pair: str, candles: pd.DataFrame, model_dir="models_phoenix3", expected_feed_type=None, execution_m1: pd.DataFrame | None = None,
+                   macro_releases: pd.DataFrame | None = None,
+                   macro_policy_rates: pd.DataFrame | None = None,
+                   macro_calendar: pd.DataFrame | None = None):
     """Return a calibrated shadow signal. WAIT when no validated threshold exists."""
     from joblib import load
     from .features import make_features
@@ -1383,10 +1414,27 @@ def predict_latest(pair: str, candles: pd.DataFrame, model_dir="models_phoenix3"
         raise ValueError("Model feature schema mismatch; retrain artifacts before inference")
     if execution_m1 is None:
         raise ValueError("M1 execution candles are required for feed-consistent microstructure inference")
-    f = make_features(candles, execution_m1=execution_m1).dropna(subset=FEATURES)
+    expected_features = report.get("features")
+    if not isinstance(expected_features, list) or not expected_features:
+        raise ValueError("Model report has no explicit feature schema")
+    f = make_features(candles, execution_m1=execution_m1)
+    macro_columns = [name for name in expected_features if str(name).startswith("macro_")]
+    if macro_columns:
+        if not any(v is not None for v in (macro_releases, macro_policy_rates, macro_calendar)):
+            raise ValueError("This model requires point-in-time macro archives; inference is blocked without them")
+        from .fundamentals import build_fundamental_features
+        macro = build_fundamental_features(
+            f.index, pair, macro_releases, macro_policy_rates, macro_calendar,
+            strict_pit=bool(report.get("fundamental_intelligence", {}).get("strict_pit", False)),
+        )
+        f = pd.concat([f, macro], axis=1)
+    missing_features = set(expected_features) - set(f.columns)
+    if missing_features:
+        raise ValueError(f"Required model features unavailable: {sorted(missing_features)}")
+    f = f.dropna(subset=expected_features)
     if f.empty:
         raise ValueError("No complete feature row available")
-    x = f[FEATURES].iloc[[-1]].to_numpy()
+    x = f[expected_features].iloc[[-1]].to_numpy()
     model_weights = report.get("ensemble_weights")
     if not isinstance(model_weights, dict) or not model_weights:
         raise ValueError("Model report has no valid ensemble weights")
