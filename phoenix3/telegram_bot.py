@@ -108,10 +108,16 @@ class PhoenixTelegramBot:
             report_data = json.loads(report_path.read_text())
             fingerprint = json.dumps(report_data.get("artifact_sha256", {}), sort_keys=True)
             model_version = str(report_data.get("version", "unknown")) + ":" + hashlib.sha256(fingerprint.encode("utf-8")).hexdigest()[:16]
+            forced_test = report_data.get("forced_direction_test", {})
             results.append({
                 "pair": pair,
                 "close_time": m15.index[-1].to_pydatetime(),
                 "model_version": model_version,
+                "historical_directional_accuracy_pct": forced_test.get("accuracy_pct_excluding_ties"),
+                "historical_directional_wins": forced_test.get("wins"),
+                "historical_directional_losses": forced_test.get("losses"),
+                "historical_directional_ties": forced_test.get("ties"),
+                "historical_directional_rows": forced_test.get("rows"),
                 **prediction,
             })
         return results
@@ -125,50 +131,64 @@ class PhoenixTelegramBot:
         return max(
             same_bar,
             key=lambda x: (
-                str(x.get("qualified_signal", "WAIT")).upper() in ("BUY", "SELL")
-                and x.get("validated_win_rate_pct") is not None,
-                float(x.get("validated_win_rate_pct") or 0.0),
                 float(x.get("forecast_confidence", 0.0)),
                 float(x.get("consensus_agreement_pct", 0.0)),
+                float(x.get("directional_edge", 0.0)),
             ),
         )
 
     def format_signal(self, results, scheduled=False, now=None):
         if not results:
-            return "PHOENIX 3: no validated iTick model is ready yet. No trade signal has been issued."
+            return "PHOENIX 3: no iTick model forecast is ready yet."
         best = self.best_prediction(results)
         if best is None:
-            return "PHOENIX 3: no eligible forecast is available. No trade signal has been issued."
+            return "PHOENIX 3: no eligible directional forecast is available."
         latest = best["close_time"]
         entry = latest + timedelta(seconds=60)
         expiry = entry + timedelta(minutes=15)
         now = now or datetime.now(timezone.utc)
-        # A scheduled alert needs a usable lead time; a message delivered at or
-        # after entry is stale even if the entry timestamp has only just passed.
         if scheduled and (entry - now).total_seconds() < 30:
             return ""
         label = best["pair"][:3] + "/" + best["pair"][3:]
-        signal = str(best.get("qualified_signal", "WAIT")).upper()
+        # BUY/SELL is the forced directional forecast. The qualified trade
+        # gate remains a separate research metric and must not overwrite it.
+        signal = str(best.get("directional_forecast", "")).upper()
+        if signal not in ("BUY", "SELL"):
+            return "PHOENIX 3: directional forecast unavailable; no contradictory WAIT direction shown."
         try:
-            validated_rate = float(best.get("validated_win_rate_pct"))
+            confidence = float(best.get("forecast_confidence"))
         except (TypeError, ValueError):
-            validated_rate = float("nan")
-        if signal not in ("BUY", "SELL") or not math.isfinite(validated_rate) or validated_rate < 60.0:
-            if scheduled:
-                return ""
-            return (
-                "PHOENIX 3\n"
-                "NO QUALIFIED SIGNAL\n"
-                "No independently validated BUY/SELL signal currently meets the 60% requirement."
+            confidence = float("nan")
+        try:
+            historical_rate = float(best.get("historical_directional_accuracy_pct"))
+        except (TypeError, ValueError):
+            historical_rate = float("nan")
+        sample = best.get("historical_directional_wins")
+        losses = best.get("historical_directional_losses")
+        ties = best.get("historical_directional_ties")
+        if math.isfinite(historical_rate) and sample is not None and losses is not None:
+            accuracy_line = (
+                f"HISTORICAL DIRECTIONAL ACCURACY: {historical_rate:.1f}% "
+                f"({int(sample)} wins / {int(losses)} losses; {int(ties or 0)} ties)"
             )
+        else:
+            accuracy_line = "HISTORICAL DIRECTIONAL ACCURACY: not available"
+        confidence_line = f"MODEL DIRECTIONAL CONFIDENCE: {confidence * 100:.1f}%" if math.isfinite(confidence) else "MODEL DIRECTIONAL CONFIDENCE: unavailable"
+        agreement = best.get("consensus_agreement_pct")
+        agreement_line = f"MODEL AGREEMENT: {float(agreement):.1f}%" if agreement is not None else "MODEL AGREEMENT: unavailable"
+        data_health = best.get("data_integrity", {})
+        health_line = "DATA: healthy" if data_health.get("healthy", True) else "DATA: WARNING — forecast is informational; do not demo trade"
         return (
             "PHOENIX 3\n"
             f"PAIR: {label}\n"
-            f"SIGNAL: {signal}\n"
-            f"VALIDATED WIN RATE: {validated_rate:.1f}%\n"
+            f"DIRECTION: {signal}\n"
+            f"{accuracy_line}\n"
+            f"{confidence_line}\n"
+            f"{agreement_line}\n"
+            f"{health_line}\n"
             f"ENTRY: {entry.strftime('%H:%M UTC')}\n"
             f"EXPIRY: {expiry.strftime('%H:%M UTC')}\n"
-            "Paper/manual only."
+            "Paper/demo observation only. Historical accuracy is not a guarantee."
         )
 
     def record_learning_forecasts(self, predictions):
