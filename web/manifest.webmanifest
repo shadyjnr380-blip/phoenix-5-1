@@ -1,0 +1,12 @@
+{
+  "name":"ENGINE 3.0 PRO",
+  "short_name":"ENGINE 3.0 PRO",
+  "description":"Unified forex market intelligence and paper forecasting",
+  "start_url":"/",
+  "scope":"/",
+  "display":"standalone",
+  "orientation":"portrait",
+  "background_color":"#f7faf8",
+  "theme_color":"#138a55",
+  "icons":[{"src":"/static/phoenix-icon.svg","sizes":"any","type":"image/svg+xml","purpose":"any maskable"}]
+}
