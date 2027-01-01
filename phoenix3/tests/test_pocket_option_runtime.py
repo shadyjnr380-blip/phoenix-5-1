@@ -1,0 +1,106 @@
+from __future__ import annotations
+
+import sqlite3
+from datetime import datetime, timedelta, timezone
+
+import pandas as pd
+
+from phoenix3 import pocket_option_runtime as runtime
+
+
+def make_db(tmp_path, monkeypatch):
+    db_path = tmp_path / "otc-runtime.sqlite3"
+    monkeypatch.setattr(runtime, "DB_PATH", db_path)
+    with sqlite3.connect(db_path) as db:
+        db.execute("""CREATE TABLE otc_ticks (
+            id INTEGER PRIMARY KEY, symbol TEXT, timestamp_ms INTEGER, price REAL,
+            received_at TEXT, source TEXT, websocket_host TEXT,
+            UNIQUE(symbol,timestamp_ms,price)
+        )""")
+        db.execute("""CREATE TABLE otc_feed_heartbeat (
+            id INTEGER PRIMARY KEY, authenticated INTEGER, websocket_connected INTEGER,
+            websocket_host TEXT, last_seen_at TEXT
+        )""")
+        db.execute("""CREATE TABLE predictions (
+            id INTEGER PRIMARY KEY, created_at TEXT, symbol TEXT, direction TEXT,
+            expiry_at TEXT, entry_price REAL, confidence REAL, source TEXT,
+            outcome TEXT DEFAULT 'PENDING', exit_price REAL, result_detail TEXT
+        )""")
+    return db_path
+
+
+def test_feed_status_fails_closed_without_verified_ticks(tmp_path, monkeypatch):
+    make_db(tmp_path, monkeypatch)
+    status = runtime.feed_status()
+    assert status["status"] == "NOT CONNECTED"
+    assert "No authenticated" in status["detail"]
+
+
+def test_feed_status_accepts_only_fresh_authenticated_demo_heartbeat(tmp_path, monkeypatch):
+    db_path = make_db(tmp_path, monkeypatch)
+    now = datetime.now(timezone.utc)
+    timestamp_ms = int(now.timestamp() * 1000)
+    with sqlite3.connect(db_path) as db:
+        db.execute("INSERT INTO otc_ticks VALUES(NULL,'EURUSD_otc',?,?,?,?,'demo-api-eu.po.market')",
+                   (timestamp_ms, 1.05, now.isoformat(), "Pocket Option EUR/USD OTC"))
+        db.execute("INSERT INTO otc_feed_heartbeat VALUES(1,1,1,'demo-api-eu.po.market',?)",
+                   (now.isoformat(),))
+    assert runtime.feed_status()["status"] == "CONNECTED"
+
+
+def test_feed_status_rejects_wrong_host_and_stale_ticks(tmp_path, monkeypatch):
+    db_path = make_db(tmp_path, monkeypatch)
+    old = datetime.now(timezone.utc) - timedelta(minutes=2)
+    with sqlite3.connect(db_path) as db:
+        db.execute("INSERT INTO otc_ticks VALUES(NULL,'EURUSD_otc',?,?,?,?,'other-feed.example')",
+                   (int(old.timestamp()*1000), 1.05, old.isoformat(), "Pocket Option EUR/USD OTC"))
+        db.execute("INSERT INTO otc_feed_heartbeat VALUES(1,1,1,'other-feed.example',?)",
+                   (datetime.now(timezone.utc).isoformat(),))
+    assert runtime.feed_status()["status"] == "REJECTED"
+
+
+def test_live_ticks_aggregate_to_completed_m1_and_m15_bars(tmp_path, monkeypatch):
+    db_path = make_db(tmp_path, monkeypatch)
+    start = datetime.now(timezone.utc).replace(second=0, microsecond=0) - timedelta(minutes=40)
+    rows = []
+    for minute in range(40):
+        for second, delta in ((5, 0.0), (35, 0.0001)):
+            ts = start + timedelta(minutes=minute, seconds=second)
+            rows.append(("EURUSD_otc", int(ts.timestamp()*1000), 1.05 + minute*0.00001 + delta,
+                         ts.isoformat(), "Pocket Option EUR/USD OTC", "demo-api-eu.po.market"))
+    with sqlite3.connect(db_path) as db:
+        db.executemany(
+            "INSERT INTO otc_ticks(symbol,timestamp_ms,price,received_at,source,websocket_host) VALUES(?,?,?,?,?,?)",
+            rows,
+        )
+    m1, m15 = runtime.load_verified_candles()
+    assert len(m1) >= 35
+    assert len(m15) >= 2
+    assert m1.index.tz is not None and m15.index.tz is not None
+    assert ((m15.index.minute % 15) == 0).all()
+    assert (m15.high >= m15.low).all()
+
+
+def test_candidate_promotion_requires_real_locked_test_evidence():
+    report = {
+        "forced_direction_test": {
+            "wins": 70, "losses": 30, "accuracy_pct_excluding_ties": 70.0,
+            "accuracy_wilson_95_pct_excluding_ties": [60.0, 78.0],
+            "expectancy_per_stake": 0.25,
+        },
+        "qualified_side_validation": {"BUY": {"validated": True}, "SELL": {"validated": False}},
+    }
+    assert runtime._candidate_passes(report) is True
+    report["forced_direction_test"]["accuracy_wilson_95_pct_excluding_ties"] = [49.0, 75.0]
+    assert runtime._candidate_passes(report) is False
+
+
+def test_signal_loop_refuses_to_start_without_otc_champion(tmp_path, monkeypatch):
+    make_db(tmp_path, monkeypatch)
+    monkeypatch.setattr(runtime, "MODEL_DIR", tmp_path / "no-model")
+    try:
+        runtime.start_signal_loop()
+    except RuntimeError as exc:
+        assert "No validated Pocket Option OTC champion" in str(exc)
+    else:
+        raise AssertionError("Signal worker must not start without an OTC-only champion")
