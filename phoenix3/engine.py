@@ -1724,7 +1724,8 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
             }
     report["feature_quality_diagnostics"] = _feature_quality_diagnostics(data, tr)
     report["hard_negative_review"] = _hard_negative_diagnostics(
-        y[policy_rows], selection_probs, timestamps=data.index[policy_rows]
+        y[threshold_selection_rows], threshold_probs,
+        timestamps=data.index[threshold_selection_rows]
     )
     report["regime_diagnostics_note"] = (
         "Volatility and trend-strength slices are descriptive locked-test diagnostics only; "
