@@ -169,7 +169,7 @@ def test_macro_revision_features_are_standardized_only_from_prior_revisions():
     decisions = pd.to_datetime(["2025-01-12T13:00:00Z"])
     rows = []
     actuals = [10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
-    previous = [None, 10, 11, 12, 13, 14, 15, 16, 17, 25]
+    previous = [None, 10, 11, 12.1, 13, 14.2, 15, 16.1, 17, 25]
     for day, (actual, prior) in enumerate(zip(actuals, previous), start=1):
         rows.append({
             "timestamp": f"2025-01-{day:02d}T12:00:00Z",
