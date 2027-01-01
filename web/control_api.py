@@ -119,6 +119,16 @@ async def security_headers(request: Request, call_next):
     response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
     return response
 
+@app.on_event("startup")
+def resume_workers_after_restart():
+    resume = _adapter("phoenix3.pocket_option_runtime:resume_background_services")
+    if resume:
+        try:
+            resume()
+        except Exception:
+            logging.getLogger("phoenix3.control_api").exception("Background worker resume failed")
+
+
 @app.get("/health")
 def health():
     return {"status": "ok", "service": "PHOENIX 3.0 PRO control gateway", "mode": "development", "feed": "unverified"}
@@ -274,6 +284,12 @@ def status(_: None = Depends(require_control_token)):
         signals = dict(_state["signals"])
         training = dict(_state["training"])
         activity = _state["activity"]
+    signal_status = _adapter("phoenix3.pocket_option_runtime:signal_status")
+    if signal_status:
+        try:
+            signals = signal_status()
+        except Exception:
+            pass
     training_status = _adapter("phoenix3.pocket_option_runtime:training_status")
     if training_status:
         try:
