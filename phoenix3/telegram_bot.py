@@ -88,7 +88,7 @@ class PhoenixTelegramBot:
             f"{self.canonical_api}/api/telegram/heartbeat",
             headers={"X-Phoenix-Telegram-Key": self.canonical_token},
             json={"bot_username": bot_username},
-            timeout=8.0,
+            timeout=15.0,
         )
         response.raise_for_status()
         return bool(response.json().get("ok"))
@@ -113,7 +113,7 @@ class PhoenixTelegramBot:
                 response = await client.get(
                     f"{self.canonical_api}/api/predictions",
                     headers={"X-Phoenix-Telegram-Key": self.canonical_token},
-                    timeout=20.0,
+                    timeout=30.0,
                 )
                 response.raise_for_status()
                 break
@@ -319,8 +319,8 @@ class PhoenixTelegramBot:
                 try:
                     response = await client.get(
                         self.api_url("getUpdates"),
-                        params={"offset": offset, "timeout": 5, "allowed_updates": '["message"]'},
-                        timeout=12.0,
+                        params={"offset": offset, "timeout": 10, "allowed_updates": '["message"]'},
+                        timeout=25.0,
                     )
                     response.raise_for_status()
                     payload = response.json()
@@ -361,7 +361,7 @@ class PhoenixTelegramBot:
                     owner = self.state("owner_chat_id")
                     error_notice = (
                         f"PHOENIX 3 • PROCESSING ERROR\n"
-                        f"Prediction check failed ({type(exc).__name__}). "
+                        f"Telegram/API request temporarily failed ({type(exc).__name__}). "
                         "The bot is retrying automatically; no prediction was fabricated."
                     )
                     if owner and error_notice != last_status_notice:
