@@ -5,6 +5,7 @@ import logging
 import math
 import os
 import sqlite3
+import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -79,6 +80,18 @@ class PhoenixTelegramBot:
 
     def api_url(self, method):
         return f"https://api.telegram.org/bot{self.token}/{method}"
+
+    async def heartbeat(self, client, bot_username):
+        if not self.canonical_api or not self.canonical_token or not bot_username:
+            return False
+        response = await client.post(
+            f"{self.canonical_api}/api/telegram/heartbeat",
+            headers={"Authorization": f"Bearer {self.canonical_token}"},
+            json={"bot_username": bot_username},
+            timeout=8.0,
+        )
+        response.raise_for_status()
+        return bool(response.json().get("ok"))
 
     async def send(self, client, chat_id, message):
         response = await client.post(
@@ -283,8 +296,16 @@ class PhoenixTelegramBot:
             # Check bot identity without logging the token or request URL.
             me = await client.get(self.api_url("getMe"), timeout=15.0)
             me.raise_for_status()
-            if not me.json().get("ok"):
+            me_payload = me.json()
+            if not me_payload.get("ok"):
                 raise RuntimeError("Telegram bot authentication failed")
+            bot_username = str((me_payload.get("result") or {}).get("username") or "")
+            last_heartbeat = 0.0
+            try:
+                if await self.heartbeat(client, bot_username):
+                    last_heartbeat = time.monotonic()
+            except Exception as exc:
+                log.warning("Canonical Telegram heartbeat failed: %s", _safe_telegram_error(exc))
             log.info("Telegram bot authentication passed")
             while True:
                 try:
@@ -301,6 +322,12 @@ class PhoenixTelegramBot:
                         offset = max(offset, int(update["update_id"]) + 1)
                         await self.handle_update(client, update)
                         self.set_state("update_offset", offset)
+                    if time.monotonic() - last_heartbeat >= 30.0:
+                        try:
+                            if await self.heartbeat(client, bot_username):
+                                last_heartbeat = time.monotonic()
+                        except Exception as heartbeat_exc:
+                            log.warning("Canonical Telegram heartbeat retry failed: %s", _safe_telegram_error(heartbeat_exc))
                     owner = self.state("owner_chat_id")
                     results = self.predictions()
                     if results:
