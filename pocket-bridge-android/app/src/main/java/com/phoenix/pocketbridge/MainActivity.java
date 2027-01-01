@@ -67,7 +67,12 @@ public class MainActivity extends Activity {
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
+        root.setFitsSystemWindows(true);
+        root.setPadding(0, 6, 0, 0);
         root.setBackgroundColor(Color.rgb(10, 18, 34));
+        getWindow().setStatusBarColor(Color.rgb(10, 18, 34));
+        getWindow().setNavigationBarColor(Color.rgb(7, 13, 25));
+        if (Build.VERSION.SDK_INT >= 23) getWindow().getDecorView().setSystemUiVisibility(0);
 
         TextView title = new TextView(this);
         title.setText("PHOENIX 3.0 PRO • POCKET BRIDGE");
@@ -385,6 +390,72 @@ public class MainActivity extends Activity {
         synchronized void socketOpen(String value) { host = value; websocketSeen = true; websocketConnected = true; authenticated = false; addMeta("socket_open", value); }
         synchronized void socketClose(String socketHost, String code) { if ("demo-api-eu.po.market".equals(socketHost)) { websocketConnected = false; authenticated = false; } addMeta("socket_close", socketHost + ":" + code); }
 
+        private JSONObject extractTick(Object node, int depth) {
+            if (node == null || depth > 9) return null;
+            if (node instanceof JSONArray) {
+                JSONArray a = (JSONArray) node;
+                if (a.length() >= 3 && a.opt(0) instanceof String) {
+                    String symbol = a.optString(0, "");
+                    double ts = a.optDouble(1, 0);
+                    double price = a.optDouble(2, Double.NaN);
+                    if ("EURUSD_otc".equalsIgnoreCase(symbol) && ts > 0
+                            && !Double.isNaN(price) && !Double.isInfinite(price) && price > 0) {
+                        JSONObject tick = new JSONObject();
+                        try { tick.put("symbol", "EURUSD_otc").put("timestamp", ts).put("price", price); }
+                        catch (JSONException ignored) { return null; }
+                        return tick;
+                    }
+                }
+                for (int i = 0; i < a.length(); i++) {
+                    JSONObject found = extractTick(a.opt(i), depth + 1);
+                    if (found != null) return found;
+                }
+            } else if (node instanceof JSONObject) {
+                JSONObject o = (JSONObject) node;
+                String symbol = o.optString("symbol", o.optString("asset", ""));
+                double ts = o.optDouble("timestamp", o.optDouble("time", o.optDouble("ts", 0)));
+                double price = o.optDouble("price", o.optDouble("rate", Double.NaN));
+                if ("EURUSD_otc".equalsIgnoreCase(symbol) && ts > 0
+                        && !Double.isNaN(price) && !Double.isInfinite(price) && price > 0) {
+                    JSONObject tick = new JSONObject();
+                    try { tick.put("symbol", "EURUSD_otc").put("timestamp", ts).put("price", price); }
+                    catch (JSONException ignored) { return null; }
+                    return tick;
+                }
+                java.util.Iterator<String> keys = o.keys();
+                while (keys.hasNext()) {
+                    JSONObject found = extractTick(o.opt(keys.next()), depth + 1);
+                    if (found != null) return found;
+                }
+            }
+            return null;
+        }
+
+        private void recordTick(JSONObject tick) {
+            try {
+                double timestamp = tick.optDouble("timestamp", 0);
+                double price = tick.optDouble("price", Double.NaN);
+                if (timestamp > 1e15) timestamp /= 1000.0;
+                if (timestamp > 0 && !Double.isNaN(price) && !Double.isInfinite(price) && price > 0) {
+                    latest = new JSONObject();
+                    latest.put("symbol", "EURUSD_otc");
+                    latest.put("timestamp", timestamp);
+                    latest.put("price", price);
+                    latest.put("receivedAt", System.currentTimeMillis());
+                    latest.put("source", "Pocket Option DEMO WebSocket");
+                    streamEventCount++;
+                    if (!authenticated && websocketConnected && "demo-api-eu.po.market".equals(host)) {
+                        authenticated = true;
+                        JSONObject proof = new JSONObject();
+                        proof.put("method", "verified_demo_market_stream");
+                        proof.put("symbol", "EURUSD_otc");
+                        add("auth_confirmed", proof);
+                    }
+                    add("price_tick", latest);
+                }
+            } catch (JSONException ignored) {}
+        }
+
         private void addHistory(JSONObject data) {
             if (data == null || !"EURUSD_otc".equalsIgnoreCase(data.optString("asset"))) return;
             int period = data.optInt("period", 0);
@@ -444,8 +515,9 @@ public class MainActivity extends Activity {
                     add("auth_confirmed", new JSONObject());
                 } else if ("updateStream".equals(packet.event)) {
                     streamEventCount++;
-                    latest = one("event", packet.event);
                     add("updateStream", one("event", packet.event));
+                    JSONObject tick = extractTick(packet.data, 0);
+                    if (tick != null) recordTick(tick);
                 } else if ("updateHistoryNewFast".equals(packet.event)) {
                     addHistory(packet.data.optJSONObject(1));
                 } else if ("updateAssets".equals(packet.event)) {
@@ -477,34 +549,8 @@ public class MainActivity extends Activity {
                 } else {
                     JSONArray payload = new JSONArray(json);
                     if ("updateStream".equals(eventName) && payload.length() > 0) {
-                        JSONArray tick = payload.optJSONArray(0);
-                        if (tick != null && tick.length() >= 3) {
-                            String symbol = tick.optString(0, "");
-                            double serverTimestamp = tick.optDouble(1, 0);
-                            double price = tick.optDouble(2, Double.NaN);
-                            if ("EURUSD_otc".equalsIgnoreCase(symbol) && !Double.isNaN(price) && price > 0) {
-                                latest = new JSONObject();
-                                latest.put("symbol", symbol);
-                                latest.put("timestamp", serverTimestamp);
-                                latest.put("price", price);
-                                latest.put("receivedAt", System.currentTimeMillis());
-                                latest.put("source", "Pocket Option DEMO WebSocket");
-                                streamEventCount++;
-                                // A valid EURUSD_otc tick received from the allow-listed DEMO
-                                // market socket is positive proof that the authenticated market
-                                // subscription is active. Some Pocket Option sessions do not emit
-                                // the legacy standalone "successauth" event.
-                                if (!authenticated && websocketConnected
-                                        && "demo-api-eu.po.market".equals(host)) {
-                                    authenticated = true;
-                                    JSONObject proof = new JSONObject();
-                                    proof.put("method", "verified_demo_market_stream");
-                                    proof.put("symbol", "EURUSD_otc");
-                                    add("auth_confirmed", proof);
-                                }
-                                add("price_tick", latest);
-                            }
-                        }
+                        JSONObject tick = extractTick(payload, 0);
+                        if (tick != null) recordTick(tick);
                     } else if ("updateHistoryNewFast".equals(eventName) && payload.length() > 0) {
                         addHistory(payload.optJSONObject(0));
                     } else {
