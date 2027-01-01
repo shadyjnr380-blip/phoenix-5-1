@@ -10,7 +10,7 @@ on:
       - 'control_api.py'
       - 'requirements.txt'
       - 'start.sh'
-      - '.github/workflows/phoenix30pro-android.yml'
+      - '.github/workflows/engine30pro-android.yml'
   workflow_dispatch:
 
 permissions:
@@ -38,7 +38,7 @@ jobs:
         run: gradle --no-daemon -p android :app:assembleDebug
       - uses: actions/upload-artifact@v4
         with:
-          name: engine-3-pro-android-debug
+          name: phoenix-3-0-pro-android-debug
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
