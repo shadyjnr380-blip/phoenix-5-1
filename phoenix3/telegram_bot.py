@@ -196,10 +196,13 @@ class PhoenixTelegramBot:
         """Verify due outcomes from the scheduled iTick M1 entry and expiry prices."""
         settled = 0
         settled_pairs = set()
+        now = datetime.now(timezone.utc)
         for forecast_id, pair, feed_id, candle_text, expiry_text in self.learning.pending(limit=500):
             candle = datetime.fromisoformat(candle_text)
             entry_time = candle + timedelta(minutes=1)
             expiry_time = datetime.fromisoformat(expiry_text)
+            if expiry_time.astimezone(timezone.utc) > now:
+                continue
             m1 = self.collector.load_m1(pair)
             expiry_bar_start = entry_time + timedelta(minutes=14)
             required = [entry_time + timedelta(minutes=i) for i in range(15)]
