@@ -260,6 +260,11 @@ class PhoenixTelegramBot:
                 model_version=prediction["model_version"],
                 features={"directional_forecast": prediction.get("directional_forecast"),
                           "qualified_signal": prediction.get("qualified_signal"),
+                          "market_regime": prediction.get("market_regime", "UNKNOWN"),
+                          "directional_confidence": prediction.get("forecast_confidence"),
+                          "directional_edge": prediction.get("directional_edge"),
+                          "neutral_probability": prediction.get("neutral_probability"),
+                          "consensus_agreement_pct": prediction.get("consensus_agreement_pct"),
                           "ensemble_member_probabilities": prediction.get("ensemble_member_probabilities", {})},
             )
             log.debug("Learning ledger recorded forecast_id=%s pair=%s", forecast_id, prediction["pair"])
