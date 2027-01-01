@@ -131,20 +131,22 @@ def test_metric_snapshot_preserves_separate_validation_tracks():
 
 
 
-def test_format_signal_shows_buy_only_when_qualified(tmp_path):
+def test_format_signal_displays_historical_directional_accuracy(tmp_path):
     bot = make_bot(tmp_path)
     close_time = datetime.now(timezone.utc).replace(second=0, microsecond=0)
     result = bot.format_signal([{
         "pair": "EURUSD", "close_time": close_time,
         "directional_forecast": "BUY", "qualified_signal": "BUY",
         "forecast_confidence": 0.75, "consensus_agreement_pct": 90,
-        "validated_win_rate_pct": 64.2, "validation_sample_size": 80,
+        "historical_directional_accuracy_pct": 64.2,
+        "historical_directional_wins": 80, "historical_directional_losses": 45,
+        "historical_directional_ties": 2,
     }])
-    assert "SIGNAL: BUY" in result
-    assert "VALIDATED WIN RATE: 64.2%" in result
+    assert "DIRECTION: BUY" in result
+    assert "HISTORICAL DIRECTIONAL ACCURACY: 64.2%" in result
     assert f"ENTRY: {(close_time + timedelta(minutes=1)):%H:%M UTC}" in result
     assert f"EXPIRY: {(close_time + timedelta(minutes=16)):%H:%M UTC}" in result
-    assert "confidence" not in result.lower()
+    assert "MODEL DIRECTIONAL CONFIDENCE: 75.0%" in result
 
 
 
