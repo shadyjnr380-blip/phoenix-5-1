@@ -7,6 +7,7 @@ from phoenix3.engine import (
     _fit_directional_confidence_calibrator,
     _validated_side_metrics,
     _decision_wait_reasons,
+    _resolve_side_candidates,
 )
 
 
@@ -87,3 +88,20 @@ def test_wait_reason_diagnostics_report_each_failed_gate():
         "LOCKED_TEST_DIRECTION_NOT_VALIDATED",
         "MARKET_DATA_INTEGRITY_FAILED",
     ]
+
+
+
+def test_independent_side_gates_choose_sell_when_buy_fails_and_sell_passes():
+    assert _resolve_side_candidates(False, True) == ("SELL", None)
+
+
+def test_independent_side_gates_choose_buy_when_sell_fails_and_buy_passes():
+    assert _resolve_side_candidates(True, False) == ("BUY", None)
+
+
+def test_independent_side_gates_wait_when_both_sides_pass():
+    assert _resolve_side_candidates(True, True) == ("WAIT", "BOTH_SIDES_PASS_CONFLICT")
+
+
+def test_independent_side_gates_wait_when_neither_side_passes():
+    assert _resolve_side_candidates(False, False) == ("WAIT", "NO_SIDE_PASSED")
