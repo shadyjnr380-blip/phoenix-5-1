@@ -1,16 +1,20 @@
-# ENGINE 3.0 PRO Android shell
+# ENGINE 3.0 PRO Android client
 
-This Android project packages the unified HTTPS dashboard in an installable Android app shell. On first launch, enter the HTTPS dashboard URL supplied by the separate development deployment. The address is saved locally and can be changed by clearing app data.
+The Android application is a native shell around the canonical ENGINE 3.0 PRO HTTPS dashboard. It must point to the same deployed dashboard origin used by web users. It must not contain a separate prediction engine or its own signal source.
 
-Security and current limitations:
+## Update behavior
+
+- Dashboard/UI changes become visible in the installed app when the shared dashboard is deployed to the configured origin; users do not need a new APK for ordinary web UI updates.
+- Backend, market-feed, inference, journal, settlement, learning and Telegram changes must be deployed together as a compatible shared backend release.
+- Native Android changes require a new APK build and release.
+- Android CI is triggered for changes to Android, web, engine, and shared runtime files so client compatibility and packaging are checked together.
+
+## Security and operational limits
+
 - HTTPS only; cleartext HTTP is blocked.
-- No API keys, bot tokens, passwords or broker credentials are embedded in the APK.
-- The app shell does not provide the backend, feed connection, authentication service or trading logic.
-- It becomes operational only after the unified dashboard/API is deployed and verified.
-- Paper/demo only; it does not execute broker orders.
+- No API keys, bot tokens, passwords, cookies or broker credentials are embedded in the APK.
+- The APK shell alone does not provide a backend, authenticated feed, authentication service or trading logic.
+- Operational signals remain paper/demo only; no broker order execution or real-money trading.
 
-Build locally with Android SDK 35 and Gradle 8.9:
+Build with Android SDK 35 and Gradle 8.9:
 `gradle --no-daemon -p android :app:assembleDebug`
-
-
-Build pipeline: `.github/workflows/engine30pro-android.yml` creates a debug APK artifact after Android SDK setup and Gradle compilation pass. A failed first SDK setup was corrected; the next run must verify the APK output before it can be shared.
