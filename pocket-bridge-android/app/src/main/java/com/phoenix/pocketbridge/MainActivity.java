@@ -308,8 +308,8 @@ public class MainActivity extends Activity {
             while (events.size() > 40) events.removeFirst();
         }
         synchronized void addMeta(String type, String value) { add(type, one("value", value)); }
-        synchronized void socketOpen(String value) { host = value; websocketSeen = true; websocketConnected = true; addMeta("socket_open", value); }
-        synchronized void socketClose(String socketHost, String code) { if ("demo-api-eu.po.market".equals(socketHost)) websocketConnected = false; addMeta("socket_close", socketHost + ":" + code); }
+        synchronized void socketOpen(String value) { host = value; websocketSeen = true; websocketConnected = true; authenticated = false; addMeta("socket_open", value); }
+        synchronized void socketClose(String socketHost, String code) { if ("demo-api-eu.po.market".equals(socketHost)) { websocketConnected = false; authenticated = false; } addMeta("socket_close", socketHost + ":" + code); }
 
         synchronized void acceptText(String frame) {
             lastFrameAt = System.currentTimeMillis(); textFrameCount++;
