@@ -35,6 +35,8 @@ def test_pit_audit_rejects_consensus_snapshots_after_release_or_decision():
     assert result["pit_valid_rows"] == 1
     assert result["pit_invalid_rows"] == 1
     assert result["valid_mask"] == [True, False]
+    assert result["actual_valid_mask"] == [False, False]
+    assert result["actual_unavailable_rows"] == 1
 
 
 def test_pit_audit_requires_provider_lineage_and_valid_timestamps():
