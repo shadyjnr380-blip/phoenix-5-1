@@ -168,8 +168,13 @@ def _prepare_rates(policy_rates, strict_pit):
         missing = required - set(rates.columns)
         if missing:
             raise ValueError(f"strict PIT policy rates missing provenance fields: {sorted(missing)}")
-        if rates[["provider", "raw_record_hash"]].isna().any().any():
+        provenance = rates[["provider", "raw_record_hash"]]
+        if (provenance.isna().any().any()
+                or provenance["provider"].astype(str).str.strip().eq("").any()
+                or provenance["raw_record_hash"].astype(str).str.strip().eq("").any()):
             raise ValueError("strict PIT policy-rate provenance is incomplete")
+        if (rates["available_at"] < rates["timestamp"]).any():
+            raise ValueError("strict PIT policy-rate availability predates its effective timestamp")
     return rates.sort_values("available_at", kind="stable")
 
 
@@ -191,7 +196,10 @@ def _prepare_events(calendar, strict_pit):
         missing = required - set(events.columns)
         if missing:
             raise ValueError(f"strict PIT calendar missing provenance fields: {sorted(missing)}")
-        if events[["provider", "raw_record_hash"]].isna().any().any():
+        provenance = events[["provider", "raw_record_hash"]]
+        if (provenance.isna().any().any()
+                or provenance["provider"].astype(str).str.strip().eq("").any()
+                or provenance["raw_record_hash"].astype(str).str.strip().eq("").any()):
             raise ValueError("strict PIT calendar provenance is incomplete")
     if (events["known_at"] > events["timestamp"]).any():
         raise ValueError("calendar snapshot was observed after its scheduled event")
