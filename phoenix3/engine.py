@@ -215,6 +215,94 @@ def _select_model_tournament_winner(scorecard):
     return min(ranked)[1]
 
 
+def _causal_hard_negative_sample_weights(X, y, seed=7401):
+    """Estimate hard cases using expanding, past-only predictions inside the training partition.
+
+    Each row is scored only by a probe fitted to earlier rows, with a two-row
+    purge for the label horizon. The locked test and future rows never enter
+    this weighting calculation. Weights are deliberately capped to avoid
+    letting noisy labels dominate the fit.
+    """
+    X = np.asarray(X, dtype=float)
+    y = np.asarray(y, dtype=int)
+    if X.ndim != 2 or len(X) != len(y) or not np.isin(y, CLASSES).all():
+        raise ValueError("Hard-negative weighting requires aligned training features and labels")
+    weights = np.ones(len(y), dtype=float)
+    scored = hard_errors = neutral_false_positives = 0
+    if len(y) < 180:
+        return weights, {
+            "enabled": False, "reason": "insufficient_training_rows_for_causal_oof",
+            "rows": int(len(y)), "scored_rows": 0, "hard_errors_upweighted": 0,
+            "neutral_false_positives_upweighted": 0, "max_weight": 1.0,
+        }
+    from sklearn.impute import SimpleImputer
+    from sklearn.pipeline import make_pipeline
+    from sklearn.ensemble import HistGradientBoostingClassifier
+    start = max(100, int(len(y) * 0.50))
+    boundaries = np.linspace(start, len(y), 5, dtype=int)
+    for block_no in range(4):
+        left, right = int(boundaries[block_no]), int(boundaries[block_no + 1])
+        if right <= left:
+            continue
+        fit_end = max(0, left - 2)
+        fit_rows = np.arange(fit_end, dtype=int)
+        if len(fit_rows) < 80:
+            continue
+        probe = make_pipeline(
+            SimpleImputer(strategy="median"),
+            HistGradientBoostingClassifier(
+                max_iter=100, learning_rate=0.04, max_leaf_nodes=7,
+                l2_regularization=3.0, min_samples_leaf=max(12, min(30, len(fit_rows)//20)),
+                random_state=seed + block_no,
+            ),
+        )
+        probe.fit(X[fit_rows], y[fit_rows])
+        raw = _align_proba(probe, X[left:right])
+        directional_mass = np.maximum(raw[:, 0] + raw[:, 2], 1e-9)
+        side_confidence = np.maximum(raw[:, 0], raw[:, 2]) / directional_mass
+        predicted = np.where(raw[:, 2] >= raw[:, 0], 1, -1)
+        actual = y[left:right]
+        wrong_direction = (actual != 0) & (predicted != actual) & (side_confidence >= 0.55)
+        neutral_false_positive = (actual == 0) & (side_confidence >= 0.60)
+        weights[left:right][wrong_direction] = 1.5
+        weights[left:right][neutral_false_positive] = 1.25
+        scored += right - left
+        hard_errors += int(wrong_direction.sum())
+        neutral_false_positives += int(neutral_false_positive.sum())
+    return weights, {
+        "enabled": bool(hard_errors or neutral_false_positives),
+        "method": "expanding_past_only_oof_hard_negative_weighting",
+        "purged_rows_before_each_scored_block": 2,
+        "rows": int(len(y)), "scored_rows": int(scored),
+        "hard_errors_upweighted": int(hard_errors),
+        "neutral_false_positives_upweighted": int(neutral_false_positives),
+        "hard_error_weight": 1.5, "neutral_false_positive_weight": 1.25,
+        "max_weight": float(weights.max()),
+        "locked_test_used": False,
+    }
+
+
+def _fit_with_sample_weights(model, X, y, sample_weight=None):
+    """Fit sklearn pipelines with sample weights where the final estimator supports them."""
+    if sample_weight is None:
+        model.fit(X, y)
+        return False
+    final_step = model.steps[-1][0] if hasattr(model, "steps") else None
+    if final_step is None:
+        try:
+            model.fit(X, y, sample_weight=sample_weight)
+            return True
+        except TypeError:
+            model.fit(X, y)
+            return False
+    try:
+        model.fit(X, y, **{final_step + "__sample_weight": sample_weight})
+        return True
+    except TypeError:
+        model.fit(X, y)
+        return False
+
+
 def _walk_forward_candidate_score(X, y, folds, model_factory, instability_penalty=0.25,
                                   return_oof=False):
     """Refit and recalibrate a candidate using only data before each validation fold."""
@@ -1232,8 +1320,11 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
     fitted = {}
     calibration_maps = {}
     from sklearn.isotonic import IsotonicRegression
+    training_weights, hard_negative_training = _causal_hard_negative_sample_weights(X[tr], y[tr])
+    weighted_estimators = []
     for name, model in _models().items():
-        model.fit(X[tr], y[tr])
+        if _fit_with_sample_weights(model, X[tr], y[tr], training_weights):
+            weighted_estimators.append(name)
         raw = _align_proba(model, X[ca])
         maps = {}
         for k in range(3):
@@ -1723,6 +1814,7 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
                                     test_probs[mask], decision[mask], payout) if mask.any() else None
             }
     report["feature_quality_diagnostics"] = _feature_quality_diagnostics(data, tr)
+    report["hard_negative_training"] = {**hard_negative_training, "weighted_estimators": weighted_estimators}
     report["hard_negative_review"] = _hard_negative_diagnostics(
         y[threshold_selection_rows], threshold_probs,
         timestamps=data.index[threshold_selection_rows]
@@ -1917,9 +2009,10 @@ def predict_latest(pair: str, candles: pd.DataFrame, model_dir="models_phoenix3"
         }
     confidence_calibration = side_calibrations[directional_forecast]
     directional_confidence = side_analysis[directional_forecast]["calibrated_hit_rate_estimate_pct"] / 100.0
-    decision, side_conflict = _resolve_side_candidates(
+    qualified_decision, side_conflict = _resolve_side_candidates(
         side_passes["BUY"], side_passes["SELL"]
     )
+    decision = qualified_decision
     confidence_side = decision if decision in ("BUY", "SELL") else directional_forecast
     confidence_calibration = side_calibrations[confidence_side]
     directional_confidence = side_analysis[confidence_side]["calibrated_hit_rate_estimate_pct"] / 100.0
@@ -1932,13 +2025,17 @@ def predict_latest(pair: str, candles: pd.DataFrame, model_dir="models_phoenix3"
     from .intelligence import data_integrity_report, prediction_explanation
     data_health = data_integrity_report(candles, execution_m1=execution_m1)
     if not data_health.get("healthy", False):
-        # Preserve the forced directional forecast, but never qualify a trade
-        # when the latest market data is stale, malformed or incomplete.
+        # Bad/stale/incomplete data remains a hard WAIT for safety.
         decision = "WAIT"
         side_validation = {}
         validated_win_rate = None
+    elif qualified_decision == "WAIT":
+        # Separate the requested directional forecast from trade qualification.
+        # On healthy data, show the model's BUY/SELL direction instead of hiding
+        # it behind the stricter profitability-validation gate.
+        decision = directional_forecast
     wait_reasons = []
-    if decision == "WAIT":
+    if qualified_decision == "WAIT":
         if side_conflict == "BOTH_SIDES_PASS_CONFLICT":
             wait_reasons.append("BOTH_DIRECTIONS_PASS_CONFLICT")
         else:
@@ -1959,6 +2056,8 @@ def predict_latest(pair: str, candles: pd.DataFrame, model_dir="models_phoenix3"
         "wait_reasons": wait_reasons,
         "decision_gate_diagnostics": {
             "directional_forecast": directional_forecast,
+            "qualified_decision": qualified_decision,
+            "directional_forecast_is_unqualified": bool(qualified_decision == "WAIT" and data_health.get("healthy", False)),
             "calibrated_directional_confidence_pct": round(directional_confidence * 100, 2),
             "required_confidence_pct": round(float(spec["threshold"]) * 100, 2) if spec else None,
             "ensemble_consensus_pct": round(consensus_pct, 2),
@@ -1969,11 +2068,13 @@ def predict_latest(pair: str, candles: pd.DataFrame, model_dir="models_phoenix3"
             "market_data_healthy": bool(data_health.get("healthy", False)),
         },
         "pair": pair, "signal": decision,
-        "qualified_signal": decision, "flex_signal": flex_decision,
+        "qualified_signal": qualified_decision if data_health.get("healthy", False) else "WAIT",
+        "trade_qualification": "QUALIFIED" if qualified_decision in ("BUY", "SELL") and data_health.get("healthy", False) else "NOT_QUALIFIED",
+        "flex_signal": flex_decision,
         "validated_win_rate_pct": validated_win_rate,
         "validation_sample_size": int(side_validation.get("signals", 0)),
         "recommended_signal": decision,
-        "recommendation_policy": "QUALIFIED_ONLY",
+        "recommendation_policy": "DIRECTIONAL_FORECAST_WITH_SEPARATE_TRADE_QUALIFICATION",
         "flex_signal_status": "EXPERIMENTAL_ONLY_NOT_RECOMMENDED",
         "directional_forecast": directional_forecast,
         "directional_forecast_confidence_pct": side_analysis[directional_forecast]["calibrated_hit_rate_estimate_pct"],
