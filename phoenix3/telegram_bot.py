@@ -12,6 +12,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import httpx
+import pandas as pd
 
 from .biquote_collector import PAIRS
 from .itick_collector import ItickCollector, MODEL_FEED_TYPE
@@ -113,11 +114,26 @@ class PhoenixTelegramBot:
             m1 = self.collector.load_m1(pair)
             if m15.empty or m1.empty:
                 continue
+            report_data = json.loads(report_path.read_text())
+            macro_kwargs = {}
+            if any(str(name).startswith("macro_") for name in report_data.get("features", [])):
+                macro_root = Path(os.environ.get("PHOENIX_MACRO_DATA_DIR", "/data/phoenix3_macro"))
+                macro_paths = {
+                    "macro_releases": macro_root / f"{pair}_releases.csv",
+                    "macro_policy_rates": macro_root / f"{pair}_policy_rates.csv",
+                    "macro_calendar": macro_root / f"{pair}_calendar.csv",
+                }
+                for key, path in macro_paths.items():
+                    if path.is_file():
+                        macro_kwargs[key] = pd.read_csv(path)
+                if not macro_kwargs:
+                    log.warning("Skipping %s: model requires point-in-time macro archive files in %s", pair, macro_root)
+                    continue
             prediction = predict_latest(
                 pair, m15, model_dir="/data/phoenix3_itick_models",
-                expected_feed_type=MODEL_FEED_TYPE, execution_m1=m1
+                expected_feed_type=MODEL_FEED_TYPE, execution_m1=m1,
+                **macro_kwargs
             )
-            report_data = json.loads(report_path.read_text())
             fingerprint = json.dumps(report_data.get("artifact_sha256", {}), sort_keys=True)
             model_version = str(report_data.get("version", "unknown")) + ":" + hashlib.sha256(fingerprint.encode("utf-8")).hexdigest()[:16]
             forced_test = report_data.get("forced_direction_test", {})
