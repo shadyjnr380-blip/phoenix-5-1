@@ -11,3 +11,6 @@ Security and current limitations:
 
 Build locally with Android SDK 35 and Gradle 8.9:
 `gradle --no-daemon -p android :app:assembleDebug`
+
+
+Build pipeline: `.github/workflows/engine30pro-android.yml` creates a debug APK artifact after Android SDK setup and Gradle compilation pass. A failed first SDK setup was corrected; the next run must verify the APK output before it can be shared.
