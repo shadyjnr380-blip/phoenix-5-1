@@ -368,7 +368,6 @@ class PhoenixTelegramBot:
 
     async def run(self):
         offset = int(self.state("update_offset") or "0")
-        last_sent = self.state("last_signal_candle")
         async with httpx.AsyncClient(timeout=35.0) as client:
             # This bot uses long polling (getUpdates), not webhooks. Telegram
             # rejects getUpdates with HTTP 409 while a webhook is configured.
@@ -426,7 +425,7 @@ class PhoenixTelegramBot:
                             self.record_forecast(prediction)
                             await self.send(client, owner, message)
                             self.set_state(state_key, candle_key)
-                        
+
                 except Exception as exc:
                     # Do not log request URLs: they contain the bot token.
                     log.warning("Telegram polling/send attempt failed (%s)", type(exc).__name__)
