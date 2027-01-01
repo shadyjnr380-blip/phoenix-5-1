@@ -947,6 +947,34 @@ def test_locked_test_side_validation_rejects_sub_60_percent():
     assert result["validated"] is False
     assert result["validated_win_rate_pct"] is None
 
+def test_locked_test_side_validation_requires_at_least_60_percent_observed_accuracy():
+    import numpy as np
+    from phoenix3.engine import _validated_side_metrics
+
+    returns = np.array([0.001] * 59 + [-0.001] * 41)
+    y = np.where(returns > 0, 1, -1)
+    probabilities = np.tile([0.25, 0.25, 0.50], (100, 1))
+    decisions = np.ones(100, dtype=int)
+    result = _validated_side_metrics(returns, y, probabilities, decisions, 1, 0.80)
+    assert result["observed_win_rate_pct"] == 59.0
+    assert result["validated"] is False
+
+def test_locked_test_side_validation_does_not_couple_buy_and_sell():
+    import numpy as np
+    from phoenix3.engine import _validated_side_metrics
+
+    returns = np.array([0.001] * 70 + [-0.001] * 30)
+    y = np.where(returns > 0, 1, -1)
+    probabilities = np.tile([0.25, 0.25, 0.50], (100, 1))
+    decisions = np.ones(100, dtype=int)
+    buy = _validated_side_metrics(returns, y, probabilities, decisions, 1, 0.80)
+    sell = _validated_side_metrics(returns, y, probabilities, decisions, -1, 0.80)
+    assert buy["validated"] is True
+    assert sell["validated"] is False
+    assert sell["signals"] == 0
+    assert sell["wilson_95_pct_excluding_ties"] == [None, None]
+    assert sell["expectancy_per_stake"] is None
+
 def test_higher_timeframe_context_features_are_populated_and_causal():
     candles = sample()
     before = make_features(candles)
