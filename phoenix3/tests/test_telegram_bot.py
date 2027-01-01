@@ -240,3 +240,34 @@ def test_same_candle_forecasts_for_two_pairs_settle_independently(tmp_path):
     assert any("Pair: EURUSD" in message and "Forecast candle:" in message for message in client.messages)
     assert any("Pair: GBPUSD" in message and "Forecast candle:" in message for message in client.messages)
     assert "Settled: 2 | Pending: 0" in bot.results_text()
+
+
+def test_scheduled_signal_requires_at_least_30_seconds_entry_lead(tmp_path):
+    bot = make_bot(tmp_path)
+    close_time = datetime(2027, 1, 1, 12, 0, tzinfo=timezone.utc)
+    base = {
+        "pair": "GBPUSD", "close_time": close_time,
+        "directional_forecast": "SELL", "qualified_signal": "SELL",
+        "validated_win_rate_pct": 62.0,
+    }
+    assert bot.format_signal([base], scheduled=True,
+        now=close_time + timedelta(seconds=30))  # exactly 30 seconds remains
+    assert bot.format_signal([base], scheduled=True,
+        now=close_time + timedelta(seconds=30, milliseconds=1)) == ""
+
+
+def test_forecast_delivery_time_and_entry_delay_are_audited(tmp_path):
+    bot = make_bot(tmp_path)
+    close_time = datetime(2027, 1, 1, 12, 0, tzinfo=timezone.utc)
+    entry_time = close_time + timedelta(minutes=1)
+    accepted_at = entry_time + timedelta(seconds=7, milliseconds=500)
+    bot.record_forecast({
+        "pair": "GBPUSD", "close_time": close_time,
+        "directional_forecast": "SELL", "qualified_signal": "WAIT",
+    }, delivered_at=accepted_at)
+    with bot.connect() as db:
+        row = db.execute(
+            "SELECT telegram_accepted_at,entry_delay_seconds FROM phoenix3_forecast_results_v2"
+        ).fetchone()
+    assert row[0] == accepted_at.isoformat()
+    assert row[1] == 7.5
