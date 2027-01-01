@@ -490,6 +490,18 @@ public class MainActivity extends Activity {
                                 latest.put("receivedAt", System.currentTimeMillis());
                                 latest.put("source", "Pocket Option DEMO WebSocket");
                                 streamEventCount++;
+                                // A valid EURUSD_otc tick received from the allow-listed DEMO
+                                // market socket is positive proof that the authenticated market
+                                // subscription is active. Some Pocket Option sessions do not emit
+                                // the legacy standalone "successauth" event.
+                                if (!authenticated && websocketConnected
+                                        && "demo-api-eu.po.market".equals(host)) {
+                                    authenticated = true;
+                                    JSONObject proof = new JSONObject();
+                                    proof.put("method", "verified_demo_market_stream");
+                                    proof.put("symbol", "EURUSD_otc");
+                                    add("auth_confirmed", proof);
+                                }
                                 add("price_tick", latest);
                             }
                         }
