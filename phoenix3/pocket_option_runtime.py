@@ -270,8 +270,9 @@ def _signal_loop():
 
 def start_signal_loop():
     global _signal_thread
-    if not _has_champion():
-        raise RuntimeError("No validated Pocket Option OTC champion model exists yet. Start Learning first; the signal worker will not use iTick or ordinary FX artifacts.")
+    # ON means activate the canonical prediction worker. It remains alive and
+    # reports a waiting state until genuine fresh OTC data and a validated
+    # champion are available; it never substitutes another feed or model.
     _signal_stop.clear()
     _state_set("signals_enabled", "1")
     if _signal_thread is None or not _signal_thread.is_alive():
