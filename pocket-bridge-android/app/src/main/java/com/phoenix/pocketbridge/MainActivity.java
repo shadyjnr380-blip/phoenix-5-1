@@ -125,6 +125,18 @@ public class MainActivity extends Activity {
         web.setWebViewClient(new WebViewClient() {
             @Override public void onPageFinished(WebView view, String url) {
                 status.setText("Pocket Option loaded. Sign in to DEMO and open EUR/USD OTC.");
+                try {
+                    String hook = readAsset("bridge-hook.js");
+                    String encoded = android.util.Base64.encodeToString(
+                        hook.getBytes(StandardCharsets.UTF_8), android.util.Base64.NO_WRAP);
+                    view.evaluateJavascript(
+                        "(function(){try{var s=atob('" + encoded + "');var b='';for(var i=0;i<s.length;i++)b+='%'+('0'+s.charCodeAt(i).toString(16)).slice(-2);return decodeURIComponent(b)}catch(e){return ''}})()",
+                        result -> {
+                            if (result != null && !"\"\"".equals(result)) {
+                                view.evaluateJavascript(result, ignored -> {});
+                            }
+                        });
+                } catch (Exception ignored) {}
                 refreshStatus();
             }
         });
