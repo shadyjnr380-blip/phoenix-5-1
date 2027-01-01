@@ -232,10 +232,11 @@ def _advanced_edge_features(x: pd.DataFrame, atr: pd.Series) -> pd.DataFrame:
     out["htf_prev_day_high_distance_atr"] = (prev_day_high - x.close) / atr
     out["htf_prev_day_low_distance_atr"] = (x.close - prev_day_low) / atr
     out["htf_prev_day_range_atr"] = prev_day_range / atr
+    out["htf_prev_day_levels_available"] = prev_day_high.notna().astype(float)
     out["htf_sweep_prev_day_high"] = ((x.high > prev_day_high) & (x.close < prev_day_high)).astype(float)
     out["htf_sweep_prev_day_low"] = ((x.low < prev_day_low) & (x.close > prev_day_low)).astype(float)
 
-    week_key = (day_key - pd.to_timedelta(x.index.dayofweek, unit="D"))
+    week_key = (day_key - pd.to_timedelta(x.index.day_of_week, unit="D"))
     weekly = x.groupby(week_key).agg(week_high=("high", "max"), week_low=("low", "min"))
     weekly["prev_high"] = weekly["week_high"].shift(1)
     weekly["prev_low"] = weekly["week_low"].shift(1)
@@ -245,6 +246,15 @@ def _advanced_edge_features(x: pd.DataFrame, atr: pd.Series) -> pd.DataFrame:
     out["htf_prev_week_high_distance_atr"] = (prev_week_high - x.close) / atr
     out["htf_prev_week_low_distance_atr"] = (x.close - prev_week_low) / atr
     out["htf_prev_week_range_atr"] = (prev_week_high - prev_week_low) / atr
+    out["htf_prev_week_levels_available"] = prev_week_high.notna().astype(float)
+    # Zero plus an explicit availability flag is safer than leaking NaNs into
+    # early short-history samples and keeps "level unavailable" distinct.
+    for column in (
+        "htf_prev_day_high_distance_atr", "htf_prev_day_low_distance_atr",
+        "htf_prev_day_range_atr", "htf_prev_week_high_distance_atr",
+        "htf_prev_week_low_distance_atr", "htf_prev_week_range_atr",
+    ):
+        out[column] = out[column].fillna(0.0)
     out["htf_sweep_prev_week_high"] = ((x.high > prev_week_high) & (x.close < prev_week_high)).astype(float)
     out["htf_sweep_prev_week_low"] = ((x.low < prev_week_low) & (x.close > prev_week_low)).astype(float)
 
@@ -471,6 +481,8 @@ def make_features(m15: pd.DataFrame, execution_m1: pd.DataFrame | None = None) -
                 elif lows[i]<ep: ep=lows[i]; af=min(.20,af+.02)
             sar[i]=value
     f["psar_distance_atr"]=(x.close.to_numpy()-sar)/atr.to_numpy()
+    # Defragment after the large indicator block before adding time features.
+    f = f.copy()
     hour=x.index.hour+x.index.minute/60
     f["hour_sin"],f["hour_cos"]=np.sin(2*np.pi*hour/24),np.cos(2*np.pi*hour/24)
     wd=x.index.day_of_week
