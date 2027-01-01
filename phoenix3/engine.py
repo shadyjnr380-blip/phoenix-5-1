@@ -991,8 +991,11 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
         "vol_low": float(np.quantile(vol_train_for_tournament, 1/3)),
         "vol_high": float(np.quantile(vol_train_for_tournament, 2/3)),
     }
-    if regime_edges["trend_low"] >= regime_edges["trend_high"] or regime_edges["vol_low"] >= regime_edges["vol_high"]:
-        raise ValueError("Training-only regime boundaries are degenerate")
+    for low_key, high_key in (("trend_low", "trend_high"), ("vol_low", "vol_high")):
+        if regime_edges[low_key] >= regime_edges[high_key]:
+            epsilon = max(abs(regime_edges[low_key]) * 1e-9, 1e-12)
+            regime_edges[low_key] -= epsilon
+            regime_edges[high_key] += epsilon
     def regime_for_rows(rows):
         return np.asarray([
             classify_regime(
