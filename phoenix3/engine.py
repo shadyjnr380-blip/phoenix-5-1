@@ -14,6 +14,7 @@ from sklearn.preprocessing import StandardScaler
 from .features import FEATURES
 from .validation import purged_partitions, wilson
 from .benchmarks import payout_sensitivity, frequency_matched_random, momentum_baseline
+from .analyst_benchmarks import analyst_strategy_tournament as analyst_strategy_tournament_fn
 
 CLASSES = np.array([-1, 0, 1])  # SELL, WAIT/neutral, BUY
 SUPPORTED_PAIRS = ("EURUSD", "GBPUSD")
@@ -1118,6 +1119,7 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
     decision[both & (test_probs[:, 2] > test_probs[:, 0])] = 1
 
     specialist_tournament = _specialist_tournament(data, y, returns, tr, ca, se, te, payout)
+    analyst_strategy_tournament = analyst_strategy_tournament_fn(data, returns, policy_rows, te, payout)
     # Fit regime boundaries on training rows only; later partitions never affect cutoffs.
     trend_train = data["regime_trend_efficiency_20"].to_numpy(dtype=float)[tr]
     vol_train = data["realized_vol"].to_numpy(dtype=float)[tr]
@@ -1290,6 +1292,7 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
             "locked_test_used_for_selection": False
         },
         "specialist_tournament": specialist_tournament,
+        "human_style_analyst_benchmarks": analyst_strategy_tournament,
         "market_regime_cutoffs": market_regime_cutoffs,
         "thresholds": thresholds,
         "qualified_side_validation": qualified_side_validation,
