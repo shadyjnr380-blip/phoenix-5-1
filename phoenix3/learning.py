@@ -259,6 +259,51 @@ class LearningStore:
                 "accuracy_pct_excluding_ties":accuracy*100 if accuracy is not None else None,
                 "brier":float(brier)}
 
+    def adaptive_weight_proposal(self, pair, *, min_outcomes=100, limit=1000):
+        """Propose ensemble weights from matured verified forecasts with member snapshots.
+
+        Only OUTCOME_VERIFIED events are eligible. The proposal is diagnostic and
+        must be evaluated on a separate locked test before any model change.
+        """
+        if pair not in {"EURUSD", "GBPUSD"}:
+            raise ValueError("Unsupported pair")
+        with self.connect() as db:
+            rows = db.execute("""SELECT f.feature_json,e.outcome
+                FROM forecasts f JOIN forecast_events e
+                  ON e.forecast_id=f.id AND e.event_type='OUTCOME_VERIFIED'
+                WHERE f.pair=? AND f.feature_json IS NOT NULL
+                ORDER BY e.occurred_at DESC LIMIT ?""", (pair, int(limit))).fetchall()
+        snapshots = []
+        outcomes = []
+        for feature_json, outcome in rows:
+            try:
+                features = json.loads(feature_json)
+                members = features.get("ensemble_member_probabilities", {})
+                if not isinstance(members, dict) or not members:
+                    continue
+                snapshots.append(members)
+                outcomes.append(int(outcome))
+            except (TypeError, ValueError, json.JSONDecodeError):
+                continue
+        if not snapshots:
+            return {"weights": {}, "sample_size": 0, "adapted": False,
+                    "reason": "No verified forecasts contain member probability snapshots"}
+        # Use only a stable common member set; do not impute missing model votes.
+        common = set(snapshots[0])
+        for snapshot in snapshots[1:]:
+            common.intersection_update(snapshot)
+        if not common:
+            return {"weights": {}, "sample_size": 0, "adapted": False,
+                    "reason": "No common model members across verified forecasts"}
+        names = sorted(common)
+        matrices = {name: np.asarray([row[name] for row in snapshots], dtype=float)
+                    for name in names}
+        proposal = adaptive_member_weights(matrices, outcomes, min_outcomes=min_outcomes)
+        proposal["pair"] = pair
+        proposal["verified_forecasts_used"] = len(outcomes)
+        proposal["member_set"] = names
+        return proposal
+
     def register_model(self, version, validation, parent=None, status="candidate"):
         if status not in {"candidate","champion","rejected","archived"}: raise ValueError("Invalid status")
         with self.connect() as db:
