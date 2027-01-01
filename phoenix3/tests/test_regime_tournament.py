@@ -34,3 +34,35 @@ def test_regime_tournament_rejects_misaligned_folds():
             [np.array(["x"] * 10)] * 2,
             {"a": 1.0},
         )
+
+
+
+def test_directional_oof_metrics_report_forced_accuracy_and_side_recall():
+    from phoenix3.engine import _walk_forward_directional_metrics
+
+    labels = [np.array([-1, -1, 1, 1, 0])]
+    probabilities = [np.array([
+        [0.8, 0.1, 0.1],  # correct SELL
+        [0.1, 0.1, 0.8],  # incorrect BUY
+        [0.1, 0.1, 0.8],  # correct BUY
+        [0.8, 0.1, 0.1],  # incorrect SELL
+        [0.2, 0.1, 0.7],  # WAIT label excluded from directional accuracy
+    ])]
+    result = _walk_forward_directional_metrics(probabilities, labels)
+    assert result["forced_direction_accuracy_pct_excluding_wait"] == 50.0
+    assert result["balanced_directional_recall_pct"] == 50.0
+    assert result["buy_recall_pct"] == 50.0
+    assert result["sell_recall_pct"] == 50.0
+    assert result["decisive_rows"] == 4
+    assert result["total_rows"] == 5
+    assert result["predicted_buy_pct"] == 40.0
+    assert result["diagnostic_only_not_used_for_model_selection"] is True
+
+
+def test_directional_oof_metrics_reject_misaligned_probabilities():
+    from phoenix3.engine import _walk_forward_directional_metrics
+
+    with pytest.raises(ValueError):
+        _walk_forward_directional_metrics(
+            [np.ones((3, 3))], [np.array([-1, 1])]
+        )
