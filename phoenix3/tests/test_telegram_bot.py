@@ -106,6 +106,7 @@ def test_best_prediction_uses_latest_canonical_record(tmp_path):
 
 def test_start_registers_chat_and_reports_canonical_mode(tmp_path):
     bot = make_bot(tmp_path)
+    bot.canonical_api = ""
     client = FakeTelegramClient()
     asyncio.run(bot.handle_update(client, {"message": {"chat": {"id": 123}, "text": "/start"}}))
     assert bot.state("owner_chat_id") == "123"
