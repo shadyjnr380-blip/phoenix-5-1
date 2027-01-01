@@ -1,238 +1,141 @@
 package com.phoenix.control;
 
-import android.app.Activity;
-import android.app.AlertDialog;
+import android.app.*;
+import android.os.*;
 import android.graphics.Color;
+import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
-import android.os.Bundle;
-import android.view.Gravity;
-import android.widget.Button;
-import android.widget.EditText;
-import android.widget.LinearLayout;
-import android.widget.ScrollView;
-import android.widget.TextView;
-import org.json.JSONArray;
-import org.json.JSONObject;
-import java.io.BufferedReader;
-import java.io.InputStreamReader;
-import java.io.OutputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
+import android.content.*;
+import android.net.*;
+import android.view.*;
+import android.widget.*;
+import org.json.*;
+import java.io.*;
+import java.net.*;
 import java.nio.charset.StandardCharsets;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.*;
 
 public final class MainActivity extends Activity {
-    private static final String API = "https://phoenix-3-0-pro-development.up.railway.app";
-    private static final String PREFS = "phoenix_control";
-    private final ExecutorService io = Executors.newSingleThreadExecutor();
-    private TextView status, toggle, history;
-    private Button alerts;
-    private boolean updating = false;
-    private boolean enabled = false;
-    private String token = "";
+  private static final String API="https://phoenix-3-0-pro-development.up.railway.app";
+  private static final String PREFS="phoenix_control";
+  private final ExecutorService io=Executors.newSingleThreadExecutor();
+  private final Handler handler=new Handler(Looper.getMainLooper());
+  private String token="";
+  private LinearLayout root, content, nav;
+  private TextView feedValue, brainValue, telegramValue, signalsValue, engineValue, liveText, lastUpdated;
+  private TextView telegramSwitch;
+  private boolean telegramEnabled=false, busy=false;
+  private Runnable poller;
+  private int page=0;
+  private final int BG=Color.rgb(4,10,23), PANEL=Color.rgb(8,22,43), GREEN=Color.rgb(35,255,91), RED=Color.rgb(255,55,73), BLUE=Color.rgb(0,174,255), GOLD=Color.rgb(255,194,42), MUTED=Color.rgb(157,180,207);
 
-    @Override public void onCreate(Bundle state) {
-        super.onCreate(state);
-        token = getSharedPreferences(PREFS, MODE_PRIVATE).getString("control_token", "");
-        getWindow().setStatusBarColor(Color.rgb(10, 18, 34));
-        getWindow().setNavigationBarColor(Color.rgb(7, 13, 25));
-        if (android.os.Build.VERSION.SDK_INT >= 23) getWindow().getDecorView().setSystemUiVisibility(0);
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setFitsSystemWindows(true);
-        root.setPadding(18, 8, 18, 16);
-        root.setBackgroundColor(Color.rgb(10, 18, 34));
-        TextView title = new TextView(this);
-        title.setText("PHOENIX 3.0 PRO\nCONTROL CENTRE");
-        title.setTextColor(Color.WHITE); title.setTextSize(22); title.setTypeface(null, 1);
-        title.setGravity(Gravity.CENTER); title.setPadding(0, 10, 0, 12);
-        root.addView(title);
-        status = text("Connecting to the central brain…", 14);
-        root.addView(status);
-        toggle = text("BRAIN + TELEGRAM: CHECKING…", 18);
-        toggle.setGravity(Gravity.CENTER);
-        toggle.setPadding(12, 18, 12, 18);
-        toggle.setBackground(toggleBackground(Color.rgb(20, 34, 56)));
-        root.addView(toggle);
-        alerts = button("ACTIVATE BRAIN + TELEGRAM");
-        alerts.setOnClickListener(v -> setNotifications(!enabled));
-        root.addView(alerts);
-        Button refresh = button("REFRESH BRAIN STATUS");
-        refresh.setOnClickListener(v -> refreshAll()); root.addView(refresh);
-        Button journal = button("PREDICTION HISTORY & RESULTS");
-        journal.setOnClickListener(v -> loadHistory()); root.addView(journal);
-        Button access = button("SECURITY  ·  CHANGE ACCESS KEY");
-        access.setOnClickListener(v -> promptToken()); root.addView(access);
-        history = text("Prediction history will appear here.", 13);
-        ScrollView scroll = new ScrollView(this); scroll.addView(history);
-        root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
-        setContentView(root);
-        if (token.isEmpty()) promptToken(); else refreshAll();
-    }
+  @Override public void onCreate(Bundle b){
+    super.onCreate(b);
+    token=getSharedPreferences(PREFS,0).getString("control_token","");
+    getWindow().setStatusBarColor(BG); getWindow().setNavigationBarColor(BG);
+    getWindow().getDecorView().setSystemUiVisibility(0);
+    root=new LinearLayout(this); root.setOrientation(1); root.setBackgroundColor(BG);
+    ScrollView scroll=new ScrollView(this); content=new LinearLayout(this); content.setOrientation(1); content.setPadding(16,8,16,18);
+    scroll.addView(content); root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+    nav=new LinearLayout(this); nav.setPadding(8,7,8,8); nav.setBackgroundColor(Color.rgb(3,8,18)); root.addView(nav);
+    setContentView(root);
+    if(token.isEmpty()) promptToken(); else { showPage(0); startPolling(); }
+  }
 
-    private TextView text(String value, int size) {
-        TextView t = new TextView(this); t.setText(value); t.setTextColor(Color.rgb(205,218,238));
-        t.setTextSize(size); t.setPadding(0, 10, 0, 10); return t;
-    }
-    private GradientDrawable toggleBackground(int color) {
-        GradientDrawable d = new GradientDrawable();
-        d.setColor(color);
-        d.setCornerRadius(24f);
-        d.setStroke(1, Color.rgb(48, 78, 112));
-        return d;
-    }
+  private GradientDrawable shape(int color,int stroke,int radius){
+    GradientDrawable d=new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{color,Color.rgb(3,9,20)});
+    d.setCornerRadius(radius); d.setStroke(1,stroke); return d;
+  }
+  private TextView label(String s,int size,int color,boolean bold){
+    TextView t=new TextView(this); t.setText(s); t.setTextSize(size); t.setTextColor(color);
+    if(bold)t.setTypeface(Typeface.DEFAULT,Typeface.BOLD); return t;
+  }
+  private TextView pill(String s,int color){
+    TextView t=label(s,13,color,true); t.setGravity(Gravity.CENTER); t.setPadding(13,10,13,10);
+    t.setBackground(shape(Color.rgb(7,28,39),color,28)); return t;
+  }
+  private LinearLayout panel(){
+    LinearLayout p=new LinearLayout(this); p.setOrientation(1); p.setPadding(15,13,15,13);
+    p.setBackground(shape(PANEL,Color.rgb(27,92,137),17));
+    LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2); lp.setMargins(0,8,0,8); p.setLayoutParams(lp); return p;
+  }
+  private void add(LinearLayout p,View v){p.addView(v,new LinearLayout.LayoutParams(-1,-2));}
+  private void gap(LinearLayout p,int h){ View v=new View(this); p.addView(v,new LinearLayout.LayoutParams(1,h)); }
+  private void promptToken(){
+    EditText e=new EditText(this); e.setSingleLine(true); e.setHint("Existing private PHOENIX access key"); e.setInputType(129);
+    new AlertDialog.Builder(this).setTitle("Secure connection").setMessage("Enter your existing backend control key. It is stored only on this phone.")
+      .setView(e).setPositiveButton("Connect",(d,w)->{String x=e.getText().toString().trim();if(x.length()<24){promptToken();return;}token=x;getSharedPreferences(PREFS,0).edit().putString("control_token",x).apply();showPage(0);startPolling();})
+      .setNegativeButton("Later",(d,w)->showPage(0)).show();
+  }
 
-    private Button button(String value) {
-        Button b = new Button(this);
-        b.setText(value);
-        b.setAllCaps(false);
-        b.setTextColor(Color.WHITE);
-        b.setTextSize(14);
-        b.setTypeface(null, 1);
-        b.setPadding(18, 14, 18, 14);
-        b.setMinHeight(54);
-        b.setBackground(toggleBackground(Color.rgb(27, 63, 105)));
-        b.setElevation(5f);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-        lp.setMargins(0, 7, 0, 7);
-        b.setLayoutParams(lp);
-        return b;
-    }
-    private void promptToken() {
-        EditText input = new EditText(this); input.setSingleLine(true);
-        input.setHint("Existing PHOENIX private control key");
-        input.setInputType(129);
-        if (!token.isEmpty()) input.setText(token);
-        new AlertDialog.Builder(this).setTitle("Secure backend access")
-            .setMessage("Enter your existing PHOENIX dashboard access key. It is stored privately on this phone and sent only over HTTPS.")
-            .setView(input).setPositiveButton("Save", (d,w) -> {
-                String value = input.getText().toString().trim();
-                if (value.length() < 24) { status.setText("Access key is too short."); return; }
-                token = value;
-                getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString("control_token", token).apply();
-                refreshAll();
-            }).setNegativeButton("Cancel", null).show();
-    }
+  private void showPage(int which){
+    page=which; content.removeAllViews(); nav.removeAllViews();
+    LinearLayout top=new LinearLayout(this); top.setGravity(Gravity.CENTER_VERTICAL); top.setOrientation(0);
+    TextView brand=label("PHOENIX INTELLIGENCE",17,Color.WHITE,true); top.addView(brand,new LinearLayout.LayoutParams(0,-2,1));
+    add(top,pill("● FOREX WEEK",GREEN)); content.addView(top); gap(content,12);
+    TextView sub=label(which==0?"LIVE OPERATIONS DASHBOARD":which==1?"PERFORMANCE & PREDICTIONS":"CONTROL SETTINGS",11,BLUE,true); add(content,sub); gap(content,5);
+    if(which==0) dashboard(); else if(which==1) analytics(); else settings();
+    String[] names={"⌂\nDashboard","▥\nAnalytics","⚙\nSettings","×\nExit"};
+    for(int i=0;i<4;i++){final int k=i; TextView t=label(names[i],12,i==which?GOLD:Color.WHITE,true);t.setGravity(Gravity.CENTER);t.setPadding(4,11,4,11);t.setBackground(shape(i==which?Color.rgb(42,29,8):PANEL,i==which?GOLD:Color.rgb(30,75,112),12));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(3,0,3,0);nav.addView(t,lp);t.setOnClickListener(v->{if(k==3)finish();else showPage(k);});}
+  }
 
-    private JSONObject request(String path, String method, JSONObject body) throws Exception {
-        HttpURLConnection c = (HttpURLConnection) new URL(API + path).openConnection();
-        c.setRequestMethod(method); c.setConnectTimeout(9000); c.setReadTimeout(12000);
-        c.setRequestProperty("Authorization", "Bearer " + token);
-        c.setRequestProperty("Accept", "application/json");
-        if (body != null) {
-            c.setDoOutput(true); c.setRequestProperty("Content-Type", "application/json");
-            byte[] bytes = body.toString().getBytes(StandardCharsets.UTF_8);
-            try (OutputStream out = c.getOutputStream()) { out.write(bytes); }
-        }
-        int code = c.getResponseCode();
-        BufferedReader reader = new BufferedReader(new InputStreamReader(
-            code >= 200 && code < 300 ? c.getInputStream() : c.getErrorStream(), StandardCharsets.UTF_8));
-        StringBuilder out = new StringBuilder(); String line;
-        while ((line = reader.readLine()) != null) out.append(line);
-        reader.close(); c.disconnect();
-        JSONObject result = new JSONObject(out.toString());
-        if (code < 200 || code >= 300) throw new Exception(result.optString("detail", "HTTP " + code));
-        return result;
-    }
+  private void dashboard(){
+    LinearLayout live=panel(); LinearLayout head=new LinearLayout(this); head.setGravity(Gravity.CENTER_VERTICAL);
+    add(head,label("MARKET LIVE STATUS",14,Color.WHITE,true)); head.addView(pill("● LIVE",GREEN)); add(live,head);
+    add(live,label("FOREX WEEK  ·  CONNECTION & ENGINE MONITOR",10,MUTED,true));
+    content.addView(live);
+    LinearLayout grid=new LinearLayout(this); grid.setOrientation(0);
+    LinearLayout a=mini("BRAIN STATUS", "CHECKING", BLUE), b=mini("TELEGRAM BOT","CHECKING",BLUE);
+    LinearLayout c=mini("SIGNALS","CHECKING",BLUE), d=mini("SYSTEM HEALTH","CHECKING",BLUE);
+    grid.addView(a,new LinearLayout.LayoutParams(0,-2,1)); grid.addView(b,new LinearLayout.LayoutParams(0,-2,1));
+    content.addView(grid); LinearLayout grid2=new LinearLayout(this);grid2.setOrientation(0);
+    grid2.addView(c,new LinearLayout.LayoutParams(0,-2,1));grid2.addView(d,new LinearLayout.LayoutParams(0,-2,1));content.addView(grid2);
+    brainValue=(TextView)a.getChildAt(1);telegramValue=(TextView)b.getChildAt(1);signalsValue=(TextView)c.getChildAt(1);feedValue=(TextView)d.getChildAt(1);
+    LinearLayout engine=panel(); add(engine,label("AI PREDICTION ENGINE",15,Color.WHITE,true));
+    engineValue=label("Connecting to canonical brain…",16,BLUE,true); add(engine,engineValue);
+    add(engine,label("No fabricated readings. Status is sourced from the live backend.",11,MUTED,false));content.addView(engine);
+    LinearLayout activity=panel();add(activity,label("LIVE ACTIVITY",14,Color.WHITE,true));
+    liveText=label("Waiting for verified backend activity…",12,MUTED,false);add(activity,liveText);
+    lastUpdated=label("Last checked: —",10,MUTED,false);add(activity,lastUpdated);content.addView(activity);
+    LinearLayout bot=panel();add(bot,label("TELEGRAM DELIVERY",14,Color.WHITE,true));
+    telegramSwitch=label("Checking delivery setting…",13,GOLD,true);add(bot,telegramSwitch);
+    TextView toggle=pill("TOGGLE TELEGRAM DELIVERY",GOLD);add(bot,toggle);toggle.setOnClickListener(v->setTelegram(!telegramEnabled));content.addView(bot);
+    TextView hist=pill("OPEN PREDICTION HISTORY  →");add(content,hist);hist.setOnClickListener(v->showPage(1));
+  }
+  private LinearLayout mini(String title,String value,int color){
+    LinearLayout p=panel(); TextView h=label(title,10,MUTED,true);add(p,h);TextView v=label(value,16,color,true);add(p,v);return p;
+  }
+  private void analytics(){
+    LinearLayout p=panel();add(p,label("PREDICTION JOURNAL",16,Color.WHITE,true));
+    TextView rows=label("Loading canonical prediction history…",13,MUTED,false);add(p,rows);content.addView(p);
+    if(token.isEmpty()){rows.setText("Connect your backend access key in Settings.");return;}
+    io.execute(()->{try{JSONObject r=request("/api/predictions","GET",null);JSONArray arr=r.optJSONArray("items");StringBuilder s=new StringBuilder();if(arr==null||arr.length()==0)s.append("No predictions recorded.");else for(int i=0;i<arr.length();i++){JSONObject x=arr.getJSONObject(i);s.append(x.optString("symbol","—")).append("  ·  ").append(x.optString("direction","—")).append("\n").append("Outcome: ").append(x.optString("outcome","PENDING")).append("\n").append(x.optString("created_at","")).append("\n\n");}String out=s.toString();runOnUiThread(()->rows.setText(out));}catch(Exception e){runOnUiThread(()->rows.setText("History unavailable: "+e.getMessage()));}});
+  }
+  private void settings(){
+    LinearLayout p=panel();add(p,label("SECURITY & CONNECTION",15,Color.WHITE,true));
+    add(p,label("Backend: "+API,11,MUTED,false));TextView key=pill("CHANGE ACCESS KEY");add(p,key);key.setOnClickListener(v->promptToken());
+    TextView refresh=pill("REFRESH LIVE STATUS");add(p,refresh);refresh.setOnClickListener(v->refreshLive());
+    add(p,label("This app observes the Prediction Brain. It does not start, stop, or modify brain training.",12,MUTED,false));content.addView(p);
+  }
 
-    private void refreshAll() {
-        if (token.isEmpty()) { status.setText("Access key required."); return; }
-        status.setText("Checking the central brain…");
-        io.execute(() -> {
-            try {
-                JSONObject s = request("/api/status", "GET", null);
-                JSONObject n = request("/api/telegram/notifications", "GET", null);
-                boolean on = n.optBoolean("predictions_enabled", false);
-                runOnUiThread(() -> {
-                    enabled = on;
-                    JSONObject feed = s.optJSONObject("feed");
-                    JSONObject signals = s.optJSONObject("signals");
-                    JSONObject training = s.optJSONObject("training");
-                    JSONObject tg = s.optJSONObject("telegram");
-                    status.setText("BRAIN / BACKEND\nFeed: " + (feed == null ? "UNKNOWN" : feed.optString("status")) +
-                        "\nSignal worker: " + (signals == null ? "UNKNOWN" : signals.optString("status")) +
-                        "\nLearning: " + (training == null ? "UNKNOWN" : training.optString("status")) +
-                        "\nTelegram connection: " + (tg == null ? "UNKNOWN" : tg.optString("status")));
-                    updateToggle();
-                });
-            } catch (Exception e) { runOnUiThread(() -> status.setText("Backend unavailable: " + e.getMessage())); }
-        });
-    }
-
-    private void updateToggle() {
-        toggle.setText("BRAIN + TELEGRAM: " + (enabled ? "ACTIVE" : "OFF") +
-            "\n" + (enabled
-                ? "The brain is searching for eligible predictions. Telegram delivers a message when one is recorded."
-                : "Prediction generation and Telegram prediction alerts are switched off."));
-        toggle.setBackground(toggleBackground(enabled
-            ? Color.rgb(13, 77, 66) : Color.rgb(35, 43, 59)));
-        if (alerts != null) alerts.setText(enabled
-            ? "TURN BRAIN + TELEGRAM OFF" : "ACTIVATE BRAIN + TELEGRAM");
-    }
-
-    private void setNotifications(boolean value) {
-        if (token.isEmpty()) { promptToken(); return; }
-        if (updating) return;
-        updating = true;
-        if (alerts != null) alerts.setEnabled(false);
-        toggle.setText(value ? "ACTIVATING THE BRAIN…" : "STOPPING THE BRAIN…");
-        io.execute(() -> {
-            try {
-                JSONObject body = new JSONObject().put("enabled", value);
-                JSONObject saved = request("/api/telegram/notifications", "POST", body);
-                boolean requested = saved.optBoolean("predictions_enabled", false);
-                JSONObject verified = request("/api/telegram/notifications", "GET", null);
-                boolean confirmed = verified.optBoolean("predictions_enabled", false);
-                if (requested != value || confirmed != value) {
-                    throw new Exception("Server did not confirm the requested setting.");
-                }
-                runOnUiThread(() -> {
-                    enabled = confirmed;
-                    updating = false;
-                    if (alerts != null) alerts.setEnabled(true);
-                    updateToggle();
-                    status.setText(value ? "Master switch verified: brain is active and waiting for eligible data/predictions." : "Master switch verified: brain stopped and Telegram alerts disabled.");
-                });
-            } catch (Exception e) {
-                runOnUiThread(() -> {
-                    updating = false;
-                    if (alerts != null) alerts.setEnabled(true);
-                    toggle.setText("SETTING NOT CONFIRMED\n" + e.getMessage());
-                    refreshAll();
-                });
-            }
-        });
-    }
-
-    private void loadHistory() {
-        if (token.isEmpty()) { promptToken(); return; }
-        history.setText("Loading canonical prediction journal…");
-        io.execute(() -> {
-            try {
-                JSONArray rows = request("/api/predictions", "GET", null).optJSONArray("items");
-                StringBuilder out = new StringBuilder("CANONICAL PREDICTION HISTORY\n\n");
-                if (rows == null || rows.length() == 0) out.append("No predictions recorded yet.");
-                else for (int i=0; i<rows.length(); i++) {
-                    JSONObject r = rows.getJSONObject(i);
-                    out.append("#").append(r.optInt("id")).append("  ")
-                       .append(r.optString("direction")).append("\n")
-                       .append(r.optString("symbol")).append(" · ")
-                       .append(r.optString("outcome", "PENDING")).append("\n")
-                       .append("Created: ").append(r.optString("created_at")).append("\n")
-                       .append("Expiry: ").append(r.optString("expiry_at")).append("\n")
-                       .append("Entry: ").append(r.isNull("entry_price") ? "pending" : r.opt("entry_price")).append("\n")
-                       .append("Exit: ").append(r.isNull("exit_price") ? "pending" : r.opt("exit_price")).append("\n")
-                       .append(r.optString("result_detail", "")).append("\n\n");
-                }
-                String value = out.toString();
-                runOnUiThread(() -> history.setText(value));
-            } catch (Exception e) { runOnUiThread(() -> history.setText("History unavailable: " + e.getMessage())); }
-        });
-    }
-
-    @Override protected void onDestroy() {
-        io.shutdownNow();
-        super.onDestroy();
-    }
+  private JSONObject request(String path,String method,JSONObject body)throws Exception{
+    HttpURLConnection c=(HttpURLConnection)new URL(API+path).openConnection();c.setRequestMethod(method);c.setConnectTimeout(8000);c.setReadTimeout(10000);
+    c.setRequestProperty("Authorization","Bearer "+token);c.setRequestProperty("Accept","application/json");
+    if(body!=null){c.setDoOutput(true);c.setRequestProperty("Content-Type","application/json");try(OutputStream o=c.getOutputStream()){o.write(body.toString().getBytes(StandardCharsets.UTF_8));}}
+    int code=c.getResponseCode();InputStream in=code>=200&&code<300?c.getInputStream():c.getErrorStream();ByteArrayOutputStream out=new ByteArrayOutputStream();byte[] buf=new byte[2048];int n;while((n=in.read(buf))>0)out.write(buf,0,n);c.disconnect();JSONObject j=new JSONObject(out.toString("UTF-8"));if(code<200||code>=300)throw new Exception(j.optString("detail","HTTP "+code));return j;
+  }
+  private String field(JSONObject o,String key){if(o==null)return "UNKNOWN";Object x=o.opt(key);return x==null||x==JSONObject.NULL?"UNKNOWN":String.valueOf(x);}
+  private void startPolling(){if(poller!=null)handler.removeCallbacks(poller);poller=()->{refreshLive();handler.postDelayed(poller,7000);};handler.post(poller);}
+  private void refreshLive(){
+    if(token.isEmpty()||busy)return;busy=true;
+    io.execute(()->{try{JSONObject s=request("/api/status","GET",null);JSONObject n=request("/api/telegram/notifications","GET",null);JSONObject feed=s.optJSONObject("feed"),sig=s.optJSONObject("signals"),train=s.optJSONObject("training"),tg=s.optJSONObject("telegram");boolean enabled=n.optBoolean("predictions_enabled",false);
+      String f=field(feed,"status"),sg=field(sig,"status"),tr=field(train,"status"),t=field(tg,"status");
+      runOnUiThread(()->{telegramEnabled=enabled;if(brainValue!=null)brainValue.setText(tr);if(telegramValue!=null)telegramValue.setText(t);if(signalsValue!=null)signalsValue.setText(sg);if(feedValue!=null)feedValue.setText(f);if(engineValue!=null)engineValue.setText("Brain: "+tr+"\nMarket feed: "+f+"\nSignal service: "+sg);if(telegramSwitch!=null)telegramSwitch.setText("Telegram prediction delivery: "+(enabled?"ON":"OFF")+"  ·  bot: "+t);if(liveText!=null)liveText.setText("Feed: "+f+"\nLearning: "+tr+"\nSignals: "+sg+"\nTelegram: "+t);if(lastUpdated!=null)lastUpdated.setText("Last checked: "+java.text.DateFormat.getTimeInstance().format(new java.util.Date()));busy=false;});
+    }catch(Exception e){runOnUiThread(()->{if(engineValue!=null)engineValue.setText("BACKEND UNAVAILABLE\n"+e.getMessage());if(liveText!=null)liveText.setText("Live status unavailable. No status has been assumed.");busy=false;});}});
+  }
+  private void setTelegram(boolean value){
+    if(token.isEmpty())return;if(busy)return;busy=true;
+    io.execute(()->{try{request("/api/telegram/notifications","POST",new JSONObject().put("enabled",value));JSONObject verify=request("/api/telegram/notifications","GET",null);boolean actual=verify.optBoolean("predictions_enabled",false);if(actual!=value)throw new Exception("Server did not confirm setting");runOnUiThread(()->{telegramEnabled=actual;busy=false;refreshLive();});}catch(Exception e){runOnUiThread(()->{busy=false;if(telegramSwitch!=null)telegramSwitch.setText("SETTING NOT CONFIRMED: "+e.getMessage());});}});
+  }
+  @Override protected void onDestroy(){handler.removeCallbacksAndMessages(null);io.shutdownNow();super.onDestroy();}
 }
