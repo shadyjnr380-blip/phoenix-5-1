@@ -596,8 +596,8 @@ class PhoenixTelegramBot:
                                 if message:
                                     await self.send(client, owner, message)
                                     self.record_forecast(best, delivered_at=datetime.now(timezone.utc))
-                                last_sent = candle_key
-                                self.set_state("last_signal_candle", candle_key)
+                                    last_sent = candle_key
+                                    self.set_state("last_signal_candle", candle_key)
                     elif owner:
                         status = self.availability_status_text()
                         if status != last_status_notice:
