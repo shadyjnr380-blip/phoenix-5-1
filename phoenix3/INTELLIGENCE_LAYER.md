@@ -5,10 +5,12 @@ changing the active model or production runtime configuration.
 
 ## Included capabilities
 
-- **Outcome-based adaptation proposal:** `adaptive_member_weights` scores model
-  members on matured, verified outcomes using multiclass Brier loss. It requires
-  a minimum sample (default 100), shrinks weights toward equal weighting, and
-  returns a proposal only. It does not rewrite model artifacts.
+- **Outcome-based adaptation proposal:** after newly matured outcomes are
+  verified, PHOENIX computes member-weight proposals from immutable per-member
+  probability snapshots using multiclass Brier loss. It requires at least 100
+  verified outcomes, shrinks weights toward equal weighting, and persists a
+  deduplicated `PROPOSED_NOT_APPLIED` record. It never rewrites active weights
+  or model artifacts.
 - **Market regimes:** `classify_regime` describes trend efficiency and optional
   volatility bands. Current inference exposes a trend regime label; the initial
   default trend cutoffs are diagnostic and must be replaced with development-
@@ -21,9 +23,12 @@ changing the active model or production runtime configuration.
   explicit gate requiring at least 100 unseen signals, observed win rate >=60%,
   Wilson lower bound >50%, improved expectancy and improved Brier score.
   Human approval is still required.
-- **Data integrity:** live inference returns timestamp, gap, OHLC and finite-
-  value integrity flags. Existing strict candle validation still blocks
-  impossible OHLC and malformed timestamps.
+- **Data integrity and delivery timing:** live inference returns timestamp, gap,
+  OHLC and finite-value integrity flags. Scheduled alerts are suppressed when
+  fewer than 30 seconds remain before the planned entry. The outcome ledger
+  records Telegram API acceptance time and delay relative to the entry time,
+  allowing late alerts to be audited. Existing strict candle validation still
+  blocks impossible OHLC and malformed timestamps.
 - **Deterioration monitoring:** `deterioration_report` checks a recent window
   of decisive matured outcomes against a baseline and reports insufficient
   evidence rather than alarming on tiny samples.
