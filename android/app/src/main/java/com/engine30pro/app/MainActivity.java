@@ -2,52 +2,39 @@ package com.engine30pro.app;
 
 import android.app.Activity;
 import android.os.Bundle;
-import android.webkit.WebChromeClient;
 import android.webkit.WebView;
-import android.webkit.WebViewClient;
+import android.webkit.WebResourceRequest;
 import android.graphics.Color;
-import java.io.ByteArrayOutputStream;
-import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
+import androidx.webkit.WebViewAssetLoader;
+import androidx.webkit.WebViewClientCompat;
 
 public class MainActivity extends Activity {
     private static final String APP_ORIGIN = "https://appassets.androidplatform.net";
     private WebView web;
+    private WebViewAssetLoader assetLoader;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        showBundledDashboard();
-    }
-
-    private void showBundledDashboard() {
+        assetLoader = new WebViewAssetLoader.Builder()
+            .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this))
+            .build();
         web = new WebView(this);
         web.setBackgroundColor(Color.rgb(5, 18, 14));
         web.getSettings().setJavaScriptEnabled(true);
         web.getSettings().setDomStorageEnabled(true);
         web.getSettings().setAllowFileAccess(false);
         web.getSettings().setAllowContentAccess(false);
-        web.setWebViewClient(new WebViewClient() {
-            @Override public boolean shouldOverrideUrlLoading(WebView view, String target) {
-                return !target.startsWith(APP_ORIGIN + "/");
+        web.setWebViewClient(new WebViewClientCompat() {
+            @Override public android.webkit.WebResourceResponse shouldInterceptRequest(
+                    WebView view, WebResourceRequest request) {
+                return assetLoader.shouldInterceptRequest(request.getUrl());
+            }
+            @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                return !request.getUrl().toString().startsWith(APP_ORIGIN + "/assets/");
             }
         });
-        web.setWebChromeClient(new WebChromeClient());
         setContentView(web);
-        try (InputStream input = getAssets().open("index.html");
-             ByteArrayOutputStream output = new ByteArrayOutputStream()) {
-            byte[] buffer = new byte[8192];
-            int count;
-            while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
-            String html = output.toString(StandardCharsets.UTF_8.name());
-            web.loadDataWithBaseURL(APP_ORIGIN + "/assets/", html, "text/html", "UTF-8", null);
-        } catch (Exception error) {
-            android.widget.TextView fallback = new android.widget.TextView(this);
-            fallback.setText("ENGINE 3.0 PRO\nThe bundled dashboard could not be loaded. Please reinstall the latest app.");
-            fallback.setTextColor(Color.WHITE);
-            fallback.setBackgroundColor(Color.rgb(5, 18, 14));
-            fallback.setGravity(android.view.Gravity.CENTER);
-            setContentView(fallback);
-        }
+        web.loadUrl(APP_ORIGIN + "/assets/index.html");
     }
 
     @Override public void onBackPressed() {
