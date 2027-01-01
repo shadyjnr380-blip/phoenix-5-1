@@ -267,6 +267,16 @@ def stop_signal_loop():
     return {"status": "STOPPING"}
 
 
+def _has_locked_month_history(m15):
+    if m15.empty:
+        return False
+    months = m15.index.to_period("M")
+    latest_month = months[-1]
+    locked_rows = int((months == latest_month).sum())
+    development_rows = int((months < latest_month).sum())
+    return locked_rows >= 50 and development_rows >= 500
+
+
 def _candidate_passes(report):
     metrics = report.get("forced_direction_test", {})
     wins = int(metrics.get("wins", 0) or 0)
@@ -299,11 +309,11 @@ def _training_loop():
                 _training_stop.wait(60)
                 continue
             m1, m15 = load_verified_candles()
-            if len(m15) < MIN_M15_BARS or len(m1) < MIN_M15_BARS * 15:
+            if len(m15) < MIN_M15_BARS or len(m1) < MIN_M15_BARS * 15 or not _has_locked_month_history(m15):
                 with _lock:
                     _runtime["training"] = {
                         "status": "COLLECTING OTC DATA",
-                        "detail": f"{len(m15)} complete M15 bars collected; {MIN_M15_BARS} required before candidate research.",
+                        "detail": f"{len(m15)} complete M15 bars and {len(m1)} M1 bars collected; need {MIN_M15_BARS} M15 bars, 15x M1 execution bars, and a prior-month development set plus 50+ newest-month lockbox bars.",
                         "candidate": "No candidate trained; no non-OTC data fallback.",
                     }
                 _training_stop.wait(300)
