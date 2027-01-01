@@ -277,8 +277,13 @@ def build_fundamental_features(decision_times, pair, releases=None,
             previous = known[known["timestamp"] <= t]
             mins.append(float((upcoming.iloc[0]["timestamp"]-t).total_seconds()/60) if len(upcoming) else float(event_horizon_minutes+1))
             since.append(float((t-previous.iloc[-1]["timestamp"]).total_seconds()/60) if len(previous) else float(event_horizon_minutes+1))
-            count6.append(float(((upcoming["timestamp"]-t) <= pd.Timedelta(hours=6)).sum()))
-            count24.append(float(((upcoming["timestamp"]-t) <= pd.Timedelta(hours=24)).sum()))
+            if len(upcoming):
+                event_deltas = upcoming["timestamp"] - t
+                count6.append(float((event_deltas <= pd.Timedelta(hours=6)).sum()))
+                count24.append(float((event_deltas <= pd.Timedelta(hours=24)).sum()))
+            else:
+                count6.append(0.0)
+                count24.append(0.0)
             post60.append(float(bool(len(previous) and (t-previous.iloc[-1]["timestamp"]) <= pd.Timedelta(minutes=60))))
         out[f"macro_{suffix}_minutes_to_high_impact_event"] = np.clip(mins, 0, event_horizon_minutes+1)
         out[f"macro_{suffix}_minutes_since_high_impact_event"] = np.clip(since, 0, event_horizon_minutes+1)
