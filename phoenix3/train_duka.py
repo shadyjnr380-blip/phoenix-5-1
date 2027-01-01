@@ -95,8 +95,7 @@ def load_macro_archive(macro_dir, pair):
     hashes = {}
     for name, path in paths.items():
         if not path.is_file():
-            frames[name] = None
-            continue
+            raise FileNotFoundError(f"Fundamental training requires all three PIT archive files; missing {path}")
         raw = path.read_bytes()
         if not raw:
             raise ValueError(f"Macro archive is empty: {path}")
@@ -104,8 +103,23 @@ def load_macro_archive(macro_dir, pair):
         frames[name] = pd.read_csv(path)
         if frames[name].empty:
             raise ValueError(f"Macro archive has no rows: {path}")
-    if not any(v is not None for v in frames.values()):
-        raise ValueError(f"No macro archive files found for {pair} in {root}")
+    base, quote = (("EUR", "USD") if pair == "EURUSD" else ("GBP", "USD"))
+    releases, rates, calendar = frames["releases"], frames["policy_rates"], frames["calendar"]
+    if not {"currency", "actual_available_at_utc", "consensus_snapshot_at_utc", "released_at_utc"}.issubset(releases.columns):
+        raise ValueError("Release archive lacks strict PIT consensus/actual-availability fields")
+    for currency in (base, quote):
+        count = int((releases["currency"].astype(str).str.upper() == currency).sum())
+        if count < 30:
+            raise ValueError(f"{pair}: only {count} macro releases for {currency}; require at least 30 before training")
+        rate_rows = rates[rates["currency"].astype(str).str.upper() == currency]
+        if len(rate_rows) < 2 or "available_at_utc" not in rate_rows:
+            raise ValueError(f"{pair}: insufficient PIT policy-rate history for {currency}")
+        rate_times = pd.to_datetime(rate_rows["timestamp"], utc=True, errors="coerce").dropna()
+        if len(rate_times) < 2 or (rate_times.max() - rate_times.min()).total_seconds() < 180 * 86400:
+            raise ValueError(f"{pair}: policy-rate archive for {currency} must span at least 180 days")
+        event_rows = calendar[calendar["currency"].astype(str).str.upper() == currency]
+        if len(event_rows) < 10 or "observed_at_utc" not in event_rows:
+            raise ValueError(f"{pair}: insufficient observed calendar history for {currency}")
     return frames, hashes
 
 
