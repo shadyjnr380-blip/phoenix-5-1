@@ -71,6 +71,14 @@ def _prepare_releases(releases, strict_pit):
     rel["timestamp"] = _utc_times(rel["timestamp"], "release timestamps")
     rel["currency"] = rel["currency"].astype(str).str.upper()
     rel["indicator"] = rel["indicator"].astype(str)
+    if strict_pit:
+        if "point_in_time" not in rel:
+            raise ValueError("strict PIT releases require provider point_in_time flags")
+        point_in_time = rel["point_in_time"].map(
+            lambda value: value is True or str(value).strip().lower() in {"true", "1", "yes"}
+        )
+        if not point_in_time.all():
+            raise ValueError("strict PIT release archive contains revised or non-PIT rows")
     rel["actual"] = pd.to_numeric(rel["actual"], errors="coerce")
     rel["consensus"] = pd.to_numeric(rel["consensus"], errors="coerce")
     if rel[["actual", "consensus"]].isna().any().any():
