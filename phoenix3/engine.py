@@ -1923,6 +1923,9 @@ def predict_latest(pair: str, candles: pd.DataFrame, model_dir="models_phoenix3"
     confidence_calibration = side_calibrations[confidence_side]
     directional_confidence = side_analysis[confidence_side]["calibrated_hit_rate_estimate_pct"] / 100.0
     side_validation = report.get("qualified_side_validation", {}).get(decision, {}) if decision != "WAIT" else {}
+    spec = report.get("thresholds", {}).get(
+        decision if decision in ("BUY", "SELL") else directional_forecast
+    )
     validated_win_rate = side_validation.get("validated_win_rate_pct")
     confidence_tier = "HIGHER_RELATIVE_CONFIDENCE" if directional_confidence >= 0.60 else "LOWER_RELATIVE_CONFIDENCE"
     from .intelligence import data_integrity_report, prediction_explanation
