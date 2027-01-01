@@ -12,6 +12,7 @@ import os
 import shutil
 import sqlite3
 import threading
+from contextlib import contextmanager
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -39,11 +40,19 @@ _runtime = {
 }
 
 
+@contextmanager
 def _db():
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(DB_PATH, timeout=30)
     con.row_factory = sqlite3.Row
-    return con
+    try:
+        yield con
+        con.commit()
+    except Exception:
+        con.rollback()
+        raise
+    finally:
+        con.close()
 
 
 def _utc():
@@ -138,10 +147,14 @@ def training_status():
 def _signal_loop():
     from .engine import predict_latest
     last_candle = _state_get("last_signal_candle", "")
+    last_settlement_check = 0.0
     with _lock:
         _runtime["signals"] = {"status": "RUNNING", "detail": "Watching verified Pocket Option EUR/USD OTC M15 closes."}
     while not _signal_stop.is_set():
         try:
+            if time.time() - last_settlement_check >= 30:
+                resolve_expired_predictions()
+                last_settlement_check = time.time()
             feed = feed_status()
             if feed["status"] != "CONNECTED":
                 with _lock:
@@ -251,6 +264,7 @@ def _training_loop():
     last_training_day = _state_get("last_training_day", "")
     while not _training_stop.is_set():
         try:
+            run_daily_review()
             feed = feed_status()
             if feed["status"] != "CONNECTED":
                 with _lock:
@@ -338,7 +352,7 @@ def stop_training_job():
     return {"status": "STOPPING"}
 
 
-def resolve_expired_predictions(update_callback):
+def resolve_expired_predictions(update_callback=None):
     m1, _ = load_verified_candles()
     if m1.empty:
         return 0
@@ -364,9 +378,34 @@ def resolve_expired_predictions(update_callback):
             move = (exit_price - entry_price) * (1 if side == "BUY" else -1)
             outcome = "PASS" if move > 0 else ("FAIL" if move < 0 else "DRAW")
         detail = f"Pocket Option EUR/USD OTC M1 open-to-close settlement; entry={entry_price:.6f}; exit={exit_price:.6f}."
-        update_callback(int(row["id"]), outcome, exit_price, detail, entry_price=entry_price)
+        if update_callback is not None:
+            update_callback(int(row["id"]), outcome, exit_price, detail, entry_price=entry_price)
+        else:
+            with _db() as con:
+                con.execute(
+                    "UPDATE predictions SET entry_price=?,exit_price=?,outcome=?,result_detail=? WHERE id=? AND outcome='PENDING'",
+                    (entry_price, exit_price, outcome, detail, int(row["id"])),
+                )
         resolved += 1
     return resolved
+
+def run_daily_review():
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    if _state_get("last_daily_review_day", "") == today:
+        return None
+    with _db() as con:
+        rows = [dict(row) for row in con.execute(
+            "SELECT * FROM predictions WHERE date(created_at)=date('now') ORDER BY created_at"
+        ).fetchall()]
+    report = analyze_daily_results(rows)
+    report["reviewed_at"] = _utc()
+    REVIEW_DIR.mkdir(parents=True, exist_ok=True)
+    (REVIEW_DIR / f"{today}.json").write_text(json.dumps(report, indent=2, allow_nan=False))
+    _state_set("last_daily_review_day", today)
+    _state_set("last_daily_review", json.dumps(report, allow_nan=False))
+    with _lock:
+        _runtime["last_review"] = report
+    return report
 
 
 def analyze_daily_results(rows):
