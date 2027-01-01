@@ -120,3 +120,13 @@ def test_integrity_accepts_fresh_aligned_m1_and_m15():
     now = m1_idx[-1] + pd.Timedelta(minutes=1, seconds=30)
     report = data_integrity_report(m15, execution_m1=m1, now=now)
     assert report["healthy"]
+
+
+def test_integrity_rejects_empty_m15_and_m1_frames():
+    idx = pd.DatetimeIndex([], tz="UTC")
+    empty = pd.DataFrame(columns=["open", "high", "low", "close"], index=idx)
+    report = data_integrity_report(empty, execution_m1=empty, now=pd.Timestamp("2027-01-01T12:00:00Z"))
+    codes = {flag["code"] for flag in report["flags"]}
+    assert not report["healthy"]
+    assert "M15_EMPTY_DATA" in codes
+    assert "M1_EMPTY_DATA" in codes
