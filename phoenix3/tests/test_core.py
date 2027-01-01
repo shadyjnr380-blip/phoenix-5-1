@@ -509,7 +509,11 @@ def test_research_training_entrypoint_accepts_scheduled_execution_data_and_repor
     assert all(item["descriptive_only"] for item in report["market_regime_diagnostics"].values())
     assert sum(item["rows"] for item in report["time_of_day_metrics"].values()) == 70
     assert report["forced_direction_random_baseline"]["signals_matched"] == 70
-    assert report["test"]["signals"] > 0
+    # Constant model probabilities cannot support a reliable empirical
+    # confidence mapping; the qualified policy must fail closed rather than
+    # manufacture confidence from an unvarying score.
+    assert report["directional_confidence_calibration"]["enabled"] is False
+    assert report["test"]["signals"] == 0
 
 def test_training_cli_help_handles_percent_sign():
     import subprocess
