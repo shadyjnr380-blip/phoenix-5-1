@@ -66,3 +66,22 @@ Store each calendar snapshot, not only the latest event row:
 ## Current limitation
 
 The feature builder in `fundamentals.py` accepts normalized point-in-time tables, but it is not connected to a provider, model training, or live inference. No paid provider has been purchased or authorized. Do not fabricate historical consensus, release times, or a live feed.
+
+
+## Implementation status (2027-01-01)
+
+The research branch now includes `macro_research.py`:
+
+- `audit_point_in_time_releases()` checks that a consensus snapshot predates the scheduled release and that both its snapshot and provider retrieval were available by the forecast decision timestamp. It reports a row-level validity mask and duplicate raw-hash counts.
+- `compare_macro_ablation()` runs a simple, fixed logistic-regression benchmark across matched expanding chronological folds for technical-only, macro-only and combined features. It reports log loss, Brier score, directional accuracy and directional coverage. It is diagnostic only, does not tune or promote models, and is not a substitute for the full PHOENIX tournament or locked-test process.
+- Tests cover temporal leakage rejection, provenance requirements, fold matching and index alignment.
+
+### Provider candidates and limitations
+
+- **Algovex:** its current public product page advertises a free key with 25 requests/day and 90 days of calendar/release data, plus point-in-time release history since 2015 on paid/expanded access. The page advertises actual, economist consensus, consensus source, first-seen timestamp and revision vintages. This is a promising candidate for a limited pilot, but the advertised free 90-day window is not sufficient for a multi-year locked historical backtest. No account or key has been created. See https://algovex.ai/data-api and https://algovex.ai/economic-calendar/api/.
+- **ShowMyTrades:** its public calendar endpoint is no-key and covers upcoming USD/EUR/GBP and other major-currency events, with forecast/actual fields. Its documentation explicitly says the history starts only six hours in the past and snapshots must be collected prospectively. It is therefore suitable only as a candidate live event-risk feed after schema, freshness and licensing checks—not historical training data. See https://showmytrades.com/docs/api/economic-calendar.
+- **Trading Economics:** documents point-in-time calendar queries preserving historical values as they appeared on a specified date. It remains a commercial historical-source option; no subscription has been authorized or purchased. See https://docs.tradingeconomics.com/economic_calendar/point-in-time/.
+
+### Remaining blockers
+
+No provider has been authenticated, licensed, or connected. No real release archive has been downloaded, so no macro-only or combined trading-performance result exists yet. Do not use the synthetic unit-test fixtures as evidence of predictive skill. Before any training experiment, ingest the provider's raw records with immutable hashes, run the PIT audit, quantify coverage by pair/currency/indicator/month, and reject the archive if consensus snapshots or actual publication timestamps cannot be verified. Keep the current live model, feature list and production inference untouched.
