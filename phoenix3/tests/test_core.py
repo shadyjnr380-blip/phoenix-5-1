@@ -505,6 +505,9 @@ def test_research_training_entrypoint_accepts_scheduled_execution_data_and_repor
     assert set(report["trend_regime_metrics"]) == {"low_trend", "medium_trend", "high_trend"}
     assert sum(item["rows"] for item in report["trend_regime_metrics"].values()) == 70
     assert "descriptive locked-test diagnostics only" in report["regime_diagnostics_note"]
+    assert sum(item["rows"] for item in report["market_regime_diagnostics"].values()) == 70
+    assert all(item["descriptive_only"] for item in report["market_regime_diagnostics"].values())
+    assert sum(item["rows"] for item in report["time_of_day_metrics"].values()) == 70
     assert report["test"]["signals"] > 0
 
 def test_training_cli_help_handles_percent_sign():
