@@ -148,7 +148,7 @@ def resume_workers_after_restart():
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "service": "PHOENIX 3.0 PRO control gateway", "mode": "development", "feed": "unverified"}
+    return {"status": "ok", "service": "PHOENIX 3.0 PRO control gateway", "mode": "development", "feed": _feed_status()}
 
 def record_prediction(symbol: str, direction: str, created_at: str,
                       expiry_at: str, entry_price: float | None,
@@ -156,7 +156,7 @@ def record_prediction(symbol: str, direction: str, created_at: str,
                       source: str = "Pocket Option EUR/USD OTC") -> int:
     """Persist one forecast from the verified prediction runtime."""
     if symbol != "EURUSD_otc" or direction not in {"BUY", "SELL", "WAIT", "NO SIGNAL"}:
-        raise ValueError("Only EUR/USD OTC BUY/SELL/NO SIGNAL forecasts may be journaled.")
+        raise ValueError("Only EUR/USD OTC BUY/SELL/WAIT/NO SIGNAL forecasts may be journaled.")
     if source != "Pocket Option EUR/USD OTC":
         raise ValueError("Prediction source must be Pocket Option EUR/USD OTC.")
     with _db() as con:
@@ -371,8 +371,8 @@ def status(_: None = Depends(require_control_token)):
         "controls": {
             "start_signals": bool(feed_ready and signal_adapter and _telegram_status()["status"] == "CONNECTED" and signals["status"] != "RUNNING"),
             "stop_signals": bool(stop_signal_adapter and signals["status"] == "RUNNING"),
-            "start_training": bool(feed_ready and train_adapter and training["status"] not in ("RUNNING", "QUEUED")),
-            "stop_training": bool(stop_train_adapter and training["status"] in ("RUNNING", "QUEUED")),
+            "start_training": bool(feed_ready and train_adapter and training["status"] not in ("RUNNING", "QUEUED", "TRAINING", "COLLECTING OTC DATA", "PAUSED")),
+            "stop_training": bool(stop_train_adapter and training["status"] in ("RUNNING", "QUEUED", "TRAINING", "COLLECTING OTC DATA", "PAUSED", "RETRYING")),
         },
     }
 
