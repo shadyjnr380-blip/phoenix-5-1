@@ -4,10 +4,12 @@ import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.SharedPreferences;
+import android.content.Intent;
 import android.text.InputType;
 import android.graphics.Color;
 import android.util.Base64;
 import android.os.Bundle;
+import android.os.Build;
 import android.view.Gravity;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
@@ -107,6 +109,10 @@ public class MainActivity extends Activity {
         connectCloud.setText("Connect cloud");
         connectCloud.setOnClickListener(v -> promptCloudKey());
         actions.addView(connectCloud, new LinearLayout.LayoutParams(0, -2, 1));
+        Button stopCloud = new Button(this);
+        stopCloud.setText("Stop relay");
+        stopCloud.setOnClickListener(v -> stopRelay());
+        actions.addView(stopCloud, new LinearLayout.LayoutParams(0, -2, 1));
         root.addView(actions);
 
         web = new WebView(this);
@@ -183,9 +189,21 @@ public class MainActivity extends Activity {
     }
 
     private synchronized void startRelay() {
+        Intent keepAlive = new Intent(this, BridgeKeepAliveService.class);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(keepAlive);
+        else startService(keepAlive);
         if (relayExecutor != null && !relayExecutor.isShutdown()) return;
         relayExecutor = Executors.newSingleThreadScheduledExecutor();
         relayExecutor.scheduleWithFixedDelay(this::relayBatch, 0, 2, TimeUnit.SECONDS);
+    }
+
+    private synchronized void stopRelay() {
+        if (relayExecutor != null) {
+            relayExecutor.shutdownNow();
+            relayExecutor = null;
+        }
+        stopService(new Intent(this, BridgeKeepAliveService.class));
+        if (cloudStatus != null) cloudStatus.setText("Cloud relay stopped. Tap Connect cloud to resume.");
     }
 
     private void relayBatch() {
@@ -275,7 +293,7 @@ public class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
-        if (relayExecutor != null) relayExecutor.shutdownNow();
+        stopRelay();
         if (api != null) api.stop();
         if (web != null) web.destroy();
         super.onDestroy();
