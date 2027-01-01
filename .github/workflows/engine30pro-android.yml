@@ -41,16 +41,8 @@ jobs:
             SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager -print -quit || true)"
           fi
           test -n "$SDKMANAGER" && test -x "$SDKMANAGER"
-          for attempt in 1 2 3; do
-            yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses >/dev/null && break
-            [ "$attempt" -eq 3 ] && exit 1
-            sleep 5
-          done
-          for attempt in 1 2 3; do
-            "$SDKMANAGER" --sdk_root="$ANDROID_HOME" "platform-tools" "platforms;android-35" "build-tools;35.0.0" && break
-            [ "$attempt" -eq 3 ] && exit 1
-            sleep 10
-          done
+          yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses >/dev/null 2>&1 || true
+          "$SDKMANAGER" --sdk_root="$ANDROID_HOME" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
       - name: Build debug APK
         run: gradle --no-daemon -p android :app:assembleDebug
       - uses: actions/upload-artifact@v4
