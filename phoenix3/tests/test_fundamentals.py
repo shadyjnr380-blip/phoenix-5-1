@@ -183,3 +183,44 @@ def test_macro_revision_features_are_standardized_only_from_prior_revisions():
     )
     assert "macro_quote_inflation_revision_mean_90d" in result
     assert result.iloc[0]["macro_quote_inflation_revision_mean_90d"] > 0.0
+
+def test_strict_pit_rejects_blank_rate_and_calendar_provenance():
+    decisions = pd.to_datetime(["2025-02-01T12:00:00Z"])
+    releases = pd.DataFrame([{
+        "timestamp": "2025-02-01T10:00:00Z", "released_at_utc": "2025-02-01T10:00:00Z",
+        "actual_available_at_utc": "2025-02-01T10:00:00Z",
+        "consensus_snapshot_at_utc": "2025-02-01T09:00:00Z",
+        "retrieved_at_utc": "2025-02-02T00:00:00Z", "point_in_time": True,
+        "currency": "USD", "indicator": "CPI", "actual": 3.0, "consensus": 2.9,
+        "provider": "fixture", "raw_record_hash": "release-hash",
+    }])
+    rates = pd.DataFrame([{
+        "timestamp": "2025-01-01T00:00:00Z", "available_at_utc": "2025-01-01T00:00:00Z",
+        "currency": "USD", "policy_rate": 4.5, "provider": "fixture",
+        "raw_record_hash": "rate-hash",
+    }])
+    events = pd.DataFrame([{
+        "timestamp": "2025-02-01T14:00:00Z", "observed_at_utc": "2025-01-30T00:00:00Z",
+        "currency": "USD", "importance": 3, "provider": "fixture",
+        "raw_record_hash": "event-hash",
+    }])
+    for frame, column in ((rates, "provider"), (events, "raw_record_hash")):
+        bad = frame.copy()
+        bad.loc[0, column] = " "
+        args = (decisions, "EURUSD", releases,
+                bad if frame is rates else rates,
+                bad if frame is events else events)
+        with pytest.raises(ValueError, match="provenance"):
+            build_fundamental_features(*args, strict_pit=True)
+
+
+def test_strict_pit_rejects_policy_rate_available_before_effective_time():
+    decisions = pd.to_datetime(["2025-02-01T12:00:00Z"])
+    rates = pd.DataFrame([{
+        "timestamp": "2025-01-02T00:00:00Z", "available_at_utc": "2025-01-01T00:00:00Z",
+        "currency": "USD", "policy_rate": 4.5, "provider": "fixture",
+        "raw_record_hash": "rate-hash",
+    }])
+    with pytest.raises(ValueError, match="predates"):
+        build_fundamental_features(decisions, "EURUSD", policy_rates=rates, strict_pit=True)
+
