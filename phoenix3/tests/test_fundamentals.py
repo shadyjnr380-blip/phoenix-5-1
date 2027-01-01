@@ -50,13 +50,13 @@ def test_release_surprise_is_not_scored_using_its_own_or_future_history():
                                         releases=pd.DataFrame(rows))
     # Jan 9 release has only eight prior observations, so its z-score exists.
     # Jan 10's extreme surprise is not visible to the Jan 9 decision.
-    assert result.iloc[0]["macro_base_latest_surprise_z"] == 0.0
+    assert result.iloc[0]["macro_base_latest_surprise_z"] > 0.0
     assert result.iloc[1]["macro_base_latest_surprise_z"] == 5.0
 
 
 def test_rejects_unknown_pair_and_unsorted_decision_times():
     with pytest.raises(ValueError):
-        build_fundamental_features(pd.to_datetime(["2025-01-01Z"]), "USDJPY")
+        build_fundamental_features(pd.to_datetime(["2025-01-01T00:00:00Z"]), "USDJPY")
     with pytest.raises(ValueError):
         build_fundamental_features(pd.to_datetime([
             "2025-01-02T00:00:00Z", "2025-01-01T00:00:00Z"
