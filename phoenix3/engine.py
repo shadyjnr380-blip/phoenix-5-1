@@ -1064,6 +1064,7 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
         "test_start": str(data.index[te[0]]),
         "test_end": str(data.index[te[-1]]),
         "test_used_for_training_or_selection": False,
+        "regime_metrics": {},
         "market_regime_diagnostics": market_regime_diagnostics,
         "time_of_day_metrics": time_of_day_metrics,
         "test": _metrics(returns[te], y[te], test_probs, decision, payout),
