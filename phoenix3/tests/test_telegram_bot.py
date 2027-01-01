@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import asyncio
+import httpx
 import logging
 import sqlite3
 from datetime import datetime, timedelta, timezone
 
 import pandas as pd
 
-from phoenix3.telegram_bot import PhoenixTelegramBot
+from phoenix3.telegram_bot import PhoenixTelegramBot, _safe_telegram_error
 from phoenix3.itick_collector import _metric_snapshot
 from phoenix3.learning import LearningStore
 
@@ -340,3 +341,21 @@ def test_start_registers_chat_and_reports_processing_status(tmp_path, monkeypatc
     assert bot.state("owner_chat_id") == "123"
     assert any("activated" in message.lower() for message in client.messages)
     assert any("model report not found" in message for message in client.messages)
+
+
+def test_safe_telegram_error_reports_status_without_leaking_bot_token():
+    request = httpx.Request("GET", "https://api.telegram.org/botTOP_SECRET_TOKEN/getUpdates")
+    response = httpx.Response(409, request=request, headers={"Retry-After": "3"})
+    error = httpx.HTTPStatusError("conflict", request=request, response=response)
+    summary = _safe_telegram_error(error)
+    assert "status=409" in summary
+    assert "retry_after=3" in summary
+    assert "TOP_SECRET_TOKEN" not in summary
+    assert "api.telegram.org" not in summary
+
+
+def test_safe_telegram_error_classifies_timeouts():
+    error = httpx.ReadTimeout("read timed out")
+    summary = _safe_telegram_error(error)
+    assert summary.startswith("ReadTimeout")
+    assert "timed out" in summary
