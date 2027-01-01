@@ -297,6 +297,77 @@ def _walk_forward_candidate_score(X, y, folds, model_factory, instability_penalt
     return result
 
 
+def _walk_forward_directional_metrics(fold_probabilities, fold_labels):
+    """Report forced BUY/SELL OOF quality without using the locked test."""
+    if len(fold_probabilities) == 0 or len(fold_probabilities) != len(fold_labels):
+        raise ValueError("Directional OOF metrics need matching non-empty folds")
+    fold_accuracy = []
+    fold_balanced = []
+    total_correct = total_decisive = 0
+    total_buy_correct = total_buy = 0
+    total_sell_correct = total_sell = 0
+    total_predicted_buy = total_rows = 0
+    for probabilities, labels in zip(fold_probabilities, fold_labels):
+        p = np.asarray(probabilities, dtype=float)
+        y = np.asarray(labels, dtype=int)
+        if p.shape != (len(y), 3) or len(y) == 0:
+            raise ValueError("Directional OOF folds need aligned N x 3 probabilities and labels")
+        if (not np.isfinite(p).all() or (p < 0).any()
+                or not np.isin(y, CLASSES).all()):
+            raise ValueError("Directional OOF fold contains invalid probabilities or labels")
+        if (p.sum(axis=1) <= 0).any():
+            raise ValueError("Directional OOF probability rows must have positive mass")
+        p = p / p.sum(axis=1, keepdims=True)
+        predicted = np.where(p[:, 2] >= p[:, 0], 1, -1)
+        decisive = y != 0
+        correct = predicted == y
+        decisive_count = int(decisive.sum())
+        correct_count = int((correct & decisive).sum())
+        buy_mask = y == 1
+        sell_mask = y == -1
+        buy_count = int(buy_mask.sum())
+        sell_count = int(sell_mask.sum())
+        buy_correct = int((correct & buy_mask).sum())
+        sell_correct = int((correct & sell_mask).sum())
+        total_correct += correct_count
+        total_decisive += decisive_count
+        total_buy_correct += buy_correct
+        total_buy += buy_count
+        total_sell_correct += sell_correct
+        total_sell += sell_count
+        total_predicted_buy += int((predicted == 1).sum())
+        total_rows += len(y)
+        fold_accuracy.append(100.0 * correct_count / decisive_count if decisive_count else None)
+        recalls = []
+        if buy_count:
+            recalls.append(buy_correct / buy_count)
+        if sell_count:
+            recalls.append(sell_correct / sell_count)
+        fold_balanced.append(100.0 * float(np.mean(recalls)) if recalls else None)
+
+    accuracy = 100.0 * total_correct / total_decisive if total_decisive else None
+    recalls = []
+    if total_buy:
+        recalls.append(total_buy_correct / total_buy)
+    if total_sell:
+        recalls.append(total_sell_correct / total_sell)
+    balanced = 100.0 * float(np.mean(recalls)) if recalls else None
+    valid_folds = [v for v in fold_accuracy if v is not None]
+    return {
+        "forced_direction_accuracy_pct_excluding_wait": accuracy,
+        "balanced_directional_recall_pct": balanced,
+        "buy_recall_pct": 100.0 * total_buy_correct / total_buy if total_buy else None,
+        "sell_recall_pct": 100.0 * total_sell_correct / total_sell if total_sell else None,
+        "predicted_buy_pct": 100.0 * total_predicted_buy / total_rows if total_rows else None,
+        "decisive_rows": int(total_decisive),
+        "total_rows": int(total_rows),
+        "fold_accuracy_pct_excluding_wait": fold_accuracy,
+        "fold_balanced_directional_recall_pct": fold_balanced,
+        "fold_accuracy_std_pct": float(np.std(valid_folds)) if len(valid_folds) > 1 else 0.0,
+        "diagnostic_only_not_used_for_model_selection": True,
+    }
+
+
 def _select_ensemble_weights(candidate_folds, fold_labels, instability_penalty=0.25,
                              regularization=0.02):
     """Learn blend weights on earlier OOF folds and verify on the final untouched fold.
@@ -1078,8 +1149,12 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
         candidate_oof[name] = walk["fold_probabilities"]
         if common_fold_labels is None:
             common_fold_labels = walk["fold_labels"]
+        directional_oof = _walk_forward_directional_metrics(
+            walk["fold_probabilities"], walk["fold_labels"]
+        )
         tournament_scorecard[name] = {
             "selection_log_loss": walk["robust_log_loss"],
+            "directional_oof_diagnostics": directional_oof,
             "selection_mean_log_loss": walk["mean_log_loss"],
             "selection_log_loss_std": walk["std_log_loss"],
             "selection_fold_log_losses": walk["fold_log_losses"],
@@ -1381,7 +1456,7 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
         "temporal_challenger_comparison": temporal_challenger_comparison,
         "regime_weights_by_regime": regime_weights_by_regime,
         "model_tournament": {
-            "selection_method": "three-fold expanding-window calibrated log loss with instability penalty",
+            "selection_method": "three-fold expanding-window calibrated log loss with instability penalty; forced-direction OOF diagnostics reported separately",
             "candidate_selection_rows": int(len(tournament_rows)),
             "policy_threshold_selection_rows": int(len(policy_rows)),
             "purged_rows_between_slices": int(split - len(tournament_rows)),
