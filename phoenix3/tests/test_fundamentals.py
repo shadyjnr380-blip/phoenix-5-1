@@ -163,3 +163,22 @@ def test_macro_category_and_relative_surprise_features_are_causal():
     # The Jan 2 13:00 release is not visible at the Jan 2 12:00 decision.
     assert result.iloc[1]["macro_base_inflation_releases_90d"] == 9.0
     assert result.iloc[2]["macro_base_inflation_releases_90d"] == 10.0
+
+
+def test_macro_revision_features_are_standardized_only_from_prior_revisions():
+    decisions = pd.to_datetime(["2025-01-12T13:00:00Z"])
+    rows = []
+    actuals = [10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    previous = [None, 10, 11, 12, 13, 14, 15, 16, 17, 25]
+    for day, (actual, prior) in enumerate(zip(actuals, previous), start=1):
+        rows.append({
+            "timestamp": f"2025-01-{day:02d}T12:00:00Z",
+            "currency": "USD", "indicator": "CPI inflation",
+            "actual": float(actual), "consensus": float(actual - 0.1),
+            "previous": prior,
+        })
+    result = build_fundamental_features(
+        decisions, "EURUSD", releases=pd.DataFrame(rows)
+    )
+    assert "macro_quote_inflation_revision_mean_90d" in result
+    assert result.iloc[0]["macro_quote_inflation_revision_mean_90d"] > 0.0
