@@ -15,10 +15,12 @@ from typing import Any
 
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 
 ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "web"
 app = FastAPI(title="PHOENIX 5.1 Control API", docs_url=None, redoc_url=None)
+app.mount("/static", StaticFiles(directory=ROOT / "web" / "static"), name="static")
 _lock = threading.RLock()
 
 DB_PATH = Path(os.getenv("PHOENIX_JOURNAL_DB", str(ROOT / "data" / "control_journal.sqlite3")))
@@ -123,6 +125,12 @@ def status(_: None = Depends(require_control_token)):
         signals = dict(_state["signals"])
         training = dict(_state["training"])
         activity = _state["activity"]
+    training_status = _adapter("phoenix.otc_training:training_status")
+    if training_status:
+        try:
+            training = training_status()
+        except Exception:
+            pass
     signal_adapter = _adapter("phoenix.pocket_option_runtime:start_signal_loop")
     stop_signal_adapter = _adapter("phoenix.pocket_option_runtime:stop_signal_loop")
     train_adapter = _adapter("phoenix.otc_training:start_training_job")
@@ -254,3 +262,24 @@ def analyze_day(_: None = Depends(require_control_token)):
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Daily analysis failed: {exc}")
 
+
+@app.post("/api/telegram/verify")
+def verify_telegram(_: None = Depends(require_control_token)):
+    verifier = _adapter("phoenix.telegram_alerts:verify_delivery")
+    if verifier is None:
+        raise HTTPException(status_code=503, detail="Telegram delivery adapter is not installed.")
+    try:
+        result = verifier()
+        with _lock:
+            _state["activity"] = f"Telegram delivery verified at {_utc()}."
+        return result
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"Telegram delivery verification failed: {exc}")
+
+@app.get("/manifest.webmanifest")
+def manifest():
+    return FileResponse(WEB / "manifest.webmanifest", media_type="application/manifest+json")
+
+@app.get("/service-worker.js")
+def service_worker():
+    return FileResponse(WEB / "service-worker.js", media_type="application/javascript")
