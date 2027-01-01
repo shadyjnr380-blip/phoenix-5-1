@@ -123,6 +123,149 @@ def _m1_microstructure_features(m15: pd.DataFrame, m1: pd.DataFrame | None,
     return aligned[names]
 
 
+
+ADVANCED_EDGE_FEATURES = [
+    "pa_close_location",
+    "pa_body_fraction",
+    "pa_upper_wick_fraction",
+    "pa_lower_wick_fraction",
+    "pa_signed_displacement_atr",
+    "pa_range_expansion_20",
+    "pa_atr_compression_96",
+    "pa_bullish_fvg_atr",
+    "pa_bearish_fvg_atr",
+    "pa_fvg_balance_atr",
+    "liquidity_sweep_high_20_depth_atr",
+    "liquidity_sweep_low_20_depth_atr",
+    "liquidity_sweep_high_50_depth_atr",
+    "liquidity_sweep_low_50_depth_atr",
+    "liquidity_sweep_high_96_depth_atr",
+    "liquidity_sweep_low_96_depth_atr",
+    "liquidity_sweep_high_rejection_20",
+    "liquidity_sweep_low_rejection_20",
+    "liquidity_equal_high_count_20",
+    "liquidity_equal_low_count_20",
+    "liquidity_nearest_high_pool_atr",
+    "liquidity_nearest_low_pool_atr",
+    "htf_prev_day_high_distance_atr",
+    "htf_prev_day_low_distance_atr",
+    "htf_prev_day_range_atr",
+    "htf_prev_week_high_distance_atr",
+    "htf_prev_week_low_distance_atr",
+    "htf_prev_week_range_atr",
+    "htf_sweep_prev_day_high",
+    "htf_sweep_prev_day_low",
+    "htf_sweep_prev_week_high",
+    "htf_sweep_prev_week_low",
+    "session_asia",
+    "session_london",
+    "session_new_york",
+    "session_london_new_york_overlap",
+    "session_london_open_first_hour",
+    "session_new_york_open_first_hour",
+    "session_london_fix_window"
+]
+FEATURES += ADVANCED_EDGE_FEATURES
+
+
+def _advanced_edge_features(x: pd.DataFrame, atr: pd.Series) -> pd.DataFrame:
+    """Causal price-action, liquidity-proxy, HTF-level and session features.
+
+    OHLC-derived sweep/FVG values are proxies, not actual dealer order flow or
+    exchange order-book data. All reference highs/lows are shifted so the
+    current bar cannot define its own liquidity level.
+    """
+    out = pd.DataFrame(index=x.index)
+    candle_range = (x.high - x.low).replace(0, np.nan)
+    body = x.close - x.open
+    out["pa_close_location"] = ((x.close - x.low) / candle_range).clip(0, 1)
+    out["pa_body_fraction"] = (body.abs() / candle_range).clip(0, 1)
+    out["pa_upper_wick_fraction"] = ((x.high - x[["open", "close"]].max(axis=1)) / candle_range).clip(0, 1)
+    out["pa_lower_wick_fraction"] = ((x[["open", "close"]].min(axis=1) - x.low) / candle_range).clip(0, 1)
+    out["pa_signed_displacement_atr"] = body / atr.replace(0, np.nan)
+    prior_range = candle_range.shift(1)
+    range_base = prior_range.rolling(20, min_periods=15).median().replace(0, np.nan)
+    out["pa_range_expansion_20"] = candle_range / range_base
+    atr_base = atr.shift(1).rolling(96, min_periods=48).median().replace(0, np.nan)
+    out["pa_atr_compression_96"] = atr / atr_base
+
+    # Three-candle imbalance / fair-value-gap proxy; measured in current ATR.
+    out["pa_bullish_fvg_atr"] = ((x.low - x.high.shift(2)).clip(lower=0)) / atr
+    out["pa_bearish_fvg_atr"] = ((x.low.shift(2) - x.high).clip(lower=0)) / atr
+    out["pa_fvg_balance_atr"] = out["pa_bullish_fvg_atr"] - out["pa_bearish_fvg_atr"]
+
+    for window in (20, 50, 96):
+        prior_high = x.high.shift(1).rolling(window, min_periods=window).max()
+        prior_low = x.low.shift(1).rolling(window, min_periods=window).min()
+        out[f"liquidity_sweep_high_{window}_depth_atr"] = ((x.high - prior_high).clip(lower=0) / atr)
+        out[f"liquidity_sweep_low_{window}_depth_atr"] = ((prior_low - x.low).clip(lower=0) / atr)
+        if window == 20:
+            out["liquidity_sweep_high_rejection_20"] = ((x.high > prior_high) & (x.close < prior_high)).astype(float)
+            out["liquidity_sweep_low_rejection_20"] = ((x.low < prior_low) & (x.close > prior_low)).astype(float)
+
+    # Count prior touches around rolling liquidity pools, never including the
+    # current bar. A 0.10 ATR tolerance avoids raw-pip thresholds across pairs.
+    prior_atr = atr.shift(1)
+    highs = x.high.shift(1)
+    lows = x.low.shift(1)
+    prior_high20 = highs.rolling(20, min_periods=20).max()
+    prior_low20 = lows.rolling(20, min_periods=20).min()
+    high_hits = highs.sub(prior_high20, axis=0).abs().le(0.10 * prior_atr)
+    low_hits = lows.sub(prior_low20, axis=0).abs().le(0.10 * prior_atr)
+    out["liquidity_equal_high_count_20"] = high_hits.astype(float).rolling(20, min_periods=20).sum()
+    out["liquidity_equal_low_count_20"] = low_hits.astype(float).rolling(20, min_periods=20).sum()
+    out["liquidity_nearest_high_pool_atr"] = (prior_high20 - x.close) / atr
+    out["liquidity_nearest_low_pool_atr"] = (x.close - prior_low20) / atr
+
+    # Previous completed UTC day/week extremes. Grouping by candle start date
+    # and shifting the grouped levels prevents today's/this week's future highs
+    # from leaking into earlier intraday predictions.
+    day_key = x.index.normalize()
+    daily = x.groupby(day_key).agg(day_high=("high", "max"), day_low=("low", "min"))
+    daily["prev_high"] = daily["day_high"].shift(1)
+    daily["prev_low"] = daily["day_low"].shift(1)
+    daily["prev_range"] = daily["prev_high"] - daily["prev_low"]
+    day_lookup = pd.DataFrame({"day": day_key}, index=x.index)["day"]
+    prev_day_high = pd.Series(day_lookup.map(daily["prev_high"]).to_numpy(), index=x.index)
+    prev_day_low = pd.Series(day_lookup.map(daily["prev_low"]).to_numpy(), index=x.index)
+    prev_day_range = prev_day_high - prev_day_low
+    out["htf_prev_day_high_distance_atr"] = (prev_day_high - x.close) / atr
+    out["htf_prev_day_low_distance_atr"] = (x.close - prev_day_low) / atr
+    out["htf_prev_day_range_atr"] = prev_day_range / atr
+    out["htf_sweep_prev_day_high"] = ((x.high > prev_day_high) & (x.close < prev_day_high)).astype(float)
+    out["htf_sweep_prev_day_low"] = ((x.low < prev_day_low) & (x.close > prev_day_low)).astype(float)
+
+    week_key = (day_key - pd.to_timedelta(x.index.dayofweek, unit="D"))
+    weekly = x.groupby(week_key).agg(week_high=("high", "max"), week_low=("low", "min"))
+    weekly["prev_high"] = weekly["week_high"].shift(1)
+    weekly["prev_low"] = weekly["week_low"].shift(1)
+    week_lookup = pd.Series(week_key, index=x.index)
+    prev_week_high = pd.Series(week_lookup.map(weekly["prev_high"]).to_numpy(), index=x.index)
+    prev_week_low = pd.Series(week_lookup.map(weekly["prev_low"]).to_numpy(), index=x.index)
+    out["htf_prev_week_high_distance_atr"] = (prev_week_high - x.close) / atr
+    out["htf_prev_week_low_distance_atr"] = (x.close - prev_week_low) / atr
+    out["htf_prev_week_range_atr"] = (prev_week_high - prev_week_low) / atr
+    out["htf_sweep_prev_week_high"] = ((x.high > prev_week_high) & (x.close < prev_week_high)).astype(float)
+    out["htf_sweep_prev_week_low"] = ((x.low < prev_week_low) & (x.close > prev_week_low)).astype(float)
+
+    # DST-aware local session clocks. These are time-context features, not a
+    # claim that all liquidity is visible in retail OHLC/tick-volume feeds.
+    london = x.index.tz_convert("Europe/London")
+    new_york = x.index.tz_convert("America/New_York")
+    utc_minutes = x.index.hour * 60 + x.index.minute
+    london_minutes = london.hour * 60 + london.minute
+    ny_minutes = new_york.hour * 60 + new_york.minute
+    out["session_asia"] = ((utc_minutes >= 0) & (utc_minutes < 8 * 60)).astype(float)
+    out["session_london"] = ((london_minutes >= 7 * 60) & (london_minutes < 16 * 60)).astype(float)
+    out["session_new_york"] = ((ny_minutes >= 8 * 60) & (ny_minutes < 17 * 60)).astype(float)
+    out["session_london_new_york_overlap"] = ((out["session_london"] == 1) & (out["session_new_york"] == 1)).astype(float)
+    out["session_london_open_first_hour"] = ((london_minutes >= 7 * 60) & (london_minutes < 8 * 60)).astype(float)
+    out["session_new_york_open_first_hour"] = ((ny_minutes >= 8 * 60) & (ny_minutes < 9 * 60)).astype(float)
+    out["session_london_fix_window"] = ((london_minutes >= 15 * 60 + 30) & (london_minutes < 16 * 60 + 30)).astype(float)
+    return out.replace([np.inf, -np.inf], np.nan)
+
+
+
 def make_features(m15: pd.DataFrame, execution_m1: pd.DataFrame | None = None) -> pd.DataFrame:
     required={"open","high","low","close"}
     if not required.issubset(m15.columns):
@@ -335,7 +478,8 @@ def make_features(m15: pd.DataFrame, execution_m1: pd.DataFrame | None = None) -
     micro=_m1_microstructure_features(x,execution_m1,atr)
     # Concatenate the aligned feature block once to avoid repeated DataFrame
     # column insertion and fragmentation during long historical retraining.
-    f=pd.concat([f,micro],axis=1)
+    edge = _advanced_edge_features(x, atr)
+    f=pd.concat([f,micro,edge],axis=1)
     # A fixed, ordered M15 history window gives the temporal challenger access
     # to recent sequence shape. Positive shifts guarantee causal past-only input.
     temporal_columns = {
