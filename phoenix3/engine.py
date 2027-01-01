@@ -1193,6 +1193,7 @@ def predict_latest(pair: str, candles: pd.DataFrame, model_dir="models_phoenix3"
         "neutral_probability": float(p[1]),
         "directional_edge": float(abs(p[2] - p[0])),
         "ensemble_member_votes": ensemble_member_votes,
+        "ensemble_member_probabilities": {name: cp.tolist() for name, cp in calibrated_members.items()},
         "specialist_votes": ensemble_member_votes,
         "consensus_votes": {"BUY": buy_votes, "SELL": sell_votes},
         "consensus_agreement_pct": consensus_pct,
