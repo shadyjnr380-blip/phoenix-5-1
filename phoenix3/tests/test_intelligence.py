@@ -98,3 +98,25 @@ def test_integrity_ignores_old_weekend_gap_but_blocks_stale_latest_candle():
     stale = data_integrity_report(frame, now=idx[-1] + pd.Timedelta(minutes=31))
     assert not stale["healthy"]
     assert "STALE_LATEST_CANDLE" in {flag["code"] for flag in stale["flags"]}
+
+
+def test_integrity_blocks_stale_execution_m1_even_if_m15_is_fresh():
+    m15_idx = pd.date_range("2027-01-01T12:00:00Z", periods=5, freq="15min")
+    m15 = pd.DataFrame({"open":1.0,"high":1.1,"low":.9,"close":1.0}, index=m15_idx)
+    m1_idx = pd.date_range("2027-01-01T12:00:00Z", periods=5, freq="1min")
+    m1 = pd.DataFrame({"open":1.0,"high":1.1,"low":.9,"close":1.0}, index=m1_idx)
+    now = m15_idx[-1] + pd.Timedelta(minutes=16)
+    report = data_integrity_report(m15, execution_m1=m1, now=now)
+    codes = {flag["code"] for flag in report["flags"]}
+    assert not report["healthy"]
+    assert "M1_STALE_LATEST_CANDLE" in codes
+
+
+def test_integrity_accepts_fresh_aligned_m1_and_m15():
+    m15_idx = pd.date_range("2027-01-01T12:00:00Z", periods=5, freq="15min")
+    m15 = pd.DataFrame({"open":1.0,"high":1.1,"low":.9,"close":1.0}, index=m15_idx)
+    m1_idx = pd.date_range(m15_idx[-1] - pd.Timedelta(minutes=4), periods=5, freq="1min")
+    m1 = pd.DataFrame({"open":1.0,"high":1.1,"low":.9,"close":1.0}, index=m1_idx)
+    now = m1_idx[-1] + pd.Timedelta(minutes=1, seconds=30)
+    report = data_integrity_report(m15, execution_m1=m1, now=now)
+    assert report["healthy"]
