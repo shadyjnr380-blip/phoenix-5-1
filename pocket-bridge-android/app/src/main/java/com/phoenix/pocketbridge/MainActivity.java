@@ -397,6 +397,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void onSocketClose(String value) { String[] p = value.split("\\|", 2); if (p.length == 2) store.socketClose(p[0], p[1]); activity.runOnUiThread(activity::refreshStatus); }
         @JavascriptInterface public void onSocketError(String value) { String[] p = value.split("\\|", 2); if (p.length == 2) store.addMeta("socket_error", p[0] + ":" + p[1]); }
         @JavascriptInterface public void onBinaryError(String value) { store.addMeta("binary_error", value); }
+        @JavascriptInterface public void onSocketSend(String value) { store.outboundSummary(value); }
         @JavascriptInterface public void onTextFrame(String value) { int at = value.indexOf('|'); if (at > 0) store.acceptText(value.substring(at + 1)); activity.runOnUiThread(activity::refreshStatus); }
         @JavascriptInterface public void onBinaryFrame(String value) { int at = value.indexOf('|'); if (at > 0) store.acceptBinary(value.substring(at + 1)); }
     }
@@ -411,7 +412,40 @@ public class MainActivity extends Activity {
         private String pendingBinaryEvent = "";
         private String lastParserEvent = "none";
         private String lastParserNamespace = "/";
+        private int parsedPriceTickCount, rejectedStreamCount, outboundFrameCount;
+        private String lastStreamShape = "none", lastOutboundEvent = "none";
 
+        synchronized void outboundSummary(String value) {
+            outboundFrameCount++;
+            try {
+                JSONObject summary = new JSONObject(value);
+                String event = summary.optString("event", "unclassified");
+                JSONArray assets = summary.optJSONArray("assets");
+                lastOutboundEvent = event + (assets == null ? "" : " " + assets.toString());
+                if (outboundFrameCount <= 30) addMeta("outbound_socket_event", lastOutboundEvent);
+            } catch (Exception ignored) { lastOutboundEvent = "unclassified"; }
+        }
+        private String shapeOf(Object node, int depth) {
+            if (node == null || depth > 5) return "null";
+            if (node instanceof JSONObject) {
+                JSONObject o = (JSONObject) node;
+                java.util.ArrayList<String> keys = new java.util.ArrayList<>();
+                java.util.Iterator<String> it = o.keys();
+                while (it.hasNext() && keys.size() < 20) keys.add(it.next());
+                java.util.Collections.sort(keys);
+                return "object" + keys.toString();
+            }
+            if (node instanceof JSONArray) {
+                JSONArray a = (JSONArray) node;
+                StringBuilder b = new StringBuilder("array[").append(a.length()).append("]");
+                for (int i=0; i<a.length() && i<5; i++) b.append(i==0?":":",").append(shapeOf(a.opt(i),depth+1));
+                return b.toString();
+            }
+            if (node instanceof String) return "string:" + ((String)node).substring(0, Math.min(48, ((String)node).length()));
+            if (node instanceof Number) return "number";
+            if (node instanceof Boolean) return "boolean";
+            return node.getClass().getSimpleName();
+        }
         private JSONObject one(String key, Object value) {
             JSONObject j = new JSONObject();
             try { j.put(key, value); } catch (JSONException ignored) {}
@@ -482,7 +516,7 @@ public class MainActivity extends Activity {
                     latest.put("price", price);
                     latest.put("receivedAt", System.currentTimeMillis());
                     latest.put("source", "Pocket Option DEMO WebSocket");
-                    streamEventCount++;
+                    parsedPriceTickCount++;
                     if (!authenticated && websocketConnected && "demo-api-eu.po.market".equals(host)) {
                         authenticated = true;
                         JSONObject proof = new JSONObject();
@@ -554,9 +588,11 @@ public class MainActivity extends Activity {
                     add("auth_confirmed", new JSONObject());
                 } else if ("updateStream".equals(packet.event)) {
                     streamEventCount++;
+                    lastStreamShape = shapeOf(packet.data, 0);
                     add("updateStream", one("event", packet.event));
                     JSONObject tick = extractTick(packet.data, 0);
                     if (tick != null) recordTick(tick);
+                    else rejectedStreamCount++;
                 } else if ("updateHistoryNewFast".equals(packet.event)) {
                     addHistory(packet.data.optJSONObject(1));
                 } else if ("updateAssets".equals(packet.event)) {
@@ -614,7 +650,10 @@ public class MainActivity extends Activity {
                  .put("websocketHost", host).put("authenticated", authenticated)
                  .put("streamEventCount", streamEventCount).put("textFrameCount", textFrameCount)
                  .put("binaryFrameCount", binaryFrameCount).put("lastFrameAt", lastFrameAt)
-                 .put("lastParserEvent", lastParserEvent).put("lastParserNamespace", lastParserNamespace);
+                 .put("lastParserEvent", lastParserEvent).put("lastParserNamespace", lastParserNamespace)
+                 .put("parsedPriceTickCount", parsedPriceTickCount).put("rejectedStreamCount", rejectedStreamCount)
+                 .put("outboundFrameCount", outboundFrameCount).put("lastOutboundEvent", lastOutboundEvent)
+                 .put("lastStreamShape", lastStreamShape);
             } catch (JSONException ignored) {}
             return j;
         }
