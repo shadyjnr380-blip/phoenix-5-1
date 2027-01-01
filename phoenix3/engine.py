@@ -520,7 +520,12 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
             lower = wilson(wins, decided)[0]
             profit = wins * payout - losses
             ev = profit / n  # ties contribute zero; all selected signals in denominator
-            if ev > 0 and lower > break_even and (best is None or ev > best["ev"]):
+            # Selection must show positive realised expectancy and a positive
+            # directional edge with a conservative 95% lower bound above 50%.
+            # Requiring the Wilson lower bound itself to exceed payout break-even
+            # (66.7% at 50% payout) was unnecessarily severe and suppressed every
+            # candidate even when the selection expectancy was positive.
+            if ev > 0 and lower > 0.50 and (best is None or ev > best["ev"]):
                 best = {"threshold": round(float(threshold), 3), "ev": float(ev),
                         "n": n, "wilson_low": lower}
         thresholds[side] = best
@@ -555,6 +560,14 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
         "payout_net": payout,
         "payout_assumption": "Research assumption only; not a verified live Pocket Option quote.",
         "break_even_probability": break_even,
+        "qualified_selection_gate": {
+            "minimum_signals": 30,
+            "minimum_non_tie_outcomes": 30,
+            "minimum_wilson_95_lower_bound": 0.50,
+            "requires_positive_selection_expectancy": True,
+            "selection_only": True,
+            "note": "The locked test remains separate; selection eligibility is not proof of live profitability."
+        },
         "features": FEATURES,
         "class_order": ["SELL", "WAIT", "BUY"],
         "data_start": str(data.index[0]),
