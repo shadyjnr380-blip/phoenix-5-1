@@ -22,35 +22,39 @@ def make_bot(tmp_path):
     return bot
 
 
-def test_telegram_reads_only_canonical_otc_journal(tmp_path, monkeypatch):
+def test_telegram_reads_only_canonical_otc_journal(tmp_path):
     bot = make_bot(tmp_path)
     called = {}
-    def fake_get(url, headers, timeout):
-        called.update(url=url, headers=headers, timeout=timeout)
-        class Response:
-            def raise_for_status(self): pass
-            def json(self):
-                return {"items": [
-                    {"id": 7, "symbol": "EURUSD_otc", "direction": "BUY",
-                     "created_at": "2027-01-01T12:00:00+00:00", "expiry_at": "2027-01-01T12:16:00+00:00",
-                     "entry_price": 1.05, "confidence": 0.63, "source": "Pocket Option EUR/USD OTC", "outcome": "PENDING"},
-                    {"id": 8, "symbol": "EURUSD", "direction": "SELL",
-                     "created_at": "2027-01-01T12:00:00+00:00", "source": "iTick", "outcome": "PENDING"},
-                ]}
-        return Response()
-    monkeypatch.setattr("phoenix3.telegram_bot.httpx.get", fake_get)
-    items = bot.predictions()
+    class FakeResponse:
+        def raise_for_status(self): pass
+        def json(self):
+            return {"items": [
+                {"id": 7, "symbol": "EURUSD_otc", "direction": "BUY",
+                 "created_at": "2027-01-01T12:00:00+00:00", "expiry_at": "2027-01-01T12:16:00+00:00",
+                 "entry_price": 1.05, "confidence": 0.63, "source": "Pocket Option EUR/USD OTC", "outcome": "PENDING"},
+                {"id": 8, "symbol": "EURUSD", "direction": "SELL",
+                 "created_at": "2027-01-01T12:00:00+00:00", "source": "iTick", "outcome": "PENDING"},
+            ]}
+    class FakeClient:
+        async def get(self, url, headers, timeout):
+            called.update(url=url, headers=headers, timeout=timeout)
+            return FakeResponse()
+    items = asyncio.run(bot.predictions(FakeClient()))
     assert len(items) == 1
     assert items[0]["prediction_id"] == 7
     assert items[0]["directional_forecast"] == "BUY"
     assert called["url"] == "https://canonical.example/api/predictions"
     assert called["headers"] == {"X-Phoenix-Telegram-Key": "test-canonical-token"}
+    assert called["timeout"] == 20.0
 
 
 def test_missing_canonical_configuration_fails_closed(tmp_path):
     bot = make_bot(tmp_path)
     bot.canonical_api = ""
-    assert bot.predictions() == []
+    class FakeClient:
+        async def get(self, *args, **kwargs):
+            raise AssertionError("No HTTP request should be made without canonical configuration.")
+    assert asyncio.run(bot.predictions(FakeClient())) == []
     message = bot.availability_status_text()
     assert "not configured" in message.lower()
     assert "fallback" in message.lower()
