@@ -345,7 +345,7 @@ public class MainActivity extends Activity {
     public static class JsBridge {
         private final Store store; private final MainActivity activity;
         JsBridge(Store s, MainActivity a) { store = s; activity = a; }
-        @JavascriptInterface public void onHookInstalled(String origin) { store.hookInstalled = true; activity.runOnUiThread(activity::refreshStatus); }
+        @JavascriptInterface public void onHookInstalled(String origin) { store.hookSupported = true; store.hookInstalled = true; store.addMeta("hook_installed", origin); activity.runOnUiThread(activity::refreshStatus); }
         @JavascriptInterface public void onSocketConnecting(String host) { store.socketConnecting(host); activity.runOnUiThread(activity::refreshStatus); }
         @JavascriptInterface public void onSocketOpen(String host) { store.socketOpen(host); activity.runOnUiThread(activity::refreshStatus); }
         @JavascriptInterface public void onSocketClose(String value) { String[] p = value.split("\\|", 2); if (p.length == 2) store.socketClose(p[0], p[1]); activity.runOnUiThread(activity::refreshStatus); }
