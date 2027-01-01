@@ -4,13 +4,15 @@ Status: approved research-branch direction; implementation and validation still 
 Branch: `phoenix-unified-research`
 Base: `phoenix-3-research`
 
-## Product decision
+## Product decision and source-of-truth priority
 
-There is one product and one decision engine: **PHOENIX**. The PHOENIX 3 research brain and the PHOENIX 5.1 control-panel work are not to run as two competing bots. The stronger research and validation methods are integrated behind one inference interface; the control panel, prediction journal, daily review and Telegram adapter are clients of that same engine.
+There is one product and one decision engine: **PHOENIX**. PHOENIX 3 is the authoritative foundation for the prediction brain because its research engine is the more developed and efficient base. PHOENIX 5.1 is a component donor only: port its useful mobile dashboard, control API, prediction journal, OTC collection/training infrastructure and Telegram delivery scaffolding into the PHOENIX 3 foundation. Do not replace, fork, or run a second PHOENIX 5.1 prediction engine.
+
+The app, Telegram bot and every signal must call the same unified inference service and receive the same recorded decision. There must be one active champion, one policy/orchestrator, one canonical prediction journal and one source of truth for outcomes. No duplicated independent signal logic in the frontend, Telegram formatter or worker.
 
 ## Select the strongest components
 
-### Retain from the PHOENIX 3 research engine
+### PHOENIX 3 is the core — retain and optimise its research engine
 - The model tournament approach (logistic regression, ExtraTrees, histogram gradient boosting, and any additional candidates only when supported by tests).
 - Causal M15 features plus correctly shifted/closed M1 execution features.
 - Chronological train/calibration/selection partitions and a newest-month locked holdout.
@@ -18,7 +20,7 @@ There is one product and one decision engine: **PHOENIX**. The PHOENIX 3 researc
 - Candidate artifacts isolated from the active champion; explicit human approval for promotion.
 - One inference contract that can report direction, confidence, decision tier and provenance.
 
-### Retain from the PHOENIX 5.1 web-control work
+### PHOENIX 5.1 is a donor of useful application infrastructure only
 - Mobile-first dashboard and installable PWA shell.
 - Authenticated start/stop controls, durable prediction journal, result settlement and end-of-day review workflow.
 - Telegram delivery verification and fail-closed service health controls.
@@ -51,7 +53,23 @@ There is one product and one decision engine: **PHOENIX**. The PHOENIX 3 researc
 ## Integration order
 
 1. Keep this branch isolated from production.
-2. Port the dashboard/control plane and journal from the PHOENIX 5.1 work onto this newer PHOENIX 3 research base, resolving startup/API/test conflicts explicitly.
+2. Treat PHOENIX 3 as the source of truth for inference, model selection, calibration, validation and prediction policy. Profile and optimise this engine without weakening its safeguards.
+3. Port only the useful dashboard/control plane, prediction journal, OTC-specific data/training scaffolding and Telegram delivery infrastructure from PHOENIX 5.1 onto the PHOENIX 3 base. Resolve startup/API/test conflicts explicitly; discard inferior or duplicated 5.1 prediction logic.
+4. Ensure the web dashboard, signal worker and Telegram bot call one shared inference/service layer and journal each prediction once.
+5. Implement and independently verify the Pocket Option OTC feed adapter. Do not claim cloud connectivity until authenticated end-to-end ticks/candles and recovery/freshness tests pass.
+6. Implement the OTC canonical store and exact entry/settlement contract.
+7. Adapt PHOENIX 3 candidate models to the OTC feature/data contract; retrain from scratch.
+8. Run deterministic tests, feed-integrity tests, candidate validation and full paper end-to-end tests.
+9. Verify Telegram delivery, prediction journaling, settlement and daily review end to end.
+10. Deploy only to a separate development Railway environment/service. Production remains untouched until explicitly authorized.
+
+## Unified runtime contract
+
+- A single internal inference API accepts a validated feed snapshot and returns the canonical prediction object.
+- The signal worker records that object in the journal, then passes the same object to Telegram delivery. The dashboard reads that journal/status; it must not independently calculate or reinterpret signals.
+- Start/stop buttons control the same backend workers and expose actual health/last-heartbeat state.
+- Daily review reads settled journal records and proposes isolated experiments; it cannot silently change the live champion or decision thresholds.
+- Any compatibility adapter must preserve the PHOENIX 3 core decision semantics and be covered by parity tests.
 3. Implement and independently verify the Pocket Option OTC feed adapter. Do not claim cloud connectivity until authenticated end-to-end ticks/candles and recovery/freshness tests pass.
 4. Implement the OTC canonical store and exact entry/settlement contract.
 5. Adapt PHOENIX 3 candidate models to the OTC feature/data contract; retrain from scratch.
