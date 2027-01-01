@@ -585,6 +585,36 @@ def _flex_policy(selection_probs, min_confidence=0.40, target_side_coverage=0.35
     return policy
 
 
+def _ensemble_vote_directions(member_probabilities, ensemble_probabilities):
+    """Match live forced BUY/SELL logic exactly for every backtest row.
+
+    Each active (positive-weight) ensemble member casts BUY when p_buy >=
+    p_sell, otherwise SELL. A majority decides; an exact vote tie falls back
+    to the weighted ensemble's p_buy versus p_sell comparison, matching
+    predict_latest(). This keeps historical directional accuracy aligned with
+    the direction PHOENIX actually emits.
+    """
+    ensemble = np.asarray(ensemble_probabilities, dtype=float)
+    if ensemble.ndim != 2 or ensemble.shape[1] != 3:
+        raise ValueError("ensemble probabilities must be an N x 3 matrix")
+    if not np.isfinite(ensemble).all() or (ensemble < 0).any():
+        raise ValueError("ensemble probabilities must be finite and non-negative")
+    if not np.isfinite(ensemble.sum(axis=1)).all() or (ensemble.sum(axis=1) <= 0).any():
+        raise ValueError("ensemble probability rows must have positive sums")
+    if not isinstance(member_probabilities, dict) or not member_probabilities:
+        raise ValueError("at least one active ensemble member is required")
+    votes = np.zeros(len(ensemble), dtype=int)
+    for name, raw in member_probabilities.items():
+        p = np.asarray(raw, dtype=float)
+        if p.shape != ensemble.shape or not np.isfinite(p).all() or (p < 0).any():
+            raise ValueError(f"member {name} probabilities must be finite and aligned")
+        if not np.isfinite(p.sum(axis=1)).all() or (p.sum(axis=1) <= 0).any():
+            raise ValueError(f"member {name} probability rows must have positive sums")
+        votes += np.where(p[:, 2] >= p[:, 0], 1, -1)
+    fallback = np.where(ensemble[:, 2] >= ensemble[:, 0], 1, -1)
+    return np.where(votes > 0, 1, np.where(votes < 0, -1, fallback))
+
+
 def _flex_decision(probabilities, policy):
     """Return a permissive FLEX direction without changing QUALIFIED decisions."""
     p = np.asarray(probabilities, dtype=float)
@@ -939,9 +969,16 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
     test_probs = calibrated_ensemble(te)
     flex_decisions = np.array([_flex_decision(row, flex_policy) for row in test_probs])
     flex_codes = np.where(flex_decisions == "BUY", 1, np.where(flex_decisions == "SELL", -1, 0))
-    # Continuous forecasts choose the stronger directional class on every eligible row.
-    # This guarantees coverage, not accuracy or profitability.
-    forced_direction_codes = np.where(test_probs[:, 2] >= test_probs[:, 0], 1, -1)
+    # Backtest the exact live direction rule: active-member majority vote,
+    # with weighted ensemble probability as the tie-breaker.
+    # This guarantees forecast coverage, not accuracy or profitability.
+    test_member_probabilities = {
+        name: calibrated_model(name, te)
+        for name, weight in zip(names, weights) if weight > 0
+    }
+    forced_direction_codes = _ensemble_vote_directions(
+        test_member_probabilities, test_probs
+    )
     decision = np.zeros(len(te), dtype=int)
     sell_threshold = thresholds["SELL"]["threshold"] if thresholds["SELL"] else 2.0
     buy_threshold = thresholds["BUY"]["threshold"] if thresholds["BUY"] else 2.0
@@ -1069,7 +1106,8 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
         "time_of_day_metrics": time_of_day_metrics,
         "test": _metrics(returns[te], y[te], test_probs, decision, payout),
         "forced_direction_test": _metrics(returns[te], y[te], test_probs, forced_direction_codes, payout),
-        "forced_direction_policy": "Every eligible M15 row receives BUY or SELL from the larger calibrated directional probability; confidence is separate.",
+        "forced_direction_policy": "Active ensemble-member majority vote; exact vote ties use weighted ensemble p_buy versus p_sell; confidence is separate.",
+        "forced_direction_active_members": sorted(test_member_probabilities),
         "payout_sensitivity": payout_sensitivity(returns[te], decision),
         "frequency_matched_random_baseline": frequency_matched_random(returns[te], decision, payout),
         "forced_direction_random_baseline": frequency_matched_random(
