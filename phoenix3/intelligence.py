@@ -126,7 +126,6 @@ def data_integrity_report(candles, *, expected_seconds=900, max_gap_multiple=1.5
         if len(idx) and ((idx.minute % 15 != 0) | (idx.second != 0) | (idx.microsecond != 0)).any():
             flags.append({"code": "MISALIGNED_M15_TIMESTAMP"})
         if len(idx):
-            import pandas as pd
             current_time = pd.Timestamp.now(tz="UTC") if now is None else pd.Timestamp(now)
             if current_time.tzinfo is None:
                 raise ValueError("now must include a timezone")
