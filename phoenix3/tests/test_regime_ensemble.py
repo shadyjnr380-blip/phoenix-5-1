@@ -35,7 +35,8 @@ def test_regime_weights_are_applied_and_probabilities_normalized():
     )
     assert result.shape == (4, 3)
     np.testing.assert_allclose(result.sum(axis=1), 1.0)
-    assert result[0, 2] > result[2, 0]
+    assert result[0, 2] > result[2, 2]
+    assert result[2, 0] > result[0, 0]
     np.testing.assert_allclose(result[3], [0.45, 0.1, 0.45])
 
 
