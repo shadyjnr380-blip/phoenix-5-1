@@ -117,6 +117,23 @@ def _prepare_releases(releases, strict_pit):
                         (row["surprise"] - sample.mean()) / sd, -5, 5
                     ))
             history.append((row["actual_available_at"], float(row["surprise"])))
+    rel["revision_z"] = np.nan
+    if "previous" in rel.columns:
+        rel["previous"] = pd.to_numeric(rel["previous"], errors="coerce")
+        for _, group in rel.groupby(["currency", "indicator"], sort=False):
+            prior_actual = group["actual"].shift(1)
+            revisions = group["previous"] - prior_actual
+            history = []
+            for idx, revision in revisions.items():
+                if pd.notna(revision):
+                    if len(history) >= 4:
+                        sample = np.asarray(history[-20:], dtype=float)
+                        sd = float(sample.std(ddof=1)) if len(sample) > 1 else 0.0
+                        if np.isfinite(sd) and sd > 1e-12:
+                            rel.loc[idx, "revision_z"] = float(np.clip(
+                                (float(revision) - sample.mean()) / sd, -5, 5
+                            ))
+                    history.append(float(revision))
     return rel
 
 
@@ -188,12 +205,12 @@ def build_fundamental_features(decision_times, pair, releases=None,
         subset = rel[rel["currency"] == currency] if len(rel) else rel
         available = subset["actual_available_at"].astype("int64").to_numpy() if len(subset) else np.array([], dtype=np.int64)
         ts_ns = times.asi8
-        overall_30, overall_90, age, count_30, count_90, coverage, dispersion = [], [], [], [], [], [], []
+        overall_30, overall_90, revision_90, age, count_30, count_90, coverage, dispersion = [], [], [], [], [], [], [], []
         for t_ns, t in zip(ts_ns, times):
             end = int(np.searchsorted(available, t_ns, side="right"))
             visible = subset.iloc[:end]
             if visible.empty:
-                overall_30.append(0.0); overall_90.append(0.0); age.append(999999.0)
+                overall_30.append(0.0); overall_90.append(0.0); revision_90.append(0.0); age.append(999999.0)
                 count_30.append(0.0); count_90.append(0.0); coverage.append(0.0); dispersion.append(0.0)
             else:
                 recent30 = visible[visible["actual_available_at"] >= t - pd.Timedelta(days=30)]
@@ -202,6 +219,8 @@ def build_fundamental_features(decision_times, pair, releases=None,
                 z90 = recent90["surprise_z"].dropna()
                 overall_30.append(float(z30.mean()) if len(z30) else 0.0)
                 overall_90.append(float(z90.mean()) if len(z90) else 0.0)
+                revision_values = recent90["revision_z"].dropna()
+                revision_90.append(float(revision_values.mean()) if len(revision_values) else 0.0)
                 age.append(max(0.0, (t - visible.iloc[-1]["actual_available_at"]).total_seconds()/60))
                 count_30.append(float(len(recent30))); count_90.append(float(len(recent90)))
                 coverage.append(float(visible["pit_valid"].mean()))
@@ -217,16 +236,19 @@ def build_fundamental_features(decision_times, pair, releases=None,
                     z30 = r30["surprise_z"].dropna()
                     z90 = r90["surprise_z"].dropna()
                     last = cat.iloc[-1] if len(cat) else None
+                    revision_values = r90["revision_z"].dropna()
                     values = (
                         float(z30.mean()) if len(z30) else 0.0,
                         float(z90.mean()) if len(z90) else 0.0,
                         float(len(r90)),
                         max(0.0, (t-last["actual_available_at"]).total_seconds()/60) if last is not None else 999999.0,
+                        float(revision_values.mean()) if len(revision_values) else 0.0,
                     )
-                for metric, value in zip(("surprise_mean_30d", "surprise_mean_90d", "releases_90d", "minutes_since_release"), values):
+                for metric, value in zip(("surprise_mean_30d", "surprise_mean_90d", "releases_90d", "minutes_since_release", "revision_mean_90d"), values):
                     out.loc[t, f"{col}_{metric}"] = value
         out[f"macro_{suffix}_surprise_mean_30d"] = overall_30
         out[f"macro_{suffix}_surprise_mean_90d"] = overall_90
+        out[f"macro_{suffix}_revision_mean_90d"] = revision_90
         out[f"macro_{suffix}_minutes_since_release"] = age
         out[f"macro_{suffix}_releases_30d"] = count_30
         out[f"macro_{suffix}_releases_90d"] = count_90
@@ -242,6 +264,7 @@ def build_fundamental_features(decision_times, pair, releases=None,
         out[f"macro_relative_{category}_surprise_30d"] = b - q
     out["macro_relative_surprise_30d"] = out["macro_base_surprise_mean_30d"] - out["macro_quote_surprise_mean_30d"]
     out["macro_relative_surprise_90d"] = out["macro_base_surprise_mean_90d"] - out["macro_quote_surprise_mean_90d"]
+    out["macro_relative_revision_90d"] = out["macro_base_revision_mean_90d"] - out["macro_quote_revision_mean_90d"]
     out["macro_relative_release_count_90d"] = out["macro_base_releases_90d"] - out["macro_quote_releases_90d"]
 
     # Monetary-policy stance and rate momentum, with strict as-of availability.
