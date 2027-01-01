@@ -1,0 +1,238 @@
+name: PHOENIX 3 two-pair research, evaluation and deployment packaging
+# 0.80 is a research assumption, not a live Pocket Option quote.
+# Legacy Dukascopy-only research. Kept manual so it cannot run or package
+# a mismatched feed automatically while PHOENIX 3 uses the iTick pipeline.
+on:
+  workflow_dispatch:
+    inputs:
+      days:
+        description: "Historical days to download (180–2,000)"
+        required: true
+        default: "730"
+permissions:
+  contents: read
+concurrency:
+  group: phoenix3-historical-training-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: phoenix-3-research
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install isolated PHOENIX dependencies
+        run: pip install -r phoenix3/requirements.txt dukascopy-python pytest
+      - name: Compile, test, and verify training CLI
+        run: |
+          python -m compileall -q phoenix3
+          python -m pytest -q phoenix3/tests
+          python -m phoenix3.train_duka --help
+
+  train:
+    needs: validate
+    strategy:
+      fail-fast: false
+      matrix:
+        pair: [EURUSD, GBPUSD]
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: phoenix-3-research
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install isolated PHOENIX dependencies
+        run: pip install -r phoenix3/requirements.txt dukascopy-python pytest
+      - name: Download and train ${{ matrix.pair }} (retry transient failures)
+        shell: bash
+        run: |
+          for attempt in 1 2 3; do
+            echo "Training attempt $attempt of 3 for ${{ matrix.pair }}"
+            rm -rf models_phoenix3
+            if python -m phoenix3.train_duka --pairs ${{ matrix.pair }} --days "${{ inputs.days || '730' }}" --payout 0.80 --expiry-bars 1; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              sleep $((attempt * 30))
+            fi
+          done
+          echo "Training failed after 3 attempts for ${{ matrix.pair }}"
+          exit 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: phoenix3-${{ matrix.pair }}-m15-models-${{ github.run_number }}
+          path: models_phoenix3/
+          if-no-files-found: error
+          retention-days: 30
+
+  evaluate_and_package:
+    name: Verify both models and build deployment bundle
+    needs: train
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: phoenix-3-research
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Download both pair research artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: phoenix3-*-m15-models-${{ github.run_number }}
+          path: models_phoenix3
+          merge-multiple: true
+      - name: Verify reports, model hashes, schedules and produce combined review
+        run: |
+          python - <<'PY'
+          import hashlib, json, math, zipfile
+          from pathlib import Path
+
+          root = Path("models_phoenix3")
+          bundle = Path("phoenix3-deployment")
+          bundle.mkdir(exist_ok=True)
+          expected = ("EURUSD", "GBPUSD")
+          combined = {
+              "project": "PHOENIX 3",
+              "scope": ["EURUSD", "GBPUSD"],
+              "timeframe": "M15",
+              "entry_schedule": "60 seconds after completed M15 close",
+              "expiry_minutes": 15,
+              "research_payout_assumption": 0.80,
+              "research_feed": "Dukascopy BID; not Pocket Option execution pricing",
+              "promotion_status": "RESEARCH_PACKAGE_ONLY — NOT APPROVED FOR LIVE TRADING",
+              "pairs": {}
+          }
+
+          for pair in expected:
+              report_path = root / f"{pair}_report.json"
+              oos_path = root / f"{pair}_oos.csv"
+              m1_path = root / f"{pair}_source_m1.csv"
+              m15_path = root / f"{pair}_source_m15.csv"
+              for path in (report_path, oos_path, m1_path, m15_path):
+                  if not path.is_file() or path.stat().st_size == 0:
+                      raise SystemExit(f"{pair}: required output missing or empty: {path}")
+              report = json.loads(report_path.read_text())
+              if report.get("pair") != pair:
+                  raise SystemExit(f"{pair}: report pair identity mismatch")
+              if report.get("expiry_bars") != 1 or report.get("entry_lead_seconds") != 60 or report.get("expiry_minutes") != 15:
+                  raise SystemExit(f"{pair}: entry/expiry schedule mismatch")
+              if report.get("test_used_for_training_or_selection") is not False:
+                  raise SystemExit(f"{pair}: locked test-set isolation flag missing or unsafe")
+              if "DUKASCOPY_BID" not in str(report.get("feed_type", "")):
+                  raise SystemExit(f"{pair}: feed provenance missing")
+              for section in ("test", "forced_direction_test", "frequency_matched_random_baseline", "forced_direction_random_baseline", "momentum_baseline"):
+                  if not isinstance(report.get(section), dict):
+                      raise SystemExit(f"{pair}: missing evaluation section {section}")
+              test = report["test"]
+              required_metrics = ("signals", "accuracy_pct_excluding_ties",
+                                  "accuracy_wilson_95_pct_excluding_ties",
+                                  "expectancy_per_stake", "break_even_win_rate_pct",
+                                  "longest_losing_streak")
+              for key in required_metrics:
+                  if key not in test:
+                      raise SystemExit(f"{pair}: missing locked-test metric {key}")
+              for key in ("break_even_win_rate_pct",):
+                  if not math.isfinite(float(test[key])):
+                      raise SystemExit(f"{pair}: non-finite locked-test metric {key}")
+              if int(test["signals"]) == 0:
+                  if test.get("accuracy_pct_excluding_ties") is not None or test.get("expectancy_per_stake") is not None:
+                      raise SystemExit(f"{pair}: zero-signal accuracy/expectancy must be null, not a fabricated zero")
+              else:
+                  for key in ("accuracy_pct_excluding_ties", "expectancy_per_stake"):
+                      if test.get(key) is None or not math.isfinite(float(test[key])):
+                          raise SystemExit(f"{pair}: non-finite locked-test metric {key}")
+              hashes = report.get("artifact_sha256")
+              if not isinstance(hashes, dict) or not hashes:
+                  raise SystemExit(f"{pair}: no model integrity hashes")
+              model_files = []
+              for name, expected_hash in hashes.items():
+                  model_path = root / f"{pair}_{name}.joblib"
+                  if not model_path.is_file() or model_path.stat().st_size == 0:
+                      raise SystemExit(f"{pair}: model artifact missing: {model_path.name}")
+                  actual_hash = hashlib.sha256(model_path.read_bytes()).hexdigest()
+                  if actual_hash != expected_hash:
+                      raise SystemExit(f"{pair}: model hash mismatch: {model_path.name}")
+                  model_files.append(model_path)
+                  (bundle / model_path.name).write_bytes(model_path.read_bytes())
+              for path in (report_path, oos_path):
+                  (bundle / path.name).write_bytes(path.read_bytes())
+              combined["pairs"][pair] = {
+                  "locked_test": {key: test[key] for key in required_metrics},
+                  "forced_direction_test": report["forced_direction_test"],
+                  "frequency_matched_random_baseline": report["frequency_matched_random_baseline"],
+                  "forced_direction_random_baseline": report["forced_direction_random_baseline"],
+                  "momentum_baseline": report["momentum_baseline"],
+                  "locked_test_start": report.get("test_start"),
+                  "locked_test_end": report.get("test_end"),
+                  "model_files": [p.name for p in model_files],
+                  "model_sha256": hashes,
+                  "source_m1_rows": sum(1 for _ in m1_path.open()) - 1,
+                  "source_m15_rows": sum(1 for _ in m15_path.open()) - 1,
+                  "research_warning": report.get("warning")
+              }
+
+          (bundle / "combined_review.json").write_text(json.dumps(combined, indent=2, allow_nan=False))
+          (bundle / "DEPLOYMENT_NOTES.txt").write_text(
+              "PHOENIX 3 research bundle. Contains independently trained EURUSD and GBPUSD models, "
+              "locked out-of-sample reports, and integrity hashes. This is a paper/research package, "
+              "not a live-trading approval. Training data is Dukascopy BID, not verified Pocket Option "
+              "quotes. Before any production signal service, validate the exact target feed, deploy "
+              "behind paper-only controls, and collect forward-demo evidence. No broker order execution "
+              "is included. Runtime must use the matching PHOENIX 3 code and pinned dependencies.\n"
+          )
+          with zipfile.ZipFile("phoenix3-deployment-bundle.zip", "w", zipfile.ZIP_DEFLATED) as z:
+              for path in sorted(bundle.iterdir()):
+                  z.write(path, arcname=f"phoenix3-deployment/{path.name}")
+          print(json.dumps(combined, indent=2))
+          PY
+      - name: Upload final combined deployment bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: phoenix3-final-deployment-bundle-${{ github.run_number }}
+          path: phoenix3-deployment-bundle.zip
+          if-no-files-found: error
+          retention-days: 90
+  failure_diagnostics:
+    name: Capture failure details (never mask failure)
+    if: always() && (needs.validate.result == 'failure' || needs.train.result == 'failure' || needs.evaluate_and_package.result == 'failure')
+    needs: [validate, train, evaluate_and_package]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Write pipeline failure report
+        env:
+          VALIDATE_RESULT: ${{ needs.validate.result }}
+          TRAIN_RESULT: ${{ needs.train.result }}
+          PACKAGE_RESULT: ${{ needs.evaluate_and_package.result }}
+          RUN_ID: ${{ github.run_id }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          mkdir -p phoenix3-failure
+          {
+            echo "PHOENIX 3 pipeline did not complete successfully."
+            echo "Run ID: $RUN_ID"
+            echo "Commit: $COMMIT_SHA"
+            echo "Validation: $VALIDATE_RESULT"
+            echo "Training (both pairs): $TRAIN_RESULT"
+            echo "Evaluation/package: $PACKAGE_RESULT"
+            echo
+            echo "No final deployment bundle is approved from this run."
+            echo "Inspect failed job logs, fix the root cause, then push one corrective commit to rerun the gated pipeline."
+          } > phoenix3-failure/FAILURE_REPORT.txt
+      - name: Upload failure report
+        uses: actions/upload-artifact@v4
+        with:
+          name: phoenix3-failure-report-${{ github.run_number }}
+          path: phoenix3-failure/FAILURE_REPORT.txt
+          if-no-files-found: error
+          retention-days: 30

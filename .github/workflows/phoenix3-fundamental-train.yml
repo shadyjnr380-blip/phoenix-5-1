@@ -1,0 +1,118 @@
+name: PHOENIX 3 point-in-time fundamental training (research only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      start_date:
+        description: "Start of point-in-time macro history (YYYY-MM-DD; plan history limits apply)"
+        required: true
+        default: "2025-01-01"
+      end_date:
+        description: "End of point-in-time macro history (YYYY-MM-DD)"
+        required: true
+        default: "2027-01-01"
+      price_days:
+        description: "Dukascopy price history days (180–2,000)"
+        required: true
+        default: "730"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phoenix3-fundamental-research-training
+  cancel-in-progress: false
+
+jobs:
+  macro_train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: phoenix-3-research
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install isolated PHOENIX research dependencies
+        run: |
+          pip install -r phoenix3/requirements.txt dukascopy-python pytest
+          python -m compileall -q phoenix3
+          python -m pytest -q phoenix3/tests
+      - name: Download point-in-time macro archive
+        env:
+          ALGOVEX_API_KEY: ${{ secrets.ALGOVEX_API_KEY }}
+        run: |
+          if [ -z "$ALGOVEX_API_KEY" ]; then
+            echo "ALGOVEX_API_KEY GitHub Actions secret is missing. Add it under repository Settings > Secrets and variables > Actions."
+            exit 1
+          fi
+          python -m phoenix3.algovex_import \
+            --pairs EURUSD GBPUSD \
+            --start "${{ inputs.start_date }}" \
+            --end "${{ inputs.end_date }}" \
+            --output macro_archive
+      - name: Train both pairs with strict PIT macro features
+        run: |
+          python -m phoenix3.train_duka \
+            --pairs EURUSD GBPUSD \
+            --days "${{ inputs.price_days }}" \
+            --payout 0.80 \
+            --macro-dir macro_archive \
+            --output models_phoenix3_macro
+      - name: Verify macro provenance and produce research summary
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          root = Path("models_phoenix3_macro")
+          summary = {
+              "project": "PHOENIX 3",
+              "status": "RESEARCH_ONLY_NOT_PROMOTED",
+              "production_changed": False,
+              "macro_source": "Algovex point-in-time releases/calendar/central-bank decisions",
+              "price_source": "Dukascopy BID; not Pocket Option OTC execution prices",
+              "pairs": {}
+          }
+          for pair in ("EURUSD", "GBPUSD"):
+              path = root / f"{pair}_report.json"
+              if not path.is_file():
+                  raise SystemExit(f"Missing {pair} training report")
+              report = json.loads(path.read_text())
+              macro = report.get("fundamental_intelligence", {})
+              if not macro.get("enabled") or not macro.get("strict_pit"):
+                  raise SystemExit(f"{pair}: strict PIT fundamental training was not enabled")
+              if not macro.get("pit_provenance_complete"):
+                  raise SystemExit(f"{pair}: macro PIT provenance incomplete")
+              if not all(macro.get("input_components", {}).values()):
+                  raise SystemExit(f"{pair}: one or more macro archive components missing")
+              hashes = macro.get("source_archive_sha256", {})
+              if set(hashes) != {"releases", "policy_rates", "calendar"}:
+                  raise SystemExit(f"{pair}: source archive hashes incomplete")
+              summary["pairs"][pair] = {
+                  "fundamental_features": macro.get("feature_count"),
+                  "macro_mean_coverage": macro.get("mean_data_coverage"),
+                  "macro_archive_sha256": hashes,
+                  "locked_test": report.get("test"),
+                  "forced_direction_test": report.get("forced_direction_test"),
+                  "temporal_challenger_comparison": report.get("temporal_challenger_comparison"),
+                  "fundamental_intelligence": macro,
+              }
+          (root / "fundamental_research_summary.json").write_text(
+              json.dumps(summary, indent=2, allow_nan=False)
+          )
+          print(json.dumps(summary, indent=2))
+          PY
+      - name: Upload research models and validation reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: phoenix3-fundamental-research-${{ github.run_number }}
+          path: |
+            models_phoenix3_macro/*_report.json
+            models_phoenix3_macro/*_oos.csv
+            models_phoenix3_macro/*.joblib
+            models_phoenix3_macro/fundamental_research_summary.json
+          if-no-files-found: error
+          retention-days: 30

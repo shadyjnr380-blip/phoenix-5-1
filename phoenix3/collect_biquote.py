@@ -1,0 +1,53 @@
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+
+import httpx
+
+from .biquote_collector import BiquoteM15Collector, PAIRS
+from .itick_collector import ItickCollector
+from .telegram_bot import run_telegram_bot
+
+
+async def run_itick():
+    collector = ItickCollector()
+    logger = logging.getLogger("phoenix3.collect_biquote")
+    while True:
+        try:
+            await collector.run_forever()
+        except Exception as exc:
+            logger.error(
+                "iTick pipeline interrupted (%s); resuming from saved history in 60 seconds",
+                type(exc).__name__,
+            )
+            await asyncio.sleep(60)
+
+
+async def main():
+    logging.basicConfig(
+        level=os.environ.get("PHOENIX_LOG_LEVEL", "INFO").upper(),
+        format="%(asctime)s %(levelname)s %(name)s %(message)s",
+    )
+    db_path = os.environ.get("PHOENIX_DB_PATH", "/data/phoenix_biquote.sqlite3")
+    interval = int(os.environ.get("PHOENIX_COLLECT_INTERVAL_SECONDS", "30"))
+    logger = logging.getLogger("phoenix3.collect_biquote")
+    logger.info("Starting PHOENIX 3 dual-source collectors pairs=%s database=%s", ",".join(PAIRS), db_path)
+    itick_enabled = bool(os.environ.get("ITICK_API_TOKEN"))
+    if not itick_enabled:
+        logger.warning("ITICK_API_TOKEN is absent; Biquote fallback only")
+    collectors = [BiquoteM15Collector(db_path=db_path, pair=pair) for pair in PAIRS]
+    tasks = [collector.run_forever(interval_seconds=interval) for collector in collectors]
+    if itick_enabled:
+        tasks.append(run_itick())
+    if os.environ.get("TELEGRAM_BOT_TOKEN"):
+        logger.info("Telegram integration enabled; waiting for private chat /start")
+        tasks.append(run_telegram_bot())
+    else:
+        logger.warning("TELEGRAM_BOT_TOKEN is absent; Telegram integration is built but inactive")
+    await asyncio.gather(*tasks)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

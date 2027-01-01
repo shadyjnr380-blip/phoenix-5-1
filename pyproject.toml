@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "phoenix-quantum-research"
+version = "3.3.0"
+description = "EUR/USD scheduled-entry research and paper prediction engine"
+requires-python = ">=3.11"
+dependencies = [
+  "numpy>=1.26",
+  "pandas>=2.1",
+  "scikit-learn==1.9.1",
+  "joblib>=1.3",
+  "httpx>=0.27",
+]
+
+[tool.setuptools.packages.find]
+include = ["phoenix3*"]
