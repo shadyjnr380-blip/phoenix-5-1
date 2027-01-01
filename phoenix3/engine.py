@@ -1252,6 +1252,12 @@ def predict_latest(pair: str, candles: pd.DataFrame, model_dir="models_phoenix3"
         volatility_high=float(regime_cutoffs["realized_volatility_high"]),
     )
     data_health = data_integrity_report(candles)
+    if not data_health.get("healthy", False):
+        # Preserve the forced directional forecast, but never qualify a trade
+        # when the latest market data is stale, malformed or incomplete.
+        decision = "WAIT"
+        side_validation = {}
+        validated_win_rate = None
     explanation = prediction_explanation(p, calibrated_members, regime=regime, data_health=data_health)
     return {
         "pair": pair, "signal": decision,
