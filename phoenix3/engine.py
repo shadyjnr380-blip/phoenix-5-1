@@ -1071,6 +1071,9 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
         "forced_direction_policy": "Every eligible M15 row receives BUY or SELL from the larger calibrated directional probability; confidence is separate.",
         "payout_sensitivity": payout_sensitivity(returns[te], decision),
         "frequency_matched_random_baseline": frequency_matched_random(returns[te], decision, payout),
+        "forced_direction_random_baseline": frequency_matched_random(
+            returns[te], forced_direction_codes, payout
+        ),
         "momentum_baseline": momentum_baseline(
             data["ret8"].to_numpy()[se], returns[se],
             data["ret8"].to_numpy()[te], returns[te], payout
