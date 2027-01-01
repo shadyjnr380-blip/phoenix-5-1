@@ -716,6 +716,20 @@ def _directional_score(probabilities, directions):
     return np.divide(chosen, mass, out=np.full(len(p), 0.5), where=mass > 0)
 
 
+def _split_purged_policy_rows(policy_rows, horizon=2, min_rows=100):
+    """Split policy data chronologically into calibrator-fit and threshold-selection rows."""
+    rows = np.asarray(policy_rows, dtype=int)
+    if (rows.ndim != 1 or len(rows) == 0 or np.any(np.diff(rows) <= 0)
+            or int(horizon) < 1):
+        raise ValueError("Policy rows must be a non-empty increasing index and horizon must be positive")
+    split = len(rows) // 2
+    fit_rows = rows[:max(0, split - int(horizon))]
+    threshold_rows = rows[split:]
+    if len(fit_rows) < int(min_rows) or len(threshold_rows) < int(min_rows):
+        raise ValueError("Insufficient rows for purged confidence calibration and threshold selection")
+    return fit_rows, threshold_rows
+
+
 def _fit_directional_confidence_calibrator(scores, correct, min_samples=100):
     """Map directional scores to empirical hit-rate estimates using development rows only."""
     from sklearn.isotonic import IsotonicRegression
@@ -1323,26 +1337,40 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
             member_probabilities, regime_for_rows(rows), regime_weights_by_regime
         )
 
-    # Calibrate directional confidence against development policy outcomes.
-    # The newest locked test is never used to fit this mapping or select thresholds.
-    selection_probs = calibrated_ensemble(policy_rows)
-    selection_member_probabilities = {
-        name: calibrated_model(name, policy_rows) for name in names
+    # Fit directional calibration on an earlier policy slice, then choose
+    # side thresholds on a later, purged slice. Reusing the same outcomes for
+    # both steps would make the calibrated hit rates and thresholds optimistic.
+    confidence_fit_rows, threshold_selection_rows = _split_purged_policy_rows(
+        policy_rows, horizon=2, min_rows=100
+    )
+    confidence_fit_probs = calibrated_ensemble(confidence_fit_rows)
+    confidence_fit_members = {
+        name: calibrated_model(name, confidence_fit_rows) for name in names
     }
-    selection_regimes = regime_for_rows(policy_rows)
-    selection_directions = _regime_ensemble_vote_directions(
-        selection_member_probabilities, selection_regimes,
-        regime_weights_by_regime, selection_probs
+    confidence_fit_directions = _regime_ensemble_vote_directions(
+        confidence_fit_members, regime_for_rows(confidence_fit_rows),
+        regime_weights_by_regime, confidence_fit_probs
     )
-    selection_actual = np.sign(returns[policy_rows]).astype(int)
-    selection_scores = _directional_score(selection_probs, selection_directions)
-    decisive_selection = selection_actual != 0
+    confidence_fit_actual = np.sign(returns[confidence_fit_rows]).astype(int)
+    confidence_fit_scores = _directional_score(confidence_fit_probs, confidence_fit_directions)
+    decisive_fit = confidence_fit_actual != 0
     confidence_calibration = _fit_directional_confidence_calibrator(
-        selection_scores[decisive_selection],
-        (selection_directions[decisive_selection] == selection_actual[decisive_selection]).astype(int),
+        confidence_fit_scores[decisive_fit],
+        (confidence_fit_directions[decisive_fit] == confidence_fit_actual[decisive_fit]).astype(int),
     )
-    calibrated_selection_confidence = _apply_directional_confidence_calibrator(
-        selection_scores, confidence_calibration
+
+    threshold_probs = calibrated_ensemble(threshold_selection_rows)
+    threshold_members = {
+        name: calibrated_model(name, threshold_selection_rows) for name in names
+    }
+    threshold_directions = _regime_ensemble_vote_directions(
+        threshold_members, regime_for_rows(threshold_selection_rows),
+        regime_weights_by_regime, threshold_probs
+    )
+    threshold_actual = np.sign(returns[threshold_selection_rows]).astype(int)
+    threshold_scores = _directional_score(threshold_probs, threshold_directions)
+    calibrated_threshold_confidence = _apply_directional_confidence_calibrator(
+        threshold_scores, confidence_calibration
     )
 
     break_even = 1 / (1 + payout)
@@ -1351,28 +1379,36 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
         best = None
         if confidence_calibration.get("enabled"):
             for threshold in np.arange(max(.50, break_even), .996, .005):
-                mask = ((selection_directions == side_code)
-                        & (calibrated_selection_confidence >= threshold))
+                mask = ((threshold_directions == side_code)
+                        & (calibrated_threshold_confidence >= threshold))
                 n = int(mask.sum())
                 if n < 30:
                     continue
-                signed = returns[policy_rows][mask] * side_code
+                signed = returns[threshold_selection_rows][mask] * side_code
                 wins = int((signed > 0).sum())
                 losses = int((signed < 0).sum())
                 decided = wins + losses
                 if decided < 30:
                     continue
                 lower = wilson(wins, decided)[0]
+                rate = wins / decided if decided else 0.0
                 profit = wins * payout - losses
                 ev = profit / n
-                # Positive payout-adjusted expectancy plus evidence above chance;
-                # no arbitrary fixed 60% observed-win-rate requirement.
-                if ev > 0 and lower > 0.50 and (best is None or ev > best["ev"]):
+                # Keep the agreed minimum hit-rate floor as well as positive
+                # payout-adjusted expectancy and a Wilson lower bound above chance.
+                if (rate >= 0.60 and ev > 0 and lower > 0.50
+                        and (best is None or ev > best["ev"])):
                     best = {"threshold": round(float(threshold), 3), "ev": float(ev),
-                            "n": n, "wilson_low": lower}
+                            "n": n, "wins": wins, "losses": losses,
+                            "observed_win_rate_pct": float(100 * rate),
+                            "wilson_low": float(lower)}
         thresholds[side] = best
 
-    flex_policy = _flex_policy(selection_probs)
+    confidence_calibration["fit_rows"] = int(len(confidence_fit_rows))
+    confidence_calibration["threshold_selection_rows"] = int(len(threshold_selection_rows))
+    confidence_calibration["purged_rows_between_slices"] = 2
+    confidence_calibration["thresholds_selected_on_separate_chronological_slice"] = True
+    flex_policy = _flex_policy(threshold_probs)
     test_probs = calibrated_ensemble(te)
     flex_decisions = np.array([_flex_decision(row, flex_policy) for row in test_probs])
     flex_codes = np.where(flex_decisions == "BUY", 1, np.where(flex_decisions == "SELL", -1, 0))
