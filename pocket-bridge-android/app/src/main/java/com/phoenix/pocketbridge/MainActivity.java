@@ -147,8 +147,32 @@ public class MainActivity extends Activity {
         }
         root.addView(web, new LinearLayout.LayoutParams(-1, 0, 1));
         setContentView(root);
-        web.loadUrl(HOME);
+        // Keep the signed-in Pocket Option WebView session when Android recreates
+        // this Activity after a background/rotation transition.
+        boolean restored = false;
+        if (state != null) {
+            try { restored = web.restoreState(state) != null; }
+            catch (Exception ignored) { restored = false; }
+        }
+        if (!restored) web.loadUrl(HOME);
         if (preferences.contains("feed_key")) startRelay();
+    }
+
+    @Override protected void onSaveInstanceState(Bundle outState) {
+        if (web != null) {
+            try { web.saveState(outState); } catch (Exception ignored) {}
+        }
+        super.onSaveInstanceState(outState);
+    }
+
+    @Override protected void onPause() {
+        if (web != null) web.onPause();
+        super.onPause();
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        if (web != null) web.onResume();
     }
 
     private String readAsset(String name) throws Exception {
