@@ -25,8 +25,8 @@ def test_regime_weights_are_applied_and_probabilities_normalized():
     p_linear = np.tile([0.8, 0.1, 0.1], (4, 1))
     weights = {
         "__GLOBAL__": {"tree": 0.5, "linear": 0.5},
-        "trend": {"tree": 0.9, "linear": 0.1},
-        "range": {"tree": 0.1, "linear": 0.9},
+        "trend": {"tree": 0.99, "linear": 0.01},
+        "range": {"tree": 0.01, "linear": 0.99},
     }
     result = apply_regime_weights(
         {"tree": p_tree, "linear": p_linear},
