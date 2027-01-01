@@ -63,7 +63,7 @@ def test_explanation_distinguishes_relative_confidence_from_win_rate():
     result = prediction_explanation([.2,.1,.7], {"a":[.1,.1,.8],"b":[.7,.1,.2]},
                                     regime="trending_normal", data_health={"healthy":True})
     assert result["direction"] == "BUY"
-    assert result["relative_confidence"] == pytest.approx(.875)
+    assert result["relative_confidence"] == pytest.approx(.7 / (.2 + .7))
     assert result["model_votes"] == {"a":"BUY","b":"SELL"}
     assert result["causal_attribution"] is False
 
