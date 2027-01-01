@@ -26,3 +26,38 @@ def test_regime_vote_rejects_missing_global_fallback():
             probabilities, np.array(["unknown"]), {"trend": {"a": 1.0}},
             np.array([[.2, .1, .7]]),
         )
+
+
+def test_regime_direction_uses_weighted_ensemble_when_member_majority_disagrees():
+    regimes = np.array(["trend", "range"])
+    probabilities = {
+        "a": np.array([[.8, .1, .1], [.8, .1, .1]]),
+        "b": np.array([[.8, .1, .1], [.8, .1, .1]]),
+        "c": np.array([[.8, .1, .1], [.8, .1, .1]]),
+    }
+    weights = {
+        "__GLOBAL__": {"a": .2, "b": .2, "c": .6},
+        "trend": {"a": .2, "b": .2, "c": .6},
+        "range": {"a": .2, "b": .2, "c": .6},
+    }
+    # The aggregate is authoritative: despite two SELL member votes, its
+    # weighted probabilities favour BUY in both regimes.
+    ensemble = np.array([[.45, .05, .50], [.45, .05, .50]])
+    result = _regime_ensemble_vote_directions(probabilities, regimes, weights, ensemble)
+    assert result.tolist() == [1, 1]
+
+
+def test_regime_direction_uses_weighted_ensemble_not_unweighted_member_majority_sell():
+    regimes = np.array(["trend"])
+    probabilities = {
+        "a": np.array([[.8, .1, .1]]),
+        "b": np.array([[.8, .1, .1]]),
+        "c": np.array([[.8, .1, .1]]),
+    }
+    weights = {
+        "__GLOBAL__": {"a": .2, "b": .2, "c": .6},
+        "trend": {"a": .2, "b": .2, "c": .6},
+    }
+    ensemble = np.array([[.50, .05, .45]])
+    result = _regime_ensemble_vote_directions(probabilities, regimes, weights, ensemble)
+    assert result.tolist() == [-1]
