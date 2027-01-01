@@ -92,6 +92,23 @@ def _init_db():
         """)
         con.execute("CREATE INDEX IF NOT EXISTS idx_otc_ticks_time ON otc_ticks(timestamp_ms)")
         con.execute("""
+            CREATE TABLE IF NOT EXISTS otc_history_candles (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                symbol TEXT NOT NULL,
+                timeframe_s INTEGER NOT NULL,
+                timestamp_s INTEGER NOT NULL,
+                open REAL NOT NULL,
+                high REAL NOT NULL,
+                low REAL NOT NULL,
+                close REAL NOT NULL,
+                received_at TEXT NOT NULL,
+                source TEXT NOT NULL,
+                websocket_host TEXT NOT NULL,
+                UNIQUE(symbol,timeframe_s,timestamp_s)
+            )
+        """)
+        con.execute("CREATE INDEX IF NOT EXISTS idx_otc_history_time ON otc_history_candles(timeframe_s,timestamp_s)")
+        con.execute("""
             CREATE TABLE IF NOT EXISTS otc_feed_heartbeat (
                 id INTEGER PRIMARY KEY CHECK(id=1),
                 authenticated INTEGER NOT NULL,
@@ -181,7 +198,7 @@ async def ingest_feed(request: Request, x_feed_key: str | None = Header(default=
     if not expected or not x_feed_key or not hmac.compare_digest(x_feed_key, expected):
         raise HTTPException(status_code=401, detail="Feed relay key is missing or invalid.")
     content_length = request.headers.get("content-length")
-    if content_length and int(content_length) > 65536:
+    if content_length and int(content_length) > 524288:
         raise HTTPException(status_code=413, detail="Feed batch is too large.")
     try:
         payload = await request.json()
@@ -196,12 +213,55 @@ async def ingest_feed(request: Request, x_feed_key: str | None = Header(default=
         raise HTTPException(status_code=422, detail="WebSocket host is not on the Pocket Option demo allow-list.")
     if payload.get("authenticated") is not True or payload.get("websocket_connected") is not True:
         raise HTTPException(status_code=409, detail="The bridge must confirm an authenticated connected Pocket Option session.")
+    history_batches = payload.get("history", [])
+    if not isinstance(history_batches, list) or len(history_batches) > 8:
+        raise HTTPException(status_code=422, detail="History batch must contain at most 8 chart-history events.")
     ticks = payload.get("ticks")
     if not isinstance(ticks, list) or len(ticks) > 100:
         raise HTTPException(status_code=422, detail="A batch may contain between 0 and 100 ticks; an empty batch is a heartbeat.")
     now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
     accepted = 0
+    accepted_history = 0
     with _db() as con:
+        for batch in history_batches:
+            if not isinstance(batch, dict) or batch.get("symbol") != "EURUSD_otc":
+                continue
+            try:
+                period = int(batch.get("period"))
+            except (TypeError, ValueError):
+                continue
+            if period not in {60, 900}:
+                continue
+            candles = batch.get("candles")
+            if not isinstance(candles, list) or len(candles) > 1500:
+                continue
+            for candle in candles:
+                if not isinstance(candle, dict):
+                    continue
+                try:
+                    raw_ts = float(candle.get("timestamp"))
+                    timestamp_s = int(raw_ts / 1000.0 if raw_ts > 1e12 else raw_ts)
+                    open_price = float(candle.get("open"))
+                    high_price = float(candle.get("high"))
+                    low_price = float(candle.get("low"))
+                    close_price = float(candle.get("close"))
+                except (TypeError, ValueError, OverflowError):
+                    continue
+                if timestamp_s < int(now_ms / 1000) - 90 * 86400 or timestamp_s > int(now_ms / 1000) + 300:
+                    continue
+                values = (open_price, high_price, low_price, close_price)
+                if not all(0.5 <= value <= 2.0 for value in values):
+                    continue
+                if high_price < max(open_price, close_price, low_price) or low_price > min(open_price, close_price, high_price):
+                    continue
+                cur = con.execute(
+                    """INSERT OR IGNORE INTO otc_history_candles
+                    (symbol,timeframe_s,timestamp_s,open,high,low,close,received_at,source,websocket_host)
+                    VALUES(?,?,?,?,?,?,?,?,?,?)""",
+                    ("EURUSD_otc", period, timestamp_s, open_price, high_price, low_price, close_price,
+                     _utc(), "Pocket Option EUR/USD OTC", host),
+                )
+                accepted_history += int(cur.rowcount > 0)
         for tick in ticks:
             if not isinstance(tick, dict):
                 continue
@@ -229,7 +289,7 @@ async def ingest_feed(request: Request, x_feed_key: str | None = Header(default=
             websocket_host=excluded.websocket_host,last_seen_at=excluded.last_seen_at""",
             (host, _utc()),
         )
-    return {"ok": True, "accepted": accepted, "feed": _feed_status()}
+    return {"ok": True, "accepted": accepted, "accepted_history": accepted_history, "feed": _feed_status()}
 
 def _adapter(name: str):
     try:
