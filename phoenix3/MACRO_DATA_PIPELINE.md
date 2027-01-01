@@ -73,7 +73,7 @@ The feature builder in `fundamentals.py` now produces category-level inflation, 
 
 The research branch now includes `macro_research.py`:
 
-- `audit_point_in_time_releases()` checks that a consensus snapshot predates the scheduled release and that both its snapshot and provider retrieval were available by the forecast decision timestamp. It reports a row-level validity mask and duplicate raw-hash counts.
+- `audit_point_in_time_releases()` checks that a consensus snapshot predates the scheduled release and was timestamped as available by the forecast decision. Actuals require a historical first-seen timestamp no earlier than publication and no later than the decision. Later archive ingestion time is recorded as provenance only, never as historical market availability. It reports row-level validity masks and duplicate raw-hash counts.
 - `compare_macro_ablation()` runs a simple, fixed logistic-regression benchmark across matched expanding chronological folds for technical-only, macro-only and combined features. It reports log loss, Brier score, directional accuracy and directional coverage. It is diagnostic only, does not tune or promote models, and is not a substitute for the full PHOENIX tournament or locked-test process.
 - Tests cover temporal leakage rejection, provenance requirements, fold matching and index alignment.
 
