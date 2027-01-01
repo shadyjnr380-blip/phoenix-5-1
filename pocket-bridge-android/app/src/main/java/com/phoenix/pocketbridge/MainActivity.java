@@ -392,8 +392,12 @@ public class MainActivity extends Activity {
             try {
                 byte[] decoded = Base64.decode(base64, Base64.DEFAULT);
                 String json = new String(decoded, StandardCharsets.UTF_8);
-                JSONArray payload = new JSONArray(json);
-                if ("updateStream".equals(pendingBinaryEvent) && payload.length() > 0) {
+                String trimmed = json.trim();
+                if ("updateHistoryNewFast".equals(pendingBinaryEvent) && trimmed.startsWith("{")) {
+                    addHistory(new JSONObject(trimmed));
+                } else {
+                    JSONArray payload = new JSONArray(json);
+                    if ("updateStream".equals(pendingBinaryEvent) && payload.length() > 0) {
                     JSONArray tick = payload.optJSONArray(0);
                     if (tick != null && tick.length() >= 3) {
                         String symbol = tick.optString(0, "");
@@ -410,10 +414,11 @@ public class MainActivity extends Activity {
                             add("price_tick", latest);
                         }
                     }
-                } else if ("updateHistoryNewFast".equals(pendingBinaryEvent) && payload.length() > 0) {
-                    addHistory(payload.optJSONObject(0));
-                } else {
-                    addMeta("binary_payload", pendingBinaryEvent + ":" + json);
+                    } else if ("updateHistoryNewFast".equals(pendingBinaryEvent) && payload.length() > 0) {
+                        addHistory(payload.optJSONObject(0));
+                    } else {
+                        addMeta("binary_payload", pendingBinaryEvent + ":" + json);
+                    }
                 }
             } catch (Exception e) {
                 addMeta("binary_decode_error", e.getClass().getSimpleName());
