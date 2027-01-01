@@ -3,6 +3,7 @@ package com.phoenix.control;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.widget.Button;
@@ -49,19 +50,19 @@ public final class MainActivity extends Activity {
         root.addView(title);
         status = text("Connecting to the central brain…", 14);
         root.addView(status);
-        toggle = text("Telegram prediction notifications: checking…", 18);
+        toggle = text("BRAIN + TELEGRAM: CHECKING…", 18);
         toggle.setGravity(Gravity.CENTER);
         toggle.setPadding(12, 18, 12, 18);
-        toggle.setBackgroundColor(Color.rgb(20, 34, 56));
+        toggle.setBackground(toggleBackground(Color.rgb(20, 34, 56)));
         root.addView(toggle);
-        alerts = button("TURN NOTIFICATIONS ON");
+        alerts = button("ACTIVATE BRAIN + TELEGRAM");
         alerts.setOnClickListener(v -> setNotifications(!enabled));
         root.addView(alerts);
         Button refresh = button("REFRESH BRAIN STATUS");
         refresh.setOnClickListener(v -> refreshAll()); root.addView(refresh);
-        Button journal = button("VIEW PREDICTION HISTORY & RESULTS");
+        Button journal = button("PREDICTION HISTORY & RESULTS");
         journal.setOnClickListener(v -> loadHistory()); root.addView(journal);
-        Button access = button("SET / CHANGE PRIVATE ACCESS KEY");
+        Button access = button("SECURITY  ·  CHANGE ACCESS KEY");
         access.setOnClickListener(v -> promptToken()); root.addView(access);
         history = text("Prediction history will appear here.", 13);
         ScrollView scroll = new ScrollView(this); scroll.addView(history);
@@ -74,8 +75,29 @@ public final class MainActivity extends Activity {
         TextView t = new TextView(this); t.setText(value); t.setTextColor(Color.rgb(205,218,238));
         t.setTextSize(size); t.setPadding(0, 10, 0, 10); return t;
     }
+    private GradientDrawable toggleBackground(int color) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(color);
+        d.setCornerRadius(24f);
+        d.setStroke(1, Color.rgb(48, 78, 112));
+        return d;
+    }
+
     private Button button(String value) {
-        Button b = new Button(this); b.setText(value); return b;
+        Button b = new Button(this);
+        b.setText(value);
+        b.setAllCaps(false);
+        b.setTextColor(Color.WHITE);
+        b.setTextSize(14);
+        b.setTypeface(null, 1);
+        b.setPadding(18, 14, 18, 14);
+        b.setMinHeight(54);
+        b.setBackground(toggleBackground(Color.rgb(27, 63, 105)));
+        b.setElevation(5f);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.setMargins(0, 7, 0, 7);
+        b.setLayoutParams(lp);
+        return b;
     }
     private void promptToken() {
         EditText input = new EditText(this); input.setSingleLine(true);
@@ -139,11 +161,14 @@ public final class MainActivity extends Activity {
     }
 
     private void updateToggle() {
-        toggle.setText("TELEGRAM PREDICTIONS: " + (enabled ? "ON" : "OFF") +
+        toggle.setText("BRAIN + TELEGRAM: " + (enabled ? "ACTIVE" : "OFF") +
             "\n" + (enabled
-                ? "Enabled. Telegram will send only when a new eligible prediction is recorded."
-                : "Disabled. No prediction alerts will be sent."));
-        if (alerts != null) alerts.setText(enabled ? "TURN NOTIFICATIONS OFF" : "TURN NOTIFICATIONS ON");
+                ? "The brain is searching for eligible predictions. Telegram delivers a message when one is recorded."
+                : "Prediction generation and Telegram prediction alerts are switched off."));
+        toggle.setBackground(toggleBackground(enabled
+            ? Color.rgb(13, 77, 66) : Color.rgb(35, 43, 59)));
+        if (alerts != null) alerts.setText(enabled
+            ? "TURN BRAIN + TELEGRAM OFF" : "ACTIVATE BRAIN + TELEGRAM");
     }
 
     private void setNotifications(boolean value) {
@@ -151,7 +176,7 @@ public final class MainActivity extends Activity {
         if (updating) return;
         updating = true;
         if (alerts != null) alerts.setEnabled(false);
-        toggle.setText("Saving notification setting to the PHOENIX server…");
+        toggle.setText(value ? "ACTIVATING THE BRAIN…" : "STOPPING THE BRAIN…");
         io.execute(() -> {
             try {
                 JSONObject body = new JSONObject().put("enabled", value);
@@ -167,7 +192,7 @@ public final class MainActivity extends Activity {
                     updating = false;
                     if (alerts != null) alerts.setEnabled(true);
                     updateToggle();
-                    status.setText("Telegram notification setting saved and verified on the server.");
+                    status.setText(value ? "Master switch verified: brain is active and waiting for eligible data/predictions." : "Master switch verified: brain stopped and Telegram alerts disabled.");
                 });
             } catch (Exception e) {
                 runOnUiThread(() -> {
