@@ -7,6 +7,7 @@ import pandas as pd
 from joblib import dump
 from sklearn.ensemble import HistGradientBoostingClassifier, ExtraTreesClassifier, RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
+from sklearn.neural_network import MLPClassifier
 from sklearn.impute import SimpleImputer
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
@@ -185,6 +186,12 @@ def _models(seed=41):
             HistGradientBoostingClassifier(max_iter=320, learning_rate=.025, max_leaf_nodes=7,
                                             l2_regularization=4.0, min_samples_leaf=40,
                                             class_weight="balanced", random_state=seed + 4)
+        ),
+        "temporal_window_mlp": make_pipeline(
+            SimpleImputer(strategy="median"), StandardScaler(),
+            MLPClassifier(hidden_layer_sizes=(48, 24), activation="tanh", solver="adam",
+                          alpha=0.03, learning_rate_init=0.0005, max_iter=140,
+                          early_stopping=False, shuffle=False, random_state=seed + 5)
         )
     }
 
