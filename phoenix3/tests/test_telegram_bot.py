@@ -110,7 +110,7 @@ def test_start_registers_chat_and_reports_canonical_mode(tmp_path):
     client = FakeTelegramClient()
     asyncio.run(bot.handle_update(client, {"message": {"chat": {"id": 123}, "text": "/start"}}))
     assert bot.state("owner_chat_id") == "123"
-    assert any("delivery client is active" in m for m in client.messages)
+    assert any("delivery client is activated" in m for m in client.messages)
     assert any("canonical status" in m.lower() or "not configured" in m.lower() for m in client.messages)
 
 
