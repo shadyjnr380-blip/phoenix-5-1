@@ -326,12 +326,27 @@ class PhoenixTelegramBot:
         offset = int(self.state("update_offset") or "0")
         last_sent = self.state("last_signal_candle")
         async with httpx.AsyncClient(timeout=35.0) as client:
+            # This bot uses long polling (getUpdates), not webhooks. Telegram
+            # rejects getUpdates with HTTP 409 while a webhook is configured.
+            # Remove any stale webhook while preserving queued updates.
+            webhook = await client.post(
+                self.api_url("deleteWebhook"),
+                json={"drop_pending_updates": False},
+                timeout=15.0,
+            )
+            webhook.raise_for_status()
+            webhook_payload = webhook.json()
+            if not webhook_payload.get("ok"):
+                raise RuntimeError(
+                    f"Telegram deleteWebhook rejected error_code={webhook_payload.get('error_code')}"
+                )
+
             # Check bot identity without logging the token or request URL.
             me = await client.get(self.api_url("getMe"), timeout=15.0)
             me.raise_for_status()
             if not me.json().get("ok"):
                 raise RuntimeError("Telegram bot authentication failed")
-            log.info("Telegram bot authentication passed")
+            log.info("Telegram bot authentication passed; long polling webhook conflict cleared")
             while True:
                 try:
                     response = await client.get(
