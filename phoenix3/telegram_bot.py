@@ -388,6 +388,39 @@ class PhoenixTelegramBot:
                     (datetime.now(timezone.utc).isoformat(), candle, pair),
                 )
 
+    def availability_status_text(self):
+        """Explain why no forecast is visible yet; never disguise missing inputs."""
+        details = []
+        for pair in PAIRS:
+            report = Path("/data/phoenix3_itick_models") / f"{pair}_report.json"
+            if not report.exists():
+                details.append(f"{pair}: model report not found — model validation/training is still pending")
+                continue
+            try:
+                m15 = self.collector.load_m15(pair)
+                m1 = self.collector.load_m1(pair)
+            except Exception as exc:
+                details.append(f"{pair}: market-data check failed ({type(exc).__name__}); retrying")
+                continue
+            if m15.empty or m1.empty:
+                missing = []
+                if m15.empty:
+                    missing.append("M15")
+                if m1.empty:
+                    missing.append("M1")
+                details.append(f"{pair}: market data not found yet ({'/'.join(missing)}); waiting for feed")
+            else:
+                details.append(
+                    f"{pair}: data found (M15={len(m15):,}, M1={len(m1):,}); "
+                    "prediction analysis is processing"
+                )
+        return (
+            "PHOENIX 3 • PREDICTION STATUS\\n"
+            + "\\n".join(details)
+            + "\\nThe bot is still checking automatically. I will send a BUY/SELL forecast "
+              "when a valid completed candle and model output are available."
+        )
+
     def status_text(self):
         details = []
         all_ready = True
@@ -445,16 +478,20 @@ class PhoenixTelegramBot:
             owner = str(chat_id)
             await self.send(
                 client, chat_id,
-                "PHOENIX 3 is connected. This chat is now the private alert destination. "
-                "Use /status, /last, /results or /help. Alerts are paper/manual only."
+                "PHOENIX 3 is activated. This chat is now the private alert destination. "
+                "I am checking the market feed and prediction models now. Alerts are paper/manual only."
             )
+            await self.send(client, chat_id, self.availability_status_text())
             log.info("Telegram private destination registered")
             return
         if str(chat_id) != str(owner):
             return
         command = text.split()[0].split("@")[0].lower()
-        if command in ("/start", "/help"):
-            await self.send(client, chat_id, "Commands: /status — feed and model status; /last — latest forecast; /results — settled paper outcomes. PHOENIX 3 sends scheduled M15 paper forecasts automatically.")
+        if command == "/start":
+            await self.send(client, chat_id, "PHOENIX 3 is active. Checking market data and models now.")
+            await self.send(client, chat_id, self.availability_status_text())
+        elif command == "/help":
+            await self.send(client, chat_id, "Commands: /start — activate/check service; /status — feed and model status; /last — latest forecast; /results — settled paper outcomes. PHOENIX 3 scans automatically after activation and sends BUY/SELL forecasts when valid data is ready.")
         elif command == "/status":
             await self.send(client, chat_id, self.status_text())
         elif command == "/last":
@@ -467,6 +504,7 @@ class PhoenixTelegramBot:
     async def run(self):
         offset = int(self.state("update_offset") or "0")
         last_sent = self.state("last_signal_candle")
+        last_status_notice = None
         async with httpx.AsyncClient(timeout=35.0) as client:
             # Check bot identity without logging the token or request URL.
             me = await client.get(self.api_url("getMe"), timeout=15.0)
@@ -495,6 +533,7 @@ class PhoenixTelegramBot:
                         await self.settle_due_forecasts(client, owner)
                     results = self.predictions()
                     if results:
+                        last_status_notice = None
                         self.record_learning_forecasts(results)
                         if owner:
                             best = self.best_prediction(results)
@@ -507,9 +546,26 @@ class PhoenixTelegramBot:
                                     self.record_forecast(best, delivered_at=datetime.now(timezone.utc))
                                 last_sent = candle_key
                                 self.set_state("last_signal_candle", candle_key)
+                    elif owner:
+                        status = self.availability_status_text()
+                        if status != last_status_notice:
+                            await self.send(client, owner, status)
+                            last_status_notice = status
                 except Exception as exc:
                     # Do not log request URLs: they contain the bot token.
                     log.warning("Telegram polling/send attempt failed (%s)", type(exc).__name__)
+                    owner = self.state("owner_chat_id")
+                    error_notice = (
+                        f"PHOENIX 3 • PROCESSING ERROR\\n"
+                        f"Prediction check failed ({type(exc).__name__}). "
+                        "The bot is retrying automatically; no prediction was fabricated."
+                    )
+                    if owner and error_notice != last_status_notice:
+                        try:
+                            await self.send(client, owner, error_notice)
+                            last_status_notice = error_notice
+                        except Exception:
+                            pass
                     await asyncio.sleep(5)
                 await asyncio.sleep(1)
 
