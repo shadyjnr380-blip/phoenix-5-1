@@ -99,7 +99,7 @@ def _init_db():
                 websocket_host TEXT NOT NULL,
                 last_seen_at TEXT NOT NULL
             )
-        """
+        """)
         con.execute("""
             CREATE TABLE IF NOT EXISTS telegram_heartbeat (
                 id INTEGER PRIMARY KEY CHECK(id=1),
@@ -107,7 +107,6 @@ def _init_db():
                 last_seen_at TEXT NOT NULL
             )
         """)
-)
 _init_db()
 
 @app.middleware("http")
@@ -125,7 +124,7 @@ def health():
     return {"status": "ok", "service": "PHOENIX 3.0 PRO control gateway", "mode": "development", "feed": "unverified"}
 
 def record_prediction(symbol: str, direction: str, created_at: str,
-                      expiry_at: str, entry_price: float,
+                      expiry_at: str, entry_price: float | None,
                       confidence: float | None = None,
                       source: str = "Pocket Option EUR/USD OTC") -> int:
     """Persist one forecast from the verified prediction runtime."""
