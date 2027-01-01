@@ -3,6 +3,7 @@ package com.phoenix.pocketbridge;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.graphics.Color;
+import android.util.Base64;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.webkit.JavascriptInterface;
@@ -153,6 +154,7 @@ public class MainActivity extends Activity {
         private boolean websocketSeen, websocketConnected, authenticated, hookSupported, hookInstalled;
         private int streamEventCount, textFrameCount, binaryFrameCount;
         private JSONObject latest;
+        private String pendingBinaryEvent = "";
 
         private JSONObject one(String key, Object value) {
             JSONObject j = new JSONObject();
@@ -173,7 +175,17 @@ public class MainActivity extends Activity {
         synchronized void acceptText(String frame) {
             lastFrameAt = System.currentTimeMillis(); textFrameCount++;
             if (frame == null || frame.length() > 250000) return;
-            if (frame.startsWith("45")) { addMeta("binary_header", frame); return; }
+            if (frame.startsWith("45")) {
+                int jsonStart = frame.indexOf('[');
+                if (jsonStart >= 0) {
+                    try {
+                        JSONArray packet = new JSONArray(frame.substring(jsonStart));
+                        pendingBinaryEvent = packet.optString(0, "");
+                        addMeta("binary_header", pendingBinaryEvent);
+                    } catch (Exception ignored) { pendingBinaryEvent = ""; }
+                }
+                return;
+            }
             if (!frame.startsWith("42")) return;
             try {
                 JSONArray packet = new JSONArray(frame.substring(2));
@@ -192,9 +204,36 @@ public class MainActivity extends Activity {
         }
         synchronized void acceptBinary(String base64) {
             lastFrameAt = System.currentTimeMillis(); binaryFrameCount++;
-            JSONObject data = one("base64", base64);
-            try { data.put("length", base64 == null ? 0 : base64.length()); } catch (JSONException ignored) {}
-            add("binary_attachment", data);
+            if (base64 == null || base64.isEmpty()) return;
+            try {
+                byte[] decoded = Base64.decode(base64, Base64.DEFAULT);
+                String json = new String(decoded, StandardCharsets.UTF_8);
+                JSONArray payload = new JSONArray(json);
+                if ("updateStream".equals(pendingBinaryEvent) && payload.length() > 0) {
+                    JSONArray tick = payload.optJSONArray(0);
+                    if (tick != null && tick.length() >= 3) {
+                        String symbol = tick.optString(0, "");
+                        double serverTimestamp = tick.optDouble(1, 0);
+                        double price = tick.optDouble(2, Double.NaN);
+                        if ("EURUSD_otc".equalsIgnoreCase(symbol) && !Double.isNaN(price) && price > 0) {
+                            latest = new JSONObject();
+                            latest.put("symbol", symbol);
+                            latest.put("timestamp", serverTimestamp);
+                            latest.put("price", price);
+                            latest.put("receivedAt", System.currentTimeMillis());
+                            latest.put("source", "Pocket Option DEMO WebSocket");
+                            streamEventCount++;
+                            add("price_tick", latest);
+                        }
+                    }
+                } else {
+                    addMeta("binary_payload", pendingBinaryEvent + ":" + json);
+                }
+            } catch (Exception e) {
+                addMeta("binary_decode_error", e.getClass().getSimpleName());
+            } finally {
+                pendingBinaryEvent = "";
+            }
         }
         synchronized JSONObject health() {
             JSONObject j = new JSONObject();
