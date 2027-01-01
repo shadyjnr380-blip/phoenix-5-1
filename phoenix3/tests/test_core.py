@@ -1194,6 +1194,10 @@ def test_selective_directional_metrics_report_accuracy_and_coverage_without_clai
     assert strict["selected_rows"] == 2
     assert "not calibrated win probability" in report["definition"]
     assert high["coverage_pct_all_rows"] == 50.0
+    assert high["wilson_95_pct"][0] < 100.0
+    assert high["minimum_fold_decisive_rows"] == 2
+    assert high["worst_fold_accuracy_pct"] == 100.0
+    assert high["folds"][0]["wilson_95_pct"][0] < 100.0
 
 
 def test_selective_directional_metrics_reject_invalid_thresholds():
