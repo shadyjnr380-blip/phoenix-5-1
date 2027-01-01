@@ -131,7 +131,7 @@ jobs:
                   raise SystemExit(f"{pair}: locked test-set isolation flag missing or unsafe")
               if "DUKASCOPY_BID" not in str(report.get("feed_type", "")):
                   raise SystemExit(f"{pair}: feed provenance missing")
-              for section in ("test", "forced_direction_test", "frequency_matched_random_baseline", "momentum_baseline"):
+              for section in ("test", "forced_direction_test", "frequency_matched_random_baseline", "forced_direction_random_baseline", "momentum_baseline"):
                   if not isinstance(report.get(section), dict):
                       raise SystemExit(f"{pair}: missing evaluation section {section}")
               test = report["test"]
@@ -164,6 +164,7 @@ jobs:
                   "locked_test": {key: test[key] for key in required_metrics},
                   "forced_direction_test": report["forced_direction_test"],
                   "frequency_matched_random_baseline": report["frequency_matched_random_baseline"],
+                  "forced_direction_random_baseline": report["forced_direction_random_baseline"],
                   "momentum_baseline": report["momentum_baseline"],
                   "locked_test_start": report.get("test_start"),
                   "locked_test_end": report.get("test_end"),
