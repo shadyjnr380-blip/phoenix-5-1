@@ -12,7 +12,7 @@ A 2025 regime-classification study reports useful results from HMM-generated reg
 2. **Variable-selection recurrent hybrid:** a compact variable-selection network feeding an LSTM. Candidate only; use time-ordered batches and strict chronological calibration.
 3. **xLSTM / compact recurrent model:** test only if training data and CPU/RAM budget support it. Compare cost-aware performance, not just classification accuracy.
 4. **Regime representation:** HMM or switching-state representation, followed by a discriminative classifier. Fit regime states on each training fold only; do not use full-history state estimates for earlier dates.
-5. **Mixture of experts:** regime-conditioned expert weights with shrinkage toward global weights. The new `regime_ensemble.py` helper is a research-only first implementation.
+5. **Mixture of experts:** regime-conditioned expert weights with shrinkage toward global weights. The regime tournament is integrated into research training, locked-test diagnostics and live inference code on the isolated research branch; it remains unapproved for production.
 6. **Probabilistic forecasting:** calibrated SELL/WAIT/BUY probabilities, reliability diagrams, Brier/log loss, and prediction intervals/uncertainty. Do not treat confidence as empirical accuracy.
 7. **Drift-aware ensembles:** monitor rolling calibration and log loss; propose changes only after minimum sample sizes and independent validation.
 
@@ -40,12 +40,16 @@ A candidate is research-only until it:
 
 No research helper automatically changes production weights or active model artifacts.
 
-## First implementation status
+## Implementation status
 
-- Added `phoenix3/regime_ensemble.py`: computes regime-conditional expert weights from inner OOF probabilities, with shrinkage toward a global ensemble when regime samples are small; includes a global fallback for unseen regimes.
-- Added `phoenix3/tests/test_regime_ensemble.py`: checks small-regime shrinkage, probability normalization, regime application, unseen-regime fallback and invalid-input rejection.
-- This helper is deliberately not wired into live inference or the current model tournament yet. It must first be integrated into nested chronological evaluation and shown to improve held-out results.
-- Neural candidates are not added as mandatory dependencies yet. Current requirements are deliberately lightweight; add PyTorch only after a controlled resource/cost experiment and an implementation that can be validated on the same folds.
+- `phoenix3/regime_ensemble.py` computes regime-conditional expert weights from inner OOF probabilities, shrinks small regimes toward global weights, and falls back globally for unseen regimes.
+- `phoenix3/regime_tournament.py` estimates weights from earlier chronological OOF folds and uses a final OOF fold only as a one-time retain/reject gate. The helper falls back when validation data is too small.
+- The regime tournament is connected to the research engine and the matching inference path. Historical forced-direction voting uses the same regime-specific active experts as inference. It is not approved for production.
+- Added a compact **temporal-window MLP challenger**. It receives an ordered causal context of 10 selected M15 signals at lags 1, 2, 4 and 8, alongside the current feature vector. The context is generated only from previously completed feature rows. The MLP is a feed-forward sequence-window learner, not an LSTM/Transformer.
+- The temporal model competes in the same expanding chronological OOF tournament as the regularized logistic, tree and boosting controls. The report records per-candidate locked-test log loss, Brier score, argmax accuracy, directional coverage, wins/losses/ties and Wilson intervals, and compares the temporal challenger with the development-selected non-temporal champion. Locked-test results are descriptive only and never trigger automatic promotion.
+- Temporal context and inference alignment have causality tests. CI must pass before interpreting training results.
+- No PyTorch dependency was added. The compact scikit-learn MLP keeps the training environment lightweight; recurrent LSTM/xLSTM remain future candidates only if a controlled resource/cost experiment justifies them.
+- A research-only two-pair retraining workflow is now triggered by architecture/feature changes on `phoenix-3-research`. It uses Dukascopy BID history and must not be interpreted as Pocket Option OTC or target-feed proof.
 
 ## Selected public research
 
