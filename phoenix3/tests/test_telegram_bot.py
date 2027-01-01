@@ -54,18 +54,22 @@ def make_bot(tmp_path, frame=None):
     return bot
 
 
-def test_format_signal_uses_selected_prediction_close_time(tmp_path):
+def test_format_signal_keeps_directional_buy_when_qualified_gate_is_wait(tmp_path):
     bot = make_bot(tmp_path)
     close_time = datetime.now(timezone.utc).replace(second=0, microsecond=0)
     result = bot.format_signal([{
         "pair": "EURUSD", "close_time": close_time,
         "directional_forecast": "BUY", "qualified_signal": "WAIT",
         "forecast_confidence": 0.61, "consensus_agreement_pct": 67,
+        "historical_directional_accuracy_pct": 53.2,
+        "historical_directional_wins": 1061,
+        "historical_directional_losses": 965,
+        "historical_directional_ties": 27,
     }])
-    assert "NO QUALIFIED SIGNAL" in result
-    assert "60% requirement" in result
-    assert "SIGNAL: WAIT" not in result
-    assert "confidence" not in result.lower()
+    assert "DIRECTION: BUY" in result
+    assert "HISTORICAL DIRECTIONAL ACCURACY: 53.2%" in result
+    assert "QUALIFIED" not in result
+    assert "DIRECTION: WAIT" not in result
 
 
 def test_scheduled_signal_is_suppressed_after_entry_window(tmp_path):
@@ -144,33 +148,32 @@ def test_format_signal_shows_buy_only_when_qualified(tmp_path):
 
 
 
-def test_scheduled_signal_requires_validated_win_rate_at_least_60(tmp_path):
+def test_scheduled_signal_sends_direction_even_when_qualified_gate_is_wait(tmp_path):
     bot = make_bot(tmp_path)
     close_time = datetime.now(timezone.utc).replace(second=0, microsecond=0)
     base = {
         "pair": "EURUSD", "close_time": close_time,
-        "directional_forecast": "BUY", "qualified_signal": "BUY",
-        "forecast_confidence": 0.90, "consensus_agreement_pct": 100,
+        "directional_forecast": "SELL", "qualified_signal": "WAIT",
+        "forecast_confidence": 0.60, "consensus_agreement_pct": 75,
+        "historical_directional_accuracy_pct": 53.0,
+        "historical_directional_wins": 53, "historical_directional_losses": 47,
+        "historical_directional_ties": 0,
     }
-    assert bot.format_signal([base], scheduled=True) == ""
-    assert bot.format_signal([{**base, "validated_win_rate_pct": 59.9}], scheduled=True) == ""
-    assert "VALIDATED WIN RATE: 60.0%" in bot.format_signal(
-        [{**base, "validated_win_rate_pct": 60.0}], scheduled=True,
-        now=close_time + timedelta(seconds=1)
-    )
+    message = bot.format_signal([base], scheduled=True, now=close_time + timedelta(seconds=1))
+    assert "DIRECTION: SELL" in message
+    assert "HISTORICAL DIRECTIONAL ACCURACY: 53.0%" in message
 
 
-def test_best_prediction_prefers_validated_signal_over_higher_raw_confidence(tmp_path):
+def test_best_prediction_selects_strongest_directional_forecast(tmp_path):
     bot = make_bot(tmp_path)
     close_time = datetime.now(timezone.utc).replace(second=0, microsecond=0)
     results = [
-        {"pair": "EURUSD", "close_time": close_time, "qualified_signal": "WAIT",
-         "forecast_confidence": 0.99, "consensus_agreement_pct": 100},
-        {"pair": "GBPUSD", "close_time": close_time, "qualified_signal": "BUY",
-         "validated_win_rate_pct": 63.0, "forecast_confidence": 0.65,
-         "consensus_agreement_pct": 67},
+        {"pair": "EURUSD", "close_time": close_time, "directional_forecast": "BUY",
+         "forecast_confidence": 0.71, "consensus_agreement_pct": 80},
+        {"pair": "GBPUSD", "close_time": close_time, "directional_forecast": "SELL",
+         "forecast_confidence": 0.65, "consensus_agreement_pct": 100},
     ]
-    assert bot.best_prediction(results)["pair"] == "GBPUSD"
+    assert bot.best_prediction(results)["pair"] == "EURUSD"
 
 
 
