@@ -141,6 +141,17 @@ def _init_db():
                 last_seen_at TEXT NOT NULL
             )
         """)
+        con.execute("""
+            CREATE TABLE IF NOT EXISTS telegram_delivery_settings (
+                id INTEGER PRIMARY KEY CHECK(id=1),
+                predictions_enabled INTEGER NOT NULL DEFAULT 0,
+                updated_at TEXT NOT NULL
+            )
+        """)
+        con.execute("""
+            INSERT OR IGNORE INTO telegram_delivery_settings(id,predictions_enabled,updated_at)
+            VALUES(1,0,?)
+        """, (_utc(),))
 _init_db()
 
 @app.middleware("http")
@@ -603,6 +614,32 @@ async def telegram_heartbeat(request: Request, _: None = Depends(require_read_ac
             bot_username=excluded.bot_username,last_seen_at=excluded.last_seen_at""",
             (username, _utc()))
     return {"ok": True, "telegram": _telegram_status()}
+
+@app.get("/api/telegram/notifications")
+def get_telegram_notifications(_: None = Depends(require_read_access)):
+    with _db() as con:
+        row = con.execute(
+            "SELECT predictions_enabled,updated_at FROM telegram_delivery_settings WHERE id=1"
+        ).fetchone()
+    return {"ok": True, "predictions_enabled": bool(row["predictions_enabled"]) if row else False,
+            "updated_at": row["updated_at"] if row else None}
+
+
+@app.post("/api/telegram/notifications")
+async def set_telegram_notifications(request: Request, _: None = Depends(require_control_token)):
+    try:
+        payload = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Notification setting must be valid JSON.")
+    if not isinstance(payload, dict) or not isinstance(payload.get("enabled"), bool):
+        raise HTTPException(status_code=422, detail="A boolean enabled value is required.")
+    with _db() as con:
+        con.execute("""INSERT INTO telegram_delivery_settings(id,predictions_enabled,updated_at)
+            VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET
+            predictions_enabled=excluded.predictions_enabled,updated_at=excluded.updated_at""",
+            (1 if payload["enabled"] else 0, _utc()))
+    return {"ok": True, "predictions_enabled": payload["enabled"]}
+
 
 @app.post("/api/telegram/verify")
 def verify_telegram(_: None = Depends(require_control_token)):
