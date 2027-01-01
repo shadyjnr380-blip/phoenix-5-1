@@ -46,6 +46,8 @@ def build_fundamental_features(decision_times, pair, releases=None,
     """
     if pair not in PAIRS:
         raise ValueError("Unsupported pair; expected EURUSD or GBPUSD")
+    if surprise_lookback_days <= 0 or event_horizon_minutes <= 0:
+        raise ValueError("lookback and event horizon must be positive")
     times = _utc_times(decision_times, "decision_times")
     if times.has_duplicates or not times.is_monotonic_increasing:
         raise ValueError("decision_times must be unique and increasing")
@@ -68,13 +70,15 @@ def build_fundamental_features(decision_times, pair, releases=None,
         for _, group in rel.groupby(["currency", "indicator"], sort=False):
             hist = []
             for idx, row in group.iterrows():
+                cutoff = row["timestamp"] - pd.Timedelta(days=surprise_lookback_days)
+                hist = [(ts, value) for ts, value in hist if ts >= cutoff]
                 if len(hist) >= 8:
-                    sample = np.asarray(hist[-40:], dtype=float)
+                    sample = np.asarray([value for _, value in hist[-40:]], dtype=float)
                     sd = float(sample.std(ddof=1))
                     if np.isfinite(sd) and sd > 1e-12:
                         rel.loc[idx, "surprise_z"] = float(
                             np.clip((row["surprise"] - sample.mean()) / sd, -5, 5))
-                hist.append(float(row["surprise"]))
+                hist.append((row["timestamp"], float(row["surprise"])))
 
     for currency, suffix in ((base, "base"), (quote, "quote")):
         subset = rel[rel["currency"] == currency] if len(rel) else rel
