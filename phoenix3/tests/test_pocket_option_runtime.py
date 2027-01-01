@@ -112,6 +112,7 @@ def test_master_switch_can_start_signal_worker_while_waiting_for_otc_champion(tm
             started.append(self.name)
 
     monkeypatch.setattr(runtime.threading, "Thread", FakeThread)
+    monkeypatch.setattr(runtime, "_signal_thread", None)
     result = runtime.start_signal_loop()
     assert result["status"] == "RUNNING"
     assert started == ["phoenix-otc-signals"]
