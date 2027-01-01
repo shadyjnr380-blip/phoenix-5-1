@@ -255,20 +255,17 @@ def _feed_status() -> dict[str, str]:
     return {"status": "CONNECTED", "detail": f"Authenticated Pocket Option EUR/USD OTC demo feed is fresh ({tick_age} ms old)."}
 
 def _telegram_status() -> dict[str, str]:
-    if not os.getenv("TELEGRAM_BOT_TOKEN") or not os.getenv("TELEGRAM_CHAT_ID"):
-        return {"status": "NOT CONFIGURED"}
-    with _lock:
-        delivery_verified = bool(_state.get("telegram_delivery_verified"))
-    if not delivery_verified:
-        return {"status": "NOT DELIVERY-VERIFIED"}
-    check = _adapter("phoenix.telegram_alerts:connection_status")
-    if check is None:
-        return {"status": "CONFIGURED, NOT VERIFIED"}
+    with _db() as con:
+        row = con.execute("SELECT bot_username,last_seen_at FROM telegram_heartbeat WHERE id=1").fetchone()
+    if row is None:
+        return {"status": "NOT CONNECTED", "detail": "Telegram bot has not sent a canonical API heartbeat."}
     try:
-        result = check()
-        return {"status": "CONNECTED" if result else "UNAVAILABLE"}
-    except Exception:
-        return {"status": "UNAVAILABLE"}
+        age = (datetime.now(timezone.utc) - datetime.fromisoformat(row["last_seen_at"])).total_seconds()
+    except (TypeError, ValueError):
+        return {"status": "UNAVAILABLE", "detail": "Telegram heartbeat timestamp is invalid."}
+    if age > 90 or age < -5:
+        return {"status": "STALE", "detail": f"Last Telegram heartbeat was {int(age)} seconds ago."}
+    return {"status": "CONNECTED", "detail": f"Telegram @{row['bot_username']} heartbeat fresh ({int(age)} seconds old)."}
 
 @app.get("/api/status")
 def status(_: None = Depends(require_control_token)):
