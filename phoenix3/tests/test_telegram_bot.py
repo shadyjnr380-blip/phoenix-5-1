@@ -202,6 +202,7 @@ def test_live_forecasts_are_recorded_in_learning_ledger(tmp_path):
         "pair": "EURUSD", "close_time": close_time, "model_version": "4.1:testhash",
         "p_sell": 0.1, "p_wait": 0.2, "p_buy": 0.7,
         "directional_forecast": "BUY", "qualified_signal": "WAIT",
+        "data_integrity": {"healthy": True, "flags": []},
     }])
     with bot.learning.connect() as db:
         row = db.execute("SELECT pair,signal,model_version,p_buy FROM forecasts").fetchone()
