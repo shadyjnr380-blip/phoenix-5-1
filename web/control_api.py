@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import sqlite3
 import hmac
+import hashlib
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
@@ -134,6 +135,14 @@ def require_control_token(authorization: str | None = Header(default=None)) -> N
 @app.post("/api/feed/ingest")
 async def ingest_feed(request: Request, x_feed_key: str | None = Header(default=None)):
     expected = os.getenv("ENGINE30_FEED_INGEST_TOKEN", "")
+    if not expected:
+        control_key = os.getenv("ENGINE30_CONTROL_TOKEN", "")
+        if control_key:
+            expected = hmac.new(
+                control_key.encode("utf-8"),
+                b"phoenix3-feed-ingest-v1",
+                hashlib.sha256,
+            ).hexdigest()
     if not expected or not x_feed_key or not hmac.compare_digest(x_feed_key, expected):
         raise HTTPException(status_code=401, detail="Feed relay key is missing or invalid.")
     content_length = request.headers.get("content-length")
