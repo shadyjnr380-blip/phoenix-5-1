@@ -7,6 +7,7 @@ validated, start requests are rejected rather than producing simulated status.
 from __future__ import annotations
 
 import os
+import sqlite3
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
@@ -14,12 +15,57 @@ from typing import Any
 
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse
-from fastapi.staticfiles import StaticFiles
 
 ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "web"
 app = FastAPI(title="PHOENIX 5.1 Control API", docs_url=None, redoc_url=None)
 _lock = threading.RLock()
+
+DB_PATH = Path(os.getenv("PHOENIX_JOURNAL_DB", str(ROOT / "data" / "control_journal.sqlite3")))
+DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+
+def _db():
+    con = sqlite3.connect(DB_PATH, timeout=15)
+    con.row_factory = sqlite3.Row
+    return con
+
+def _init_db():
+    with _db() as con:
+        con.execute("""
+            CREATE TABLE IF NOT EXISTS predictions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                created_at TEXT NOT NULL,
+                symbol TEXT NOT NULL,
+                direction TEXT NOT NULL,
+                expiry_at TEXT NOT NULL,
+                entry_price REAL NOT NULL,
+                confidence REAL,
+                source TEXT NOT NULL,
+                outcome TEXT NOT NULL DEFAULT 'PENDING',
+                exit_price REAL,
+                result_detail TEXT
+            )
+        """)
+        con.execute("CREATE INDEX IF NOT EXISTS idx_predictions_created ON predictions(created_at)")
+_init_db()
+
+def record_prediction(symbol: str, direction: str, created_at: str,
+                      expiry_at: str, entry_price: float,
+                      confidence: float | None = None,
+                      source: str = "Pocket Option EUR/USD OTC") -> int:
+    """Persist one forecast from the verified prediction runtime."""
+    if symbol != "EURUSD_otc" or direction not in {"BUY", "SELL", "NO SIGNAL"}:
+        raise ValueError("Only EUR/USD OTC BUY/SELL/NO SIGNAL forecasts may be journaled.")
+    if source != "Pocket Option EUR/USD OTC":
+        raise ValueError("Prediction source must be Pocket Option EUR/USD OTC.")
+    with _db() as con:
+        cur = con.execute(
+            "INSERT INTO predictions(created_at,symbol,direction,expiry_at,entry_price,confidence,source) VALUES(?,?,?,?,?,?,?)",
+            (created_at, symbol, direction, expiry_at, float(entry_price), confidence, source)
+        )
+        return int(cur.lastrowid)
+
+
 _state: dict[str, Any] = {
     "signals": {"status": "STOPPED", "detail": "No signal worker started."},
     "training": {"status": "IDLE", "detail": "No OTC training job started.", "candidate": "Not available"},
@@ -164,3 +210,47 @@ def stop_training(_: None = Depends(require_control_token)):
 @app.get("/")
 def dashboard():
     return FileResponse(WEB / "index.html")
+
+@app.get("/api/predictions")
+def predictions(_: None = Depends(require_control_token)):
+    with _db() as con:
+        rows = con.execute("SELECT * FROM predictions ORDER BY created_at DESC LIMIT 100").fetchall()
+    return {"items": [dict(row) for row in rows]}
+
+def record_prediction_id_update(prediction_id: int, outcome: str, exit_price: float, detail: str = ""):
+    if outcome not in {"PASS", "FAIL", "DRAW"}:
+        raise ValueError("Outcome must be PASS, FAIL or DRAW.")
+    with _db() as con:
+        con.execute("UPDATE predictions SET outcome=?, exit_price=?, result_detail=? WHERE id=? AND outcome='PENDING'",
+                    (outcome, float(exit_price), detail, int(prediction_id)))
+
+@app.post("/api/predictions/resolve")
+def resolve_predictions(_: None = Depends(require_control_token)):
+    resolver = _adapter("phoenix.pocket_option_runtime:resolve_expired_predictions")
+    if resolver is None:
+        raise HTTPException(status_code=503, detail="Outcome checker is not installed; predictions remain pending rather than being guessed.")
+    try:
+        result = resolver(record_prediction_id_update)
+        return {"ok": True, "resolved": int(result or 0)}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Outcome resolution failed: {exc}")
+
+@app.post("/api/learning/analyze")
+def analyze_day(_: None = Depends(require_control_token)):
+    learner = _adapter("phoenix.otc_training:analyze_daily_results")
+    if learner is None:
+        raise HTTPException(status_code=503, detail="Daily learning engine is not installed. No automatic parameter changes will be made.")
+    with _db() as con:
+        rows = [dict(row) for row in con.execute(
+            "SELECT * FROM predictions WHERE date(created_at)=date('now') ORDER BY created_at"
+        ).fetchall()]
+    if not rows:
+        raise HTTPException(status_code=409, detail="No predictions recorded today.")
+    try:
+        result = learner(rows)
+        with _lock:
+            _state["activity"] = f"Daily review completed at {_utc()}."
+        return {"ok": True, "report": result}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Daily analysis failed: {exc}")
+
