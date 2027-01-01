@@ -70,9 +70,38 @@ def calibration_report(probabilities, outcomes, bins=10):
         ece += float(mask.mean()) * abs(acc - conf)
         rows.append({"lower": float(lo), "upper": float(hi), "count": int(mask.sum()),
                      "mean_confidence": conf, "accuracy": acc})
+    decisive = y != 0
+    directional_bins = []
+    directional_ece = None
+    directional_accuracy = None
+    if decisive.any():
+        dp = p[decisive][:, [0, 2]]
+        directional_mass = dp.sum(axis=1)
+        valid = directional_mass > eps
+        dp = dp[valid]
+        dy = y[decisive][valid]
+        directional_confidence = dp.max(axis=1) / dp.sum(axis=1)
+        directional_prediction = np.where(dp[:, 1] >= dp[:, 0], 1, -1)
+        directional_correct = (directional_prediction == dy).astype(float)
+        directional_ece = 0.0
+        for lo, hi in zip(edges[:-1], edges[1:]):
+            mask = (directional_confidence >= lo) & ((directional_confidence < hi) if hi < 1 else (directional_confidence <= hi))
+            if not mask.any():
+                continue
+            acc = float(directional_correct[mask].mean())
+            conf = float(directional_confidence[mask].mean())
+            directional_ece += float(mask.mean()) * abs(acc - conf)
+            directional_bins.append({"lower": float(lo), "upper": float(hi),
+                "count": int(mask.sum()), "mean_confidence": conf, "accuracy": acc})
+        directional_accuracy = float(directional_correct.mean())
     return {"rows": len(y), "brier_score": float(np.mean(np.sum((p-truth)**2, axis=1))),
             "log_loss": float(-np.mean(np.log(np.clip(p[np.arange(len(y)), y+1], eps, 1)))),
-            "top_label_ece": float(ece), "reliability_bins": rows}
+            "top_label_ece": float(ece), "reliability_bins": rows,
+            "decisive_outcome_rows": int(decisive.sum()),
+            "directional_accuracy_excluding_neutral": directional_accuracy,
+            "directional_ece": float(directional_ece) if directional_ece is not None else None,
+            "directional_reliability_bins": directional_bins,
+            "mean_directional_probability_mass": float(np.mean(p[:, 0] + p[:, 2]))}
 
 
 def data_integrity_report(candles, *, expected_seconds=900, max_gap_multiple=1.5):
