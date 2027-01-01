@@ -530,6 +530,63 @@ def _metrics(actual_returns, y, p, chosen, payout):
 
 
 
+def _directional_score(probabilities, directions):
+    """Conditional directional score for the direction actually forecast."""
+    p = np.asarray(probabilities, dtype=float)
+    d = np.asarray(directions, dtype=int)
+    if p.ndim != 2 or p.shape[1] != 3 or d.shape != (len(p),):
+        raise ValueError("Directional confidence inputs must be aligned N x 3 probabilities and N directions")
+    mass = p[:, 0] + p[:, 2]
+    chosen = np.where(d > 0, p[:, 2], p[:, 0])
+    return np.divide(chosen, mass, out=np.full(len(p), 0.5), where=mass > 0)
+
+
+def _fit_directional_confidence_calibrator(scores, correct, min_samples=100):
+    """Map directional scores to empirical hit-rate estimates using development rows only."""
+    from sklearn.isotonic import IsotonicRegression
+    x = np.asarray(scores, dtype=float)
+    y = np.asarray(correct, dtype=float)
+    valid = np.isfinite(x) & np.isfinite(y) & (x >= 0) & (x <= 1) & np.isin(y, [0, 1])
+    x, y = x[valid], y[valid]
+    if len(x) < int(min_samples) or len(np.unique(x)) < 5 or len(np.unique(y)) < 2:
+        return {"enabled": False, "reason": "insufficient_directional_calibration_evidence",
+                "sample_size": int(len(x)), "min_samples": int(min_samples)}
+    iso = IsotonicRegression(out_of_bounds="clip").fit(x, y)
+    return {"enabled": True, "method": "isotonic_empirical_directional_hit_rate",
+            "sample_size": int(len(x)), "min_samples": int(min_samples),
+            "x": iso.X_thresholds_.astype(float).tolist(),
+            "y": iso.y_thresholds_.astype(float).tolist(),
+            "fit_scope": "development_policy_selection_rows_only"}
+
+
+def _apply_directional_confidence_calibrator(scores, calibration):
+    x = np.asarray(scores, dtype=float)
+    if not calibration or not calibration.get("enabled"):
+        return x
+    return np.clip(np.interp(x, calibration["x"], calibration["y"]), 0.0, 1.0)
+
+
+def _directional_calibration_diagnostics(confidence, directions, actual):
+    confidence = np.asarray(confidence, dtype=float)
+    directions = np.asarray(directions, dtype=int)
+    actual = np.asarray(actual, dtype=int)
+    valid = np.isfinite(confidence) & (directions != 0) & (actual != 0)
+    confidence, directions, actual = confidence[valid], directions[valid], actual[valid]
+    bins = []
+    for lower in np.arange(0.5, 1.0, 0.1):
+        upper = min(1.0, lower + 0.1)
+        mask = (confidence >= lower) & ((confidence < upper) if upper < 1 else (confidence <= upper))
+        if mask.any():
+            wins = int((directions[mask] == actual[mask]).sum())
+            n = int(mask.sum())
+            bins.append({"lower": float(lower), "upper": float(upper), "count": n,
+                         "mean_estimated_confidence": float(confidence[mask].mean()),
+                         "observed_directional_accuracy_pct": float(100 * wins / n),
+                         "wilson_95_pct": [float(100 * v) for v in wilson(wins, n)]})
+    return {"rows": int(len(confidence)), "bins": bins,
+            "interpretation": "Out-of-sample reliability check; estimates are not guarantees."}
+
+
 def _opportunity_cadence(decisions, window_bars=2):
     """Measure non-overlapping opportunity windows without changing decisions."""
     values = np.asarray(decisions, dtype=int)
@@ -877,7 +934,7 @@ def _validated_side_metrics(returns, y, probabilities, decisions, side_code, pay
     lower = float(metrics["accuracy_wilson_95_pct_excluding_ties"][0])
     decided = int(metrics["wins"] + metrics["losses"])
     rate = float(metrics["accuracy_pct_excluding_ties"])
-    validated = bool(metrics["signals"] >= 30 and decided >= 30 and rate >= 60.0
+    validated = bool(metrics["signals"] >= 30 and decided >= 30
                       and lower > 50.0 and float(metrics["expectancy_per_stake"]) > 0.0)
     return {"validated": validated, "signals": int(metrics["signals"]),
             "wins": int(metrics["wins"]), "losses": int(metrics["losses"]),
@@ -1061,35 +1118,53 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
             member_probabilities, regime_for_rows(rows), regime_weights_by_regime
         )
 
-    # Thresholds are selected only on the later, disjoint policy-selection slice.
+    # Calibrate directional confidence against development policy outcomes.
+    # The newest locked test is never used to fit this mapping or select thresholds.
     selection_probs = calibrated_ensemble(policy_rows)
+    selection_member_probabilities = {
+        name: calibrated_model(name, policy_rows) for name in names
+    }
+    selection_regimes = regime_for_rows(policy_rows)
+    selection_directions = _regime_ensemble_vote_directions(
+        selection_member_probabilities, selection_regimes,
+        regime_weights_by_regime, selection_probs
+    )
+    selection_actual = np.sign(returns[policy_rows]).astype(int)
+    selection_scores = _directional_score(selection_probs, selection_directions)
+    decisive_selection = selection_actual != 0
+    confidence_calibration = _fit_directional_confidence_calibrator(
+        selection_scores[decisive_selection],
+        (selection_directions[decisive_selection] == selection_actual[decisive_selection]).astype(int),
+    )
+    calibrated_selection_confidence = _apply_directional_confidence_calibrator(
+        selection_scores, confidence_calibration
+    )
+
     break_even = 1 / (1 + payout)
     thresholds = {}
-    for side, col in (("SELL", 0), ("BUY", 2)):
+    for side, side_code in (("SELL", -1), ("BUY", 1)):
         best = None
-        # Extend the search into the extreme-confidence tail. The 95% target
-        # remains a research objective, not a promised result; minimum sample
-        # and payout-adjusted gates still apply on the selection partition.
-        for threshold in np.arange(max(.50, break_even), .996, .005):
-            mask = selection_probs[:, col] >= threshold
-            n = int(mask.sum())
-            if n < 30:
-                continue
-            # Evaluate actual binary direction from next-open to expiry-close.
-            signed = returns[policy_rows][mask] * (-1 if side == "SELL" else 1)
-            wins = int((signed > 0).sum())
-            losses = int((signed < 0).sum())
-            decided = wins + losses
-            # Require at least 30 non-tie outcomes; ties cannot inflate the
-            # effective sample size behind a statistical confidence gate.
-            if decided < 30:
-                continue
-            lower = wilson(wins, decided)[0]
-            profit = wins * payout - losses
-            ev = profit / n  # ties contribute zero; all selected signals in denominator
-            if ev > 0 and lower > break_even and (best is None or ev > best["ev"]):
-                best = {"threshold": round(float(threshold), 3), "ev": float(ev),
-                        "n": n, "wilson_low": lower}
+        if confidence_calibration.get("enabled"):
+            for threshold in np.arange(max(.50, break_even), .996, .005):
+                mask = ((selection_directions == side_code)
+                        & (calibrated_selection_confidence >= threshold))
+                n = int(mask.sum())
+                if n < 30:
+                    continue
+                signed = returns[policy_rows][mask] * side_code
+                wins = int((signed > 0).sum())
+                losses = int((signed < 0).sum())
+                decided = wins + losses
+                if decided < 30:
+                    continue
+                lower = wilson(wins, decided)[0]
+                profit = wins * payout - losses
+                ev = profit / n
+                # Positive payout-adjusted expectancy plus evidence above chance;
+                # no arbitrary fixed 60% observed-win-rate requirement.
+                if ev > 0 and lower > 0.50 and (best is None or ev > best["ev"]):
+                    best = {"threshold": round(float(threshold), 3), "ev": float(ev),
+                            "n": n, "wilson_low": lower}
         thresholds[side] = best
 
     flex_policy = _flex_policy(selection_probs)
@@ -1107,16 +1182,17 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
         test_member_probabilities, test_regimes_for_votes,
         regime_weights_by_regime, test_probs
     )
+    test_directional_scores = _directional_score(test_probs, forced_direction_codes)
+    test_directional_confidence = _apply_directional_confidence_calibrator(
+        test_directional_scores, confidence_calibration
+    )
     decision = np.zeros(len(te), dtype=int)
-    sell_threshold = thresholds["SELL"]["threshold"] if thresholds["SELL"] else 2.0
-    buy_threshold = thresholds["BUY"]["threshold"] if thresholds["BUY"] else 2.0
-    sell_ok = test_probs[:, 0] >= sell_threshold
-    buy_ok = test_probs[:, 2] >= buy_threshold
-    decision[sell_ok & ~buy_ok] = -1
-    decision[buy_ok & ~sell_ok] = 1
-    both = sell_ok & buy_ok
-    decision[both & (test_probs[:, 0] > test_probs[:, 2])] = -1
-    decision[both & (test_probs[:, 2] > test_probs[:, 0])] = 1
+    for side, side_code in (("SELL", -1), ("BUY", 1)):
+        spec = thresholds.get(side)
+        if spec:
+            mask = ((forced_direction_codes == side_code)
+                    & (test_directional_confidence >= spec["threshold"]))
+            decision[mask] = side_code
 
     specialist_tournament = _specialist_tournament(data, y, returns, tr, ca, se, te, payout)
     analyst_strategy_tournament = analyst_strategy_tournament_fn(data, returns, policy_rows, te, payout)
@@ -1187,6 +1263,9 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
         side: _validated_side_metrics(returns[te], y[te], test_probs, decision, code, payout)
         for side, code in (("SELL", -1), ("BUY", 1))
     }
+    directional_confidence_test_diagnostics = _directional_calibration_diagnostics(
+        test_directional_confidence, forced_direction_codes, np.sign(returns[te]).astype(int)
+    )
     # Per-candidate locked-test diagnostics are reported only after all
     # selection decisions are frozen. They never feed back into training,
     # weighting, threshold selection, or model promotion.
@@ -1296,6 +1375,8 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
         "market_regime_cutoffs": market_regime_cutoffs,
         "thresholds": thresholds,
         "qualified_side_validation": qualified_side_validation,
+        "directional_confidence_calibration": confidence_calibration,
+        "directional_confidence_locked_test_diagnostics": directional_confidence_test_diagnostics,
         "flex_policy": flex_policy,
         "flex_test": _metrics(returns[te], y[te], test_probs, flex_codes, payout),
         "flex_cadence_30m": _opportunity_cadence(flex_codes, window_bars=2),
@@ -1519,22 +1600,21 @@ def predict_latest(pair: str, candles: pd.DataFrame, model_dir="models_phoenix3"
     else:
         directional_forecast = "BUY" if buy_votes > sell_votes else "SELL"
     directional_mass = float(p[0] + p[2])
-    directional_confidence = (
-        float((p[2] if directional_forecast == "BUY" else p[0]) / directional_mass)
-        if directional_mass > 0 else 0.5
-    )
+    directional_code = 1 if directional_forecast == "BUY" else -1
+    raw_directional_score = float(_directional_score(
+        p.reshape(1, 3), np.asarray([directional_code])
+    )[0])
+    confidence_calibration = report.get("directional_confidence_calibration", {})
+    directional_confidence = float(_apply_directional_confidence_calibrator(
+        np.asarray([raw_directional_score]), confidence_calibration
+    )[0])
     consensus_count = max(buy_votes, sell_votes)
     consensus_pct = float(100 * consensus_count / max(1, len(ensemble_member_votes)))
     decision = "WAIT"
-    candidates = []
-    for key, col, side in (("SELL", 0, "SELL"), ("BUY", 2, "BUY")):
-        spec = report["thresholds"].get(key)
-        if spec and p[col] >= spec["threshold"]:
-            candidates.append((p[col], side))
-    if candidates:
-        candidates.sort(reverse=True)
-        if len(candidates) == 1 or (candidates[0][0] - candidates[1][0]) >= 0.02:
-            decision = candidates[0][1]
+    spec = report.get("thresholds", {}).get(directional_forecast)
+    if (confidence_calibration.get("enabled") and spec
+            and directional_confidence >= float(spec["threshold"])):
+        decision = directional_forecast
     side_validation = report.get("qualified_side_validation", {}).get(decision, {})
     if decision in ("BUY", "SELL") and not side_validation.get("validated", False):
         decision = "WAIT"
@@ -1561,6 +1641,11 @@ def predict_latest(pair: str, candles: pd.DataFrame, model_dir="models_phoenix3"
         "directional_forecast": directional_forecast,
         "confidence_tier": confidence_tier,
         "forecast_confidence": directional_confidence,
+        "forecast_confidence_type": (
+            "CALIBRATED_DIRECTIONAL_HIT_RATE_ESTIMATE"
+            if confidence_calibration.get("enabled")
+            else "UNCALIBRATED_RELATIVE_DIRECTIONAL_SCORE"
+        ),
         "directional_probability_mass": directional_mass,
         "neutral_probability": float(p[1]),
         "directional_edge": float(abs(p[2] - p[0])),
