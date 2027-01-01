@@ -275,7 +275,7 @@ def test_forecast_delivery_time_and_entry_delay_are_audited(tmp_path):
 
 
 def test_verified_outcomes_trigger_and_persist_adaptive_weight_proposal(tmp_path):
-    start = datetime(2027, 1, 1, 0, 0, tzinfo=timezone.utc)
+    start = datetime(2026, 12, 1, 0, 0, tzinfo=timezone.utc)
     count = 100
     outcomes = [1] * 70 + [-1] * 30
     predictions = []
