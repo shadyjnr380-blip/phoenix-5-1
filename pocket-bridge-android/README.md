@@ -22,3 +22,5 @@ Keep the app open while observing the feed. Sign in to DEMO normally inside the 
 
 ## Build
 GitHub Actions builds app-debug.apk on pushes to feature/pocket-bridge-android and on manual dispatch. This is a debug testing build, not a Play Store release.
+
+Build note: diagnostics now isolate the Pocket Option demo WebSocket host.
