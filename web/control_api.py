@@ -277,16 +277,16 @@ def status(_: None = Depends(require_control_token)):
         signals = dict(_state["signals"])
         training = dict(_state["training"])
         activity = _state["activity"]
-    training_status = _adapter("phoenix.otc_training:training_status")
+    training_status = _adapter("phoenix3.pocket_option_runtime:training_status")
     if training_status:
         try:
             training = training_status()
         except Exception:
             pass
-    signal_adapter = _adapter("phoenix.pocket_option_runtime:start_signal_loop")
-    stop_signal_adapter = _adapter("phoenix.pocket_option_runtime:stop_signal_loop")
-    train_adapter = _adapter("phoenix.otc_training:start_training_job")
-    stop_train_adapter = _adapter("phoenix.otc_training:stop_training_job")
+    signal_adapter = _adapter("phoenix3.pocket_option_runtime:start_signal_loop")
+    stop_signal_adapter = _adapter("phoenix3.pocket_option_runtime:stop_signal_loop")
+    train_adapter = _adapter("phoenix3.pocket_option_runtime:start_training_job")
+    stop_train_adapter = _adapter("phoenix3.pocket_option_runtime:stop_training_job")
     feed_ready = feed["status"] == "CONNECTED"
     return {
         "feed": feed,
@@ -308,7 +308,7 @@ def start_signals(_: None = Depends(require_control_token)):
     feed = _feed_status()
     if feed["status"] != "CONNECTED":
         raise HTTPException(status_code=503, detail="Signals not started: Pocket Option EUR/USD OTC feed is not verified. No fallback data source will be used.")
-    start = _adapter("phoenix.pocket_option_runtime:start_signal_loop")
+    start = _adapter("phoenix3.pocket_option_runtime:start_signal_loop")
     if start is None:
         raise HTTPException(status_code=503, detail="Signals not started: the validated Pocket Option signal runtime is not installed.")
     if _telegram_status()["status"] != "CONNECTED":
@@ -324,7 +324,7 @@ def start_signals(_: None = Depends(require_control_token)):
 
 @app.post("/api/signals/stop")
 def stop_signals(_: None = Depends(require_control_token)):
-    stop = _adapter("phoenix.pocket_option_runtime:stop_signal_loop")
+    stop = _adapter("phoenix3.pocket_option_runtime:stop_signal_loop")
     if stop is None:
         raise HTTPException(status_code=503, detail="Signal stop adapter is not installed.")
     try:
@@ -341,7 +341,7 @@ def start_training(_: None = Depends(require_control_token)):
     feed = _feed_status()
     if feed["status"] != "CONNECTED":
         raise HTTPException(status_code=503, detail="Training not started: verified Pocket Option OTC data is unavailable.")
-    start = _adapter("phoenix.otc_training:start_training_job")
+    start = _adapter("phoenix3.pocket_option_runtime:start_training_job")
     if start is None:
         raise HTTPException(status_code=503, detail="Training not started: the OTC-only candidate training and evaluation pipeline is not installed. Existing non-OTC training will not be used.")
     try:
@@ -355,7 +355,7 @@ def start_training(_: None = Depends(require_control_token)):
 
 @app.post("/api/training/stop")
 def stop_training(_: None = Depends(require_control_token)):
-    stop = _adapter("phoenix.otc_training:stop_training_job")
+    stop = _adapter("phoenix3.pocket_option_runtime:stop_training_job")
     if stop is None:
         raise HTTPException(status_code=503, detail="Training stop adapter is not installed.")
     try:
@@ -377,16 +377,16 @@ def predictions(_: None = Depends(require_control_token)):
         rows = con.execute("SELECT * FROM predictions ORDER BY created_at DESC LIMIT 100").fetchall()
     return {"items": [dict(row) for row in rows]}
 
-def record_prediction_id_update(prediction_id: int, outcome: str, exit_price: float, detail: str = ""):
+def record_prediction_id_update(prediction_id: int, outcome: str, exit_price: float, detail: str = "", entry_price: float | None = None):
     if outcome not in {"PASS", "FAIL", "DRAW"}:
         raise ValueError("Outcome must be PASS, FAIL or DRAW.")
     with _db() as con:
-        con.execute("UPDATE predictions SET outcome=?, exit_price=?, result_detail=? WHERE id=? AND outcome='PENDING'",
-                    (outcome, float(exit_price), detail, int(prediction_id)))
+        con.execute("UPDATE predictions SET outcome=?, entry_price=COALESCE(?,entry_price), exit_price=?, result_detail=? WHERE id=? AND outcome='PENDING'",
+                    (outcome, float(entry_price) if entry_price is not None else None, float(exit_price), detail, int(prediction_id)))
 
 @app.post("/api/predictions/resolve")
 def resolve_predictions(_: None = Depends(require_control_token)):
-    resolver = _adapter("phoenix.pocket_option_runtime:resolve_expired_predictions")
+    resolver = _adapter("phoenix3.pocket_option_runtime:resolve_expired_predictions")
     if resolver is None:
         raise HTTPException(status_code=503, detail="Outcome checker is not installed; predictions remain pending rather than being guessed.")
     try:
@@ -397,7 +397,7 @@ def resolve_predictions(_: None = Depends(require_control_token)):
 
 @app.post("/api/learning/analyze")
 def analyze_day(_: None = Depends(require_control_token)):
-    learner = _adapter("phoenix.otc_training:analyze_daily_results")
+    learner = _adapter("phoenix3.pocket_option_runtime:analyze_daily_results")
     if learner is None:
         raise HTTPException(status_code=503, detail="Daily learning engine is not installed. No automatic parameter changes will be made.")
     with _db() as con:
