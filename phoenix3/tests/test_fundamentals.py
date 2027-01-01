@@ -61,3 +61,22 @@ def test_rejects_unknown_pair_and_unsorted_decision_times():
         build_fundamental_features(pd.to_datetime([
             "2025-01-02T00:00:00Z", "2025-01-01T00:00:00Z"
         ]), "EURUSD")
+
+
+
+def test_surprise_lookback_excludes_stale_history_and_flags_missing_data():
+    decisions = pd.to_datetime(["2025-01-10T13:00:00Z"])
+    rows = [
+        {"timestamp": f"2023-01-{d:02d}T12:00:00Z", "currency": "EUR",
+         "indicator": "PMI", "actual": float(d), "consensus": 0.0}
+        for d in range(1, 10)
+    ]
+    rows.append({"timestamp": "2025-01-10T12:00:00Z", "currency": "EUR",
+                 "indicator": "PMI", "actual": 1000.0, "consensus": 0.0})
+    result = build_fundamental_features(
+        decisions, "EURUSD", releases=pd.DataFrame(rows),
+        surprise_lookback_days=365,
+    )
+    assert result.iloc[0]["macro_base_latest_surprise_z"] == 0.0
+    assert result.iloc[0]["macro_base_release_data_available"] == 1.0
+    assert result.iloc[0]["macro_quote_release_data_available"] == 0.0
