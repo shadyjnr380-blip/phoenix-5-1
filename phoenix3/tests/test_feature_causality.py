@@ -71,3 +71,30 @@ def test_m1_microstructure_features_are_invariant_to_future_minute_changes():
         baseline.iloc[:split + 1], altered.iloc[:split + 1],
         check_exact=False, rtol=1e-11, atol=1e-12,
     )
+
+
+def test_temporal_context_features_are_exact_prior_completed_rows():
+    m15, m1 = _market_frames()
+    features = make_features(m15, m1)
+    for lag in (1, 2, 4, 8):
+        for name in (
+            "ret1", "ret4", "ret8", "realized_vol", "ema_gap_8_21",
+            "rsi", "adx_14", "m1_ret_5", "m1_efficiency_15",
+            "regime_trend_efficiency_20",
+        ):
+            column = f"{name}_lag{lag}"
+            expected = features[name].shift(lag)
+            pd.testing.assert_series_equal(
+                features[column], expected, check_names=False,
+                check_exact=False, rtol=1e-12, atol=1e-12,
+            )
+
+
+def test_temporal_window_mlp_is_registered_as_a_tournament_candidate():
+    from phoenix3.engine import _models
+    from sklearn.neural_network import MLPClassifier
+
+    model = _models()["temporal_window_mlp"]
+    assert isinstance(model[-1], MLPClassifier)
+    assert model[-1].shuffle is False
+    assert model[-1].early_stopping is False
