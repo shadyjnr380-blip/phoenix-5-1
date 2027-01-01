@@ -25,5 +25,5 @@ The GitHub connector available to this workspace can create branches and review/
 ## Deployment boundaries
 
 - Railway development gateway: follows `phoenix-3-0-pro`.
-- Railway production service: remains on its existing branch until the isolated OTC feed, model worker and Telegram delivery have passed end-to-end tests and a production cutover is explicitly approved.
+- Railway Telegram delivery service: now follows `phoenix-3-0-pro` and runs only the delivery client, connected to the isolated development gateway with a scoped read-only key. The old Biquote/iTick collector process is no longer started. Signal delivery remains gated until the OTC feed and champion model are verified.
 - Vercel is not part of the verified PHOENIX deployment path in this repository; the verified hosting path is Railway. No Vercel deployment was changed.
