@@ -572,7 +572,6 @@ def _flex_policy(selection_probs, min_confidence=0.40, target_side_coverage=0.35
         thresholds[side] = round(max(float(min_confidence), threshold), 4)
     policy = {
         "enabled": True,
-        "market_regime_cutoffs": market_regime_cutoffs,
         "thresholds": thresholds,
         "min_directional_margin": float(min_directional_margin),
         "target_side_coverage": float(target_side_coverage),
@@ -1007,6 +1006,7 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
             "locked_test_used_for_selection": False
         },
         "specialist_tournament": specialist_tournament,
+        "market_regime_cutoffs": market_regime_cutoffs,
         "thresholds": thresholds,
         "qualified_side_validation": qualified_side_validation,
         "flex_policy": flex_policy,
