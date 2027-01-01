@@ -54,7 +54,10 @@ def audit_point_in_time_releases(releases: pd.DataFrame) -> dict:
     if consensus.isna().any():
         raise ValueError("consensus must be numeric for PIT consensus rows")
     before_release = x["consensus_snapshot_at_utc"] < x["scheduled_at_utc"]
-    available = x["retrieved_at_utc"] <= x["decision_at_utc"]
+    # retrieved_at_utc records when this archive was ingested by us. It may
+    # be years after the historical decision and must not be used as the
+    # market-availability timestamp. The provider snapshot timestamp is PIT.
+    available = x["consensus_snapshot_at_utc"] <= x["decision_at_utc"]
     not_future = x["consensus_snapshot_at_utc"] <= x["decision_at_utc"]
     # Consensus and actual are separate point-in-time facts. A later actual
     # value in a historical provider row must not invalidate a valid pre-release
@@ -81,8 +84,8 @@ def audit_point_in_time_releases(releases: pd.DataFrame) -> dict:
         "actual_valid_mask": actual_valid.to_numpy(dtype=bool).tolist(),
         "rules": {
             "consensus_snapshot_before_scheduled_release": True,
-            "provider_retrieval_no_later_than_decision": True,
-            "snapshot_no_later_than_decision": True,
+            "provider_snapshot_available_no_later_than_decision": True,
+            "archive_retrieval_timestamp_is_provenance_only": True,
             "actual_visible_only_after_release_and_historical_first_seen": True,
             "retrieved_at_is_ingestion_provenance_not_historical_availability": True,
         },
