@@ -155,7 +155,8 @@ def test_scheduled_signal_requires_validated_win_rate_at_least_60(tmp_path):
     assert bot.format_signal([base], scheduled=True) == ""
     assert bot.format_signal([{**base, "validated_win_rate_pct": 59.9}], scheduled=True) == ""
     assert "VALIDATED WIN RATE: 60.0%" in bot.format_signal(
-        [{**base, "validated_win_rate_pct": 60.0}], scheduled=True
+        [{**base, "validated_win_rate_pct": 60.0}], scheduled=True,
+        now=close_time + timedelta(seconds=1)
     )
 
 
