@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 700">
+<defs>
+ <linearGradient id="bg" x2="0" y2="1"><stop stop-color="#071321"/><stop offset=".58" stop-color="#0b1b2b"/><stop offset="1" stop-color="#03070d"/></linearGradient>
+ <linearGradient id="bull" x2="1" y2="1"><stop stop-color="#e5f5e9"/><stop offset=".48" stop-color="#557d75"/><stop offset="1" stop-color="#152e2a"/></linearGradient>
+ <linearGradient id="bear" x2="1" y2="1"><stop stop-color="#dce7e1"/><stop offset=".5" stop-color="#75877f"/><stop offset="1" stop-color="#23352d"/></linearGradient>
+ <linearGradient id="metal" x2="0" y2="1"><stop stop-color="#fff"/><stop offset=".45" stop-color="#9fb5c8"/><stop offset="1" stop-color="#34495e"/></linearGradient>
+ <filter id="glow"><feGaussianBlur stdDeviation="10" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+</defs>
+<rect width="1200" height="700" fill="url(#bg)"/>
+<g opacity=".18" stroke="#7eb5d5"><path d="M0 120H1200M0 220H1200M0 320H1200M0 420H1200M0 520H1200M0 620H1200"/><path d="M100 0V700M200 0V700M300 0V700M400 0V700M500 0V700M600 0V700M700 0V700M800 0V700M900 0V700M1000 0V700M1100 0V700"/></g>
+<g opacity=".55" filter="url(#glow)"><path d="M80 500L150 430 210 470 270 330 330 380 390 250 450 290" fill="none" stroke="#34d399" stroke-width="5"/><path d="M750 430L820 360 880 400 940 270 1000 310 1060 170 1120 210" fill="none" stroke="#ef6670" stroke-width="5"/></g>
+<g opacity=".9"><g fill="#25c78b"><rect x="110" y="400" width="20" height="90"/><rect x="185" y="350" width="20" height="110"/><rect x="260" y="300" width="20" height="105"/><rect x="335" y="260" width="20" height="90"/></g><g fill="#f05c69"><rect x="840" y="350" width="20" height="115"/><rect x="915" y="290" width="20" height="100"/><rect x="990" y="230" width="20" height="115"/><rect x="1065" y="160" width="20" height="100"/></g></g>
+<circle cx="600" cy="315" r="205" fill="#0b1724" stroke="#90a8bd" stroke-width="2" opacity=".8"/><circle cx="600" cy="315" r="190" fill="none" stroke="#8aa4bb" stroke-dasharray="3 12" opacity=".5"/>
+<!-- Bull silhouette -->
+<g transform="translate(115 155) scale(1.15)" fill="url(#bull)" stroke="#d6f4e4" stroke-width="3" stroke-linejoin="round">
+<path d="M55 220Q15 180 34 125Q51 88 100 89Q124 45 174 56Q208 24 251 63L284 42Q306 67 285 95Q325 120 303 161L278 195 300 235 276 255 254 226 218 250 209 305 183 305 178 245 133 242 113 305 86 305 91 230 67 238Z"/>
+<path d="M75 100Q20 58 0 15Q50 40 104 79M170 57Q154 5 190 0Q193 42 211 61" fill="none" stroke="#dfffee" stroke-width="12" stroke-linecap="round"/>
+<path d="M278 117Q320 92 337 52Q340 106 306 146" fill="none" stroke="#dfffee" stroke-width="10" stroke-linecap="round"/>
+<path d="M269 145l25 8-20 12" fill="#071321"/><circle cx="253" cy="111" r="7" fill="#caffdc" stroke="none"/>
+</g>
+<!-- Bear silhouette -->
+<g transform="translate(710 170) scale(1.1)" fill="url(#bear)" stroke="#e5f3eb" stroke-width="3" stroke-linejoin="round">
+<path d="M40 120Q28 83 62 64Q88 44 120 64Q155 32 192 65Q229 46 254 78Q286 91 284 132L311 174 294 217 273 235 264 302 237 302 224 243 179 250 166 304 138 304 137 246 92 236 72 303 44 303 52 225Q17 204 40 120Z"/>
+<circle cx="92" cy="70" r="25"/><circle cx="238" cy="76" r="24"/><path d="M52 141Q22 123 7 151Q24 184 65 180L94 160Z"/><path d="M80 160Q118 198 162 165L189 157Q208 190 173 209Q124 237 82 197Z" fill="#130e12"/><circle cx="105" cy="128" r="7" fill="#fff" stroke="none"/><circle cx="237" cy="128" r="7" fill="#fff" stroke="none"/>
+</g>
+<path d="M600 105V535" stroke="url(#metal)" stroke-width="2" opacity=".35"/>
+<text x="600" y="610" text-anchor="middle" fill="url(#metal)" font-family="Arial,sans-serif" font-size="50" font-weight="800" letter-spacing="8">ENGINE 3.0 PRO</text>
+<text x="600" y="665" text-anchor="middle" fill="#d4a94d" font-family="Arial,sans-serif" font-size="28" letter-spacing="12">FOREX MARKET INTELLIGENCE</text>
+</svg>
