@@ -59,4 +59,4 @@ The product is not complete until all of the following pass in isolated developm
 
 ## Explicit current blockers
 
-The Pocket Option bridge currently exposes a phone-local API at `127.0.0.1:8765`; a secure outbound cloud relay has not yet been completed. The development gateway currently lacks the actual canonical inference worker and verified OTC feed adapter. The Telegram bot on the research branch still contains its own iTick model path. These are known blockers, not completed integrations. Do not mark any of these green until their end-to-end tests pass.
+The secure cloud relay, persistent OTC runtime, M1/M15 candle assembler, daily review, scheduled settlement, OTC-only candidate training gate and Telegram journal client are now implemented on the canonical branch. They are not yet end-to-end verified because the updated bridge APK has not been installed against a real authenticated Pocket Option DEMO session, no OTC-only champion model has been trained/promoted, and the production Telegram service has not been migrated. Keep these blockers red until the feed, worker, journal settlement and Telegram delivery all pass together in isolated development.
