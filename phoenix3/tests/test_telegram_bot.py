@@ -170,6 +170,18 @@ def test_scheduled_signal_sends_direction_even_when_qualified_gate_is_wait(tmp_p
     assert "HISTORICAL DIRECTIONAL ACCURACY: 53.0%" in message
 
 
+def test_scheduled_signal_is_suppressed_after_entry_has_started(tmp_path):
+    bot = make_bot(tmp_path)
+    close_time = datetime(2026, 12, 31, 21, 15, tzinfo=timezone.utc)
+    entry_time = close_time + timedelta(minutes=1)
+    message = bot.format_signal([{
+        "pair": "EURUSD", "close_time": close_time,
+        "directional_forecast": "SELL", "qualified_signal": "WAIT",
+        "forecast_confidence": 0.553, "consensus_agreement_pct": 100,
+    }], scheduled=True, now=entry_time + timedelta(minutes=2, seconds=45))
+    assert message == ""
+
+
 def test_best_prediction_selects_strongest_directional_forecast(tmp_path):
     bot = make_bot(tmp_path)
     close_time = datetime.now(timezone.utc).replace(second=0, microsecond=0)
