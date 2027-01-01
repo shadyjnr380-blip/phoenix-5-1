@@ -15,8 +15,8 @@ from sklearn.preprocessing import StandardScaler
 
 RELEASE_AUDIT_COLUMNS = {
     "currency", "indicator", "scheduled_at_utc", "released_at_utc",
-    "consensus", "actual", "consensus_snapshot_at_utc", "retrieved_at_utc",
-    "decision_at_utc", "provider", "raw_record_hash",
+    "consensus", "actual", "consensus_snapshot_at_utc", "actual_available_at_utc",
+    "retrieved_at_utc", "decision_at_utc", "provider", "raw_record_hash",
 }
 
 
@@ -34,8 +34,8 @@ def audit_point_in_time_releases(releases: pd.DataFrame) -> dict:
         raise ValueError(f"release audit missing columns: {sorted(missing)}")
     x = releases.copy()
     for col in ("scheduled_at_utc", "released_at_utc",
-                "consensus_snapshot_at_utc", "retrieved_at_utc",
-                "decision_at_utc"):
+                "consensus_snapshot_at_utc", "actual_available_at_utc",
+                "retrieved_at_utc", "decision_at_utc"):
         x[col] = pd.to_datetime(x[col], utc=True, errors="coerce")
     if x[list(("scheduled_at_utc", "consensus_snapshot_at_utc",
                "retrieved_at_utc", "decision_at_utc"))].isna().any().any():
@@ -63,7 +63,8 @@ def audit_point_in_time_releases(releases: pd.DataFrame) -> dict:
         x["actual"].isna() |
         (x["released_at_utc"].notna() &
          (x["released_at_utc"] <= x["decision_at_utc"]) &
-         (x["retrieved_at_utc"] <= x["decision_at_utc"]))
+         (x["actual_available_at_utc"] >= x["released_at_utc"]) &
+         (x["actual_available_at_utc"] <= x["decision_at_utc"]))
     )
     valid = before_release & available & not_future
     actual_valid = valid & actual_visible & x["actual"].notna()
@@ -82,7 +83,8 @@ def audit_point_in_time_releases(releases: pd.DataFrame) -> dict:
             "consensus_snapshot_before_scheduled_release": True,
             "provider_retrieval_no_later_than_decision": True,
             "snapshot_no_later_than_decision": True,
-            "actual_visible_only_after_release_and_retrieval": True,
+            "actual_visible_only_after_release_and_historical_first_seen": True,
+            "retrieved_at_is_ingestion_provenance_not_historical_availability": True,
         },
     }
 
