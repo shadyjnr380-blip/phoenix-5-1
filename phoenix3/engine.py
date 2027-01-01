@@ -1604,7 +1604,7 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
             "promotion_status": "NOT_PROMOTED_RESEARCH_ONLY",
         }
     report = {
-        "version": "4.1.0",
+        "version": "4.2.0",
         "pair": pair,
         "feed_type": feed_type,
         "execution": "signal after completed M15 close; entry at M1 open exactly 60 seconds later; settle at M1 close exactly 15 minutes after entry",
@@ -1914,6 +1914,8 @@ def predict_latest(pair: str, candles: pd.DataFrame, model_dir="models_phoenix3"
             "locked_test_validation_passes": validation_passes,
             "passed": side_passes[side],
         }
+    confidence_calibration = side_calibrations[directional_forecast]
+    directional_confidence = side_analysis[directional_forecast]["calibrated_hit_rate_estimate_pct"] / 100.0
     decision, side_conflict = _resolve_side_candidates(
         side_passes["BUY"], side_passes["SELL"]
     )
