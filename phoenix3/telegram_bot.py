@@ -185,7 +185,8 @@ class PhoenixTelegramBot:
                 probabilities=probabilities, signal=class_signal,
                 model_version=prediction["model_version"],
                 features={"directional_forecast": prediction.get("directional_forecast"),
-                          "qualified_signal": prediction.get("qualified_signal")},
+                          "qualified_signal": prediction.get("qualified_signal"),
+                          "ensemble_member_probabilities": prediction.get("ensemble_member_probabilities", {})},
             )
             log.debug("Learning ledger recorded forecast_id=%s pair=%s", forecast_id, prediction["pair"])
 
