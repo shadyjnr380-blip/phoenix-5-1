@@ -6,6 +6,7 @@ from phoenix3.engine import (
     _directional_score,
     _fit_directional_confidence_calibrator,
     _validated_side_metrics,
+    _decision_wait_reasons,
 )
 
 
@@ -58,3 +59,30 @@ def test_validation_no_longer_has_an_arbitrary_60_percent_floor():
     )
     assert result["validated"] is True
     assert result["validated_win_rate_pct"] == 58.0
+
+
+def test_wait_reason_diagnostics_separate_consensus_from_confidence_gates():
+    reasons = _decision_wait_reasons(
+        "BUY", 0.616,
+        {"enabled": True},
+        {"threshold": 0.70},
+        {"validated": True},
+        {"healthy": True},
+    )
+    assert reasons == ["CALIBRATED_CONFIDENCE_BELOW_THRESHOLD"]
+
+
+def test_wait_reason_diagnostics_report_each_failed_gate():
+    reasons = _decision_wait_reasons(
+        "SELL", 0.616,
+        {"enabled": False},
+        None,
+        {"validated": False},
+        {"healthy": False},
+    )
+    assert reasons == [
+        "DIRECTIONAL_CONFIDENCE_NOT_CALIBRATED",
+        "NO_QUALIFIED_CONFIDENCE_THRESHOLD",
+        "LOCKED_TEST_DIRECTION_NOT_VALIDATED",
+        "MARKET_DATA_INTEGRITY_FAILED",
+    ]
