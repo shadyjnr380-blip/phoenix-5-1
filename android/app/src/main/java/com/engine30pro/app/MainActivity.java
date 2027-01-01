@@ -7,7 +7,6 @@ import android.webkit.WebView;
 import android.webkit.WebResourceRequest;
 import android.webkit.JsPromptResult;
 import android.webkit.WebChromeClient;
-import android.webkit.WebChromeClient;
 import android.graphics.Color;
 import android.text.InputType;
 import android.widget.EditText;
