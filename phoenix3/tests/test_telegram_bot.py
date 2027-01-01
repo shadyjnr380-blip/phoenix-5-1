@@ -272,3 +272,43 @@ def test_forecast_delivery_time_and_entry_delay_are_audited(tmp_path):
         ).fetchone()
     assert row[0] == accepted_at.isoformat()
     assert row[1] == 7.5
+
+
+def test_verified_outcomes_trigger_and_persist_adaptive_weight_proposal(tmp_path):
+    start = datetime(2027, 1, 1, 0, 0, tzinfo=timezone.utc)
+    count = 100
+    outcomes = [1] * 70 + [-1] * 30
+    predictions = []
+    index = pd.date_range(start + timedelta(minutes=1),
+                          start + timedelta(minutes=15*count), freq="min")
+    frame = pd.DataFrame(
+        {"open": [1.1000] * len(index), "close": [1.1000] * len(index)},
+        index=index,
+    )
+    for i, outcome in enumerate(outcomes):
+        candle = start + timedelta(minutes=15*i)
+        entry = candle + timedelta(minutes=1)
+        expiry_bar = entry + timedelta(minutes=14)
+        frame.loc[expiry_bar, "close"] = 1.1010 if outcome == 1 else 1.0990
+        predictions.append({
+            "pair": "EURUSD", "close_time": candle, "model_version": "v-test",
+            "p_sell": 0.2, "p_wait": 0.1, "p_buy": 0.7,
+            "directional_forecast": "BUY", "qualified_signal": "WAIT",
+            "ensemble_member_probabilities": {
+                "good": [0.05, 0.05, 0.90],
+                "bad": [0.90, 0.05, 0.05],
+            },
+        })
+    bot = make_bot(tmp_path, frame)
+    bot.record_learning_forecasts(predictions)
+    assert bot.settle_learning_forecasts() == count
+    with bot.learning.connect() as db:
+        row = db.execute(
+            "SELECT sample_size,proposal_json,status FROM adaptive_weight_proposals"
+        ).fetchone()
+    assert row is not None
+    assert row[0] == count
+    assert row[2] == "PROPOSED_NOT_APPLIED"
+    proposal = __import__("json").loads(row[1])
+    assert proposal["adapted"] is True
+    assert proposal["weights"]["good"] > proposal["weights"]["bad"]
