@@ -72,6 +72,7 @@ _state: dict[str, Any] = {
     "signals": {"status": "STOPPED", "detail": "No signal worker started."},
     "training": {"status": "IDLE", "detail": "No OTC training job started.", "candidate": "Not available"},
     "activity": "Control API started; live services have not yet been verified.",
+    "telegram_delivery_verified": False,
 }
 
 def _utc() -> str:
@@ -109,6 +110,10 @@ def _feed_status() -> dict[str, str]:
 def _telegram_status() -> dict[str, str]:
     if not os.getenv("TELEGRAM_BOT_TOKEN") or not os.getenv("TELEGRAM_CHAT_ID"):
         return {"status": "NOT CONFIGURED"}
+    with _lock:
+        delivery_verified = bool(_state.get("telegram_delivery_verified"))
+    if not delivery_verified:
+        return {"status": "NOT DELIVERY-VERIFIED"}
     check = _adapter("phoenix.telegram_alerts:connection_status")
     if check is None:
         return {"status": "CONFIGURED, NOT VERIFIED"}
@@ -271,6 +276,7 @@ def verify_telegram(_: None = Depends(require_control_token)):
     try:
         result = verifier()
         with _lock:
+            _state["telegram_delivery_verified"] = True
             _state["activity"] = f"Telegram delivery verified at {_utc()}."
         return result
     except Exception as exc:
