@@ -9,6 +9,7 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.text.InputType;
 import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
 import android.util.Base64;
 import android.os.Bundle;
 import android.os.Build;
@@ -104,20 +105,16 @@ public class MainActivity extends Activity {
         root.addView(apiInfo);
 
         LinearLayout actions = new LinearLayout(this);
-        Button reload = new Button(this);
-        reload.setText("Reload Pocket Option");
+        Button reload = actionButton("Reload Pocket Option", Color.rgb(31, 67, 108));
         reload.setOnClickListener(v -> web.loadUrl(HOME));
         actions.addView(reload, new LinearLayout.LayoutParams(0, -2, 1));
-        Button refresh = new Button(this);
-        refresh.setText("Refresh status");
+        Button refresh = actionButton("Refresh status", Color.rgb(31, 67, 108));
         refresh.setOnClickListener(v -> refreshStatus());
         actions.addView(refresh, new LinearLayout.LayoutParams(0, -2, 1));
-        Button connectCloud = new Button(this);
-        connectCloud.setText("Connect cloud");
+        Button connectCloud = actionButton("Connect cloud", Color.rgb(12, 105, 88));
         connectCloud.setOnClickListener(v -> promptCloudKey());
         actions.addView(connectCloud, new LinearLayout.LayoutParams(0, -2, 1));
-        Button stopCloud = new Button(this);
-        stopCloud.setText("Stop relay");
+        Button stopCloud = actionButton("Stop relay", Color.rgb(105, 48, 61));
         stopCloud.setOnClickListener(v -> stopRelay());
         actions.addView(stopCloud, new LinearLayout.LayoutParams(0, -2, 1));
         root.addView(actions);
@@ -327,6 +324,24 @@ public class MainActivity extends Activity {
         } catch (Exception e) {
             runOnUiThread(() -> cloudStatus.setText("Cloud relay retrying · " + e.getClass().getSimpleName()));
         }
+    }
+
+    private Button actionButton(String label, int fill) {
+        Button button = new Button(this);
+        button.setText(label);
+        button.setAllCaps(false);
+        button.setTextColor(Color.WHITE);
+        button.setTextSize(11);
+        button.setTypeface(null, 1);
+        button.setPadding(5, 10, 5, 10);
+        button.setMinHeight(48);
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(fill);
+        shape.setCornerRadius(16f);
+        shape.setStroke(1, Color.rgb(66, 91, 122));
+        button.setBackground(shape);
+        button.setElevation(3f);
+        return button;
     }
 
     private void refreshStatus() {
