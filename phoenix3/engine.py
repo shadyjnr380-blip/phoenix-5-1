@@ -913,6 +913,11 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
     macro_supplied = any(x is not None for x in (macro_releases, macro_policy_rates, macro_calendar))
     macro_metadata = {"enabled": bool(macro_supplied), "strict_pit": bool(macro_strict_pit),
                       "provider_data_supplied": bool(macro_supplied),
+                      "input_components": {
+                          "releases": macro_releases is not None,
+                          "policy_rates": macro_policy_rates is not None,
+                          "calendar": macro_calendar is not None,
+                      },
                       "training_status": "NOT_ENABLED" if not macro_supplied else "RESEARCH_TRAINING"}
     if macro_supplied:
         from .fundamentals import build_fundamental_features
@@ -1422,6 +1427,16 @@ def predict_latest(pair: str, candles: pd.DataFrame, model_dir="models_phoenix3"
     if macro_columns:
         if not any(v is not None for v in (macro_releases, macro_policy_rates, macro_calendar)):
             raise ValueError("This model requires point-in-time macro archives; inference is blocked without them")
+        required_components = report.get("fundamental_intelligence", {}).get("input_components", {})
+        supplied_components = {
+            "releases": macro_releases is not None,
+            "policy_rates": macro_policy_rates is not None,
+            "calendar": macro_calendar is not None,
+        }
+        missing_components = [k for k, required in required_components.items()
+                              if required and not supplied_components.get(k, False)]
+        if missing_components:
+            raise ValueError(f"Macro model archive components missing at inference: {missing_components}")
         from .fundamentals import build_fundamental_features
         macro = build_fundamental_features(
             f.index, pair, macro_releases, macro_policy_rates, macro_calendar,
