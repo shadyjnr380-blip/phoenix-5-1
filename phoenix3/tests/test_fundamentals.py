@@ -113,15 +113,15 @@ def test_strict_pit_requires_pre_release_consensus_and_retrieval_provenance():
         "consensus_snapshot_at_utc": "2025-02-01T09:00:00Z",
         "retrieved_at_utc": "2027-01-01T00:00:00Z",
         "currency": "USD", "indicator": "CPI", "actual": 3.1, "consensus": 3.0,
-        "point_in_time": True,
+        "point_in_time": True, "provider": "fixture", "raw_record_hash": "release-hash",
     }])
     rates = pd.DataFrame([{
         "timestamp": "2025-01-01T00:00:00Z", "available_at_utc": "2025-01-01T00:01:00Z",
-        "currency": "USD", "policy_rate": 4.5,
+        "currency": "USD", "policy_rate": 4.5, "provider": "fixture", "raw_record_hash": "rate-hash",
     }])
     events = pd.DataFrame([{
         "timestamp": "2025-02-02T10:00:00Z", "observed_at_utc": "2025-01-30T10:00:00Z",
-        "currency": "USD", "importance": 3,
+        "currency": "USD", "importance": 3, "provider": "fixture", "raw_record_hash": "event-hash",
     }])
     result = build_fundamental_features(
         decisions, "EURUSD", releases, rates, events, strict_pit=True
