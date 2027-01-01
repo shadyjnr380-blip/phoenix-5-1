@@ -63,7 +63,7 @@ def test_format_signal_uses_shared_prediction_contract(tmp_path):
         "prediction_id": 42, "pair": "EURUSD_otc", "close_time": close_time,
         "directional_forecast": "BUY", "forecast_confidence": 0.72,
         "entry_price": 1.05,
-    }])
+    }], now=close_time)
     assert "PHOENIX 3.0 PRO" in message
     assert "PAIR: EUR/USD OTC" in message
     assert "DIRECTION: BUY" in message
@@ -110,7 +110,7 @@ def test_start_registers_chat_and_reports_canonical_mode(tmp_path):
     client = FakeTelegramClient()
     asyncio.run(bot.handle_update(client, {"message": {"chat": {"id": 123}, "text": "/start"}}))
     assert bot.state("owner_chat_id") == "123"
-    assert any("canonical prediction service only" in m for m in client.messages)
+    assert any("delivery client is active" in m for m in client.messages)
     assert any("canonical status" in m.lower() or "not configured" in m.lower() for m in client.messages)
 
 
