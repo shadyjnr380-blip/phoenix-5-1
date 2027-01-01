@@ -66,7 +66,7 @@ public class MainActivity extends Activity {
         root.setBackgroundColor(Color.rgb(10, 18, 34));
 
         TextView title = new TextView(this);
-        title.setText("PHOENIX POCKET BRIDGE");
+        title.setText("PHOENIX 3.0 PRO • POCKET BRIDGE");
         title.setTextColor(Color.WHITE);
         title.setTextSize(18);
         title.setTypeface(null, 1);
@@ -377,7 +377,7 @@ public class MainActivity extends Activity {
         synchronized JSONObject health() {
             JSONObject j = new JSONObject();
             try {
-                j.put("ok", true).put("app", "PHOENIX POCKET BRIDGE")
+                j.put("ok", true).put("app", "PHOENIX 3.0 PRO • POCKET BRIDGE")
                  .put("hookSupported", hookSupported).put("hookInstalled", hookInstalled)
                  .put("websocketSeen", websocketSeen).put("websocketConnected", websocketConnected)
                  .put("websocketHost", host).put("authenticated", authenticated)
@@ -433,7 +433,7 @@ public class MainActivity extends Activity {
                     long after = 0; int at = path.indexOf("after=");
                     if (at >= 0) try { after = Long.parseLong(path.substring(at + 6).split("&")[0]); } catch (Exception ignored) {}
                     body = new JSONObject().put("events", store.events(after)).put("health", store.health());
-                } else body = new JSONObject().put("name", "PHOENIX POCKET BRIDGE")
+                } else body = new JSONObject().put("name", "PHOENIX 3.0 PRO • POCKET BRIDGE")
                     .put("endpoints", new JSONArray().put("/health").put("/latest").put("/events?after=0"));
                 byte[] bytes = body.toString().getBytes(StandardCharsets.UTF_8);
                 String headers = "HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\n"
