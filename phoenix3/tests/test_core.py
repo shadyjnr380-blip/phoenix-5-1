@@ -699,6 +699,41 @@ def test_predict_latest_always_returns_directional_forecast_with_specialist_vote
     assert result["qualified_signal"] == "WAIT"
 
 
+def test_forced_direction_backtest_matches_live_ensemble_majority_rule():
+    from phoenix3.engine import _ensemble_vote_directions
+
+    # Weighted ensemble slightly favours BUY, but 2 of 3 active members vote SELL.
+    ensemble = np.array([[0.40, 0.05, 0.55], [0.45, 0.10, 0.45]])
+    members = {
+        "a": np.array([[0.70, 0.10, 0.20], [0.30, 0.10, 0.60]]),
+        "b": np.array([[0.65, 0.10, 0.25], [0.40, 0.10, 0.50]]),
+        "c": np.array([[0.10, 0.10, 0.80], [0.20, 0.10, 0.70]]),
+    }
+    # First row: SELL majority despite ensemble probability leaning BUY.
+    # Second row: BUY majority despite an exact ensemble pBUY/pSELL tie.
+    assert _ensemble_vote_directions(members, ensemble).tolist() == [-1, 1]
+
+
+def test_forced_direction_vote_tie_uses_weighted_ensemble_probability():
+    from phoenix3.engine import _ensemble_vote_directions
+
+    members = {
+        "a": np.array([[0.60, 0.10, 0.30]]),
+        "b": np.array([[0.20, 0.10, 0.70]]),
+    }
+    ensemble = np.array([[0.30, 0.10, 0.60]])
+    assert _ensemble_vote_directions(members, ensemble).tolist() == [1]
+
+
+def test_forced_direction_rejects_misaligned_member_probabilities():
+    from phoenix3.engine import _ensemble_vote_directions
+    with pytest.raises(ValueError, match="aligned"):
+        _ensemble_vote_directions(
+            {"a": np.array([[0.1, 0.1, 0.8], [0.2, 0.2, 0.6]])},
+            np.array([[0.2, 0.2, 0.6]])
+        )
+
+
 def test_opportunity_cadence_measures_one_signal_per_two_m15_bars():
     from phoenix3.engine import _opportunity_cadence
     result = _opportunity_cadence(np.array([1, 0, 0, -1, 0, 0]), window_bars=2)
