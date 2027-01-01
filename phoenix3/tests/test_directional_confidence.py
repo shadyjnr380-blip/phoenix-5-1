@@ -47,9 +47,9 @@ def test_locked_test_reliability_diagnostics_report_observed_accuracy_by_bin():
     assert result["bins"][0]["observed_directional_accuracy_pct"] == 60.0
 
 
-def test_validation_no_longer_has_an_arbitrary_60_percent_floor():
-    # 58% observed accuracy is above the 80%-payout break-even rate and,
-    # with this sample size, the Wilson lower bound clears 50%.
+def test_validation_rejects_sub_60_percent_even_when_payout_expectancy_is_positive():
+    # A positive payout-adjusted expectancy alone is not enough to qualify a
+    # side: the explicit minimum observed hit-rate floor remains 60%.
     returns = np.r_[np.ones(174), -np.ones(126)]
     labels = np.sign(returns).astype(int)
     probabilities = np.tile([0.1, 0.1, 0.8], (len(returns), 1))
@@ -57,7 +57,8 @@ def test_validation_no_longer_has_an_arbitrary_60_percent_floor():
     result = _validated_side_metrics(
         returns, labels, probabilities, decisions, side_code=1, payout=0.80
     )
-    assert result["validated"] is True
+    assert result["observed_win_rate_pct"] == 58.0
+    assert result["validated"] is False
     assert result["validated_win_rate_pct"] == 58.0
 
 
