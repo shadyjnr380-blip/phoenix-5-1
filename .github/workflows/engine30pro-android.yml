@@ -2,7 +2,7 @@ name: ENGINE 3.0 PRO Android APK
 
 on:
   push:
-    branches: [phoenix-unified-research]
+    branches: [phoenix-3-0-pro]
     paths:
       - 'android/**'
       - 'web/**'
