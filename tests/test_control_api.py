@@ -12,6 +12,7 @@ def test_control_api_exposes_dashboard_and_control_routes():
     assert "/api/predictions" in paths
     assert "/api/predictions/resolve" in paths
     assert "/api/learning/analyze" in paths
+    assert "/api/telegram/verify" in paths
 
 
 def test_control_api_does_not_assume_pocket_feed_is_connected(monkeypatch):
@@ -48,3 +49,22 @@ def test_prediction_journal_rejects_other_symbols():
             expiry_at="2027-01-01T10:15:00+00:00",
             entry_price=1.0653,
         )
+
+
+def test_otc_training_uses_separate_candidate_and_wilson_gate():
+    from phoenix.otc_training import _wilson_lower
+    assert _wilson_lower(24, 30) > 0.5
+    assert _wilson_lower(15, 30) < 0.5
+
+
+def test_otc_candidate_export_requires_exact_pocket_option_provenance(monkeypatch):
+    import pytest
+    import phoenix.otc_training as training
+    class Runtime:
+        @staticmethod
+        def load_verified_otc_candles():
+            return {"symbol": "EURUSD", "source": "Dukascopy", "verified": True, "timeframes": {}}
+    import sys
+    monkeypatch.setitem(sys.modules, "phoenix.pocket_option_runtime", Runtime)
+    with pytest.raises(RuntimeError, match="exact EURUSD_otc"):
+        training._verified_frames()
