@@ -992,10 +992,10 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
         )
         for i in te
     ]
-    regime_metrics = {}
+    market_regime_diagnostics = {}
     for regime_name in sorted(set(test_regimes)):
         mask = np.asarray([value == regime_name for value in test_regimes], dtype=bool)
-        regime_metrics[regime_name] = {
+        market_regime_diagnostics[regime_name] = {
             "rows": int(mask.sum()),
             "forced_direction": _metrics(returns[te][mask], y[te][mask],
                 test_probs[mask], forced_direction_codes[mask], payout),
@@ -1064,7 +1064,7 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
         "test_start": str(data.index[te[0]]),
         "test_end": str(data.index[te[-1]]),
         "test_used_for_training_or_selection": False,
-        "regime_metrics": regime_metrics,
+        "market_regime_diagnostics": market_regime_diagnostics,
         "time_of_day_metrics": time_of_day_metrics,
         "test": _metrics(returns[te], y[te], test_probs, decision, payout),
         "forced_direction_test": _metrics(returns[te], y[te], test_probs, forced_direction_codes, payout),
