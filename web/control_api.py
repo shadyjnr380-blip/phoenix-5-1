@@ -370,6 +370,8 @@ def status(_: None = Depends(require_read_access)):
             signals = signal_status()
         except Exception:
             pass
+    model_status_adapter = _adapter("phoenix3.pocket_option_runtime:model_status")
+    model = model_status_adapter() if model_status_adapter else {"status": "UNAVAILABLE", "detail": "OTC model runtime is unavailable."}
     training_status = _adapter("phoenix3.pocket_option_runtime:training_status")
     if training_status:
         try:
@@ -385,11 +387,12 @@ def status(_: None = Depends(require_read_access)):
         "feed": feed,
         "signals": signals,
         "training": training,
+        "model": model,
         "telegram": _telegram_status(),
         "activity": activity,
-        "notice": "Fail-closed safety: no signal can start without a healthy Pocket Option OTC cloud feed. Training must use OTC-only data and validate a candidate separately.",
+        "notice": "Fail-closed safety: signals require a fresh authenticated Pocket Option OTC feed, a promoted OTC-only champion, and a live Telegram heartbeat. No alternate feed or broker execution is permitted.",
         "controls": {
-            "start_signals": bool(feed_ready and signal_adapter and _telegram_status()["status"] == "CONNECTED" and signals["status"] != "RUNNING"),
+            "start_signals": bool(feed_ready and signal_adapter and model["status"] == "READY" and _telegram_status()["status"] == "CONNECTED" and signals["status"] != "RUNNING"),
             "stop_signals": bool(stop_signal_adapter and signals["status"] == "RUNNING"),
             "start_training": bool(feed_ready and train_adapter and training["status"] not in ("RUNNING", "QUEUED", "TRAINING", "COLLECTING OTC DATA", "PAUSED")),
             "stop_training": bool(stop_train_adapter and training["status"] in ("RUNNING", "QUEUED", "TRAINING", "COLLECTING OTC DATA", "PAUSED", "RETRYING")),
