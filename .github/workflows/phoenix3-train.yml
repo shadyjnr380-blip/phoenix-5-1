@@ -149,9 +149,16 @@ jobs:
               for key in required_metrics:
                   if key not in test:
                       raise SystemExit(f"{pair}: missing locked-test metric {key}")
-              for key in ("accuracy_pct_excluding_ties", "expectancy_per_stake", "break_even_win_rate_pct"):
+              for key in ("break_even_win_rate_pct",):
                   if not math.isfinite(float(test[key])):
                       raise SystemExit(f"{pair}: non-finite locked-test metric {key}")
+              if int(test["signals"]) == 0:
+                  if test.get("accuracy_pct_excluding_ties") is not None or test.get("expectancy_per_stake") is not None:
+                      raise SystemExit(f"{pair}: zero-signal accuracy/expectancy must be null, not a fabricated zero")
+              else:
+                  for key in ("accuracy_pct_excluding_ties", "expectancy_per_stake"):
+                      if test.get(key) is None or not math.isfinite(float(test[key])):
+                          raise SystemExit(f"{pair}: non-finite locked-test metric {key}")
               hashes = report.get("artifact_sha256")
               if not isinstance(hashes, dict) or not hashes:
                   raise SystemExit(f"{pair}: no model integrity hashes")

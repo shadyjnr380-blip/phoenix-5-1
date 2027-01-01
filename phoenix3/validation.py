@@ -56,13 +56,13 @@ def classification_report(y, pred, probs, payout: float):
     valid = pred != 0
     wins = int((pred[valid] == y[valid]).sum())
     n = int(valid.sum())
-    accuracy = wins / n if n else 0.0
-    ev = float(np.mean(np.where(pred[valid] == y[valid], payout, -1.0))) if n else 0.0
+    accuracy = wins / n if n else None
+    ev = float(np.mean(np.where(pred[valid] == y[valid], payout, -1.0))) if n else None
     return {
         "signals": n,
         "coverage_pct": 100 * n / len(y) if len(y) else 0.0,
-        "accuracy_pct": 100 * accuracy,
-        "accuracy_wilson_95_pct": [100 * x for x in wilson(wins, n)],
+        "accuracy_pct": 100 * accuracy if accuracy is not None else None,
+        "accuracy_wilson_95_pct": [100 * x for x in wilson(wins, n)] if n else [None, None],
         "payout_adjusted_expectancy_per_stake": ev,
         "brier_score": float(np.mean((probs - np.eye(3)[y + 1]) ** 2)) if len(y) else None,
     }

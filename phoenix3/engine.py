@@ -515,10 +515,12 @@ def _metrics(actual_returns, y, p, chosen, payout):
         "wins": wins,
         "losses": losses,
         "ties": ties,
-        "accuracy_pct_excluding_ties": 100 * wins / decided if decided else 0.0,
-        "accuracy_wilson_95_pct_excluding_ties": [100 * x for x in wilson(wins, decided)],
+        # Accuracy and expectancy are undefined when the policy emits no trades.
+        # Returning 0% would falsely imply observed losses rather than zero coverage.
+        "accuracy_pct_excluding_ties": 100 * wins / decided if decided else None,
+        "accuracy_wilson_95_pct_excluding_ties": [100 * x for x in wilson(wins, decided)] if decided else [None, None],
         "net_profit_stakes": float(profits.sum()),
-        "expectancy_per_stake": float(profits.mean()) if n else 0.0,
+        "expectancy_per_stake": float(profits.mean()) if n else None,
         "break_even_win_rate_pct": float(100.0 / (1.0 + payout)),
         "longest_losing_streak": int(longest),
         "brier_score": float(np.mean((probabilities - np.eye(3)[truth]) ** 2)),

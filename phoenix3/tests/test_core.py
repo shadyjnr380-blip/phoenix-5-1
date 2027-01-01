@@ -134,6 +134,31 @@ def test_wilson_interval():
     lo, hi = wilson(80, 100)
     assert lo < .8 < hi
 
+def test_zero_qualified_signals_report_undefined_trade_metrics_not_zero_accuracy():
+    returns = np.array([.01, -.01, .02])
+    labels = np.array([1, -1, 1])
+    probs = np.tile([.1, .1, .8], (3, 1))
+    decisions = np.zeros(3, dtype=int)
+    metrics = _metrics(returns, labels, probs, decisions, payout=.80)
+    assert metrics["signals"] == 0
+    assert metrics["coverage_pct"] == 0
+    assert metrics["accuracy_pct_excluding_ties"] is None
+    assert metrics["accuracy_wilson_95_pct_excluding_ties"] == [None, None]
+    assert metrics["expectancy_per_stake"] is None
+    assert metrics["net_profit_stakes"] == 0.0
+
+
+def test_validation_classification_report_zero_signals_is_undefined():
+    from phoenix3.validation import classification_report
+    report = classification_report(
+        np.array([1, -1]), np.array([0, 0]),
+        np.array([[.1, .1, .8], [.8, .1, .1]]), payout=.80
+    )
+    assert report["signals"] == 0
+    assert report["accuracy_pct"] is None
+    assert report["accuracy_wilson_95_pct"] == [None, None]
+    assert report["payout_adjusted_expectancy_per_stake"] is None
+
 
 
 def test_m15_aggregation_does_not_fabricate_missing_volume():
