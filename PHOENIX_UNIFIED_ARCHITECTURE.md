@@ -80,3 +80,10 @@ The app, Telegram bot and every signal must call the same unified inference serv
 ## Completion criteria
 
 The system is not complete because the dashboard renders or CI passes. Completion requires real verified Pocket Option OTC data, independently trained OTC candidates, locked unseen-data evidence, successful signal and training button tests, prediction settlement, daily review, Telegram delivery audit, persistent storage, and an isolated deployment health check. Report measured results with sample counts and uncertainty; never promise a target accuracy.
+
+
+## Full-stack unification and button preservation
+
+The unification applies to the entire application, not only the prediction engine or Telegram bot. The mobile app frontend, backend/API, signal scheduler/worker, OTC feed adapter, training jobs, prediction journal, outcome settlement, daily review and Telegram bot must all be parts of the same PHOENIX system and share the same backend services, database contracts and canonical prediction records. Do not leave the dashboard attached to a separate PHOENIX 5.1 backend or create a parallel API/runtime.
+
+Preserve the existing dashboard buttons as normal, straightforward controls. Do not replace them with unusual widgets, animated controls, a different interaction pattern or decorative-only buttons. Keep their familiar labels, placement and expected behavior wherever possible; connect each to the unified backend and show truthful running/stopped/error status. A button must perform its real backend action and must not report success when the worker or job did not start/stop. Only change button appearance or behavior when a specific functional fix requires it.
