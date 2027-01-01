@@ -412,19 +412,31 @@ def analyze_day(_: None = Depends(require_control_token)):
         raise HTTPException(status_code=500, detail=f"Daily analysis failed: {exc}")
 
 
+@app.post("/api/telegram/heartbeat")
+async def telegram_heartbeat(request: Request, _: None = Depends(require_control_token)):
+    try:
+        payload = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Telegram heartbeat must be valid JSON.")
+    username = str(payload.get("bot_username", "")).strip().lstrip("@")
+    if not username or len(username) > 64:
+        raise HTTPException(status_code=422, detail="Telegram bot username is invalid.")
+    with _db() as con:
+        con.execute("""INSERT INTO telegram_heartbeat(id,bot_username,last_seen_at)
+            VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET
+            bot_username=excluded.bot_username,last_seen_at=excluded.last_seen_at""",
+            (username, _utc()))
+    return {"ok": True, "telegram": _telegram_status()}
+
 @app.post("/api/telegram/verify")
 def verify_telegram(_: None = Depends(require_control_token)):
-    verifier = _adapter("phoenix.telegram_alerts:verify_delivery")
-    if verifier is None:
-        raise HTTPException(status_code=503, detail="Telegram delivery adapter is not installed.")
-    try:
-        result = verifier()
-        with _lock:
-            _state["telegram_delivery_verified"] = True
-            _state["activity"] = f"Telegram delivery verified at {_utc()}."
-        return result
-    except Exception as exc:
-        raise HTTPException(status_code=503, detail=f"Telegram delivery verification failed: {exc}")
+    status = _telegram_status()
+    if status["status"] != "CONNECTED":
+        raise HTTPException(status_code=503, detail=status["detail"])
+    with _lock:
+        _state["telegram_delivery_verified"] = True
+        _state["activity"] = f"Telegram heartbeat verified at {_utc()}."
+    return {"ok": True, "telegram": status}
 
 @app.get("/manifest.webmanifest")
 def manifest():
