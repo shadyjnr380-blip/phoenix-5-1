@@ -205,12 +205,12 @@ def build_fundamental_features(decision_times, pair, releases=None,
         subset = rel[rel["currency"] == currency] if len(rel) else rel
         available = subset["actual_available_at"].astype("int64").to_numpy() if len(subset) else np.array([], dtype=np.int64)
         ts_ns = times.asi8
-        overall_30, overall_90, revision_90, age, count_30, count_90, coverage, dispersion = [], [], [], [], [], [], [], []
+        overall_30, overall_90, latest_z, revision_90, age, count_30, count_90, coverage, dispersion = [], [], [], [], [], [], [], [], []
         for t_ns, t in zip(ts_ns, times):
             end = int(np.searchsorted(available, t_ns, side="right"))
             visible = subset.iloc[:end]
             if visible.empty:
-                overall_30.append(0.0); overall_90.append(0.0); revision_90.append(0.0); age.append(999999.0)
+                overall_30.append(0.0); overall_90.append(0.0); latest_z.append(0.0); revision_90.append(0.0); age.append(999999.0)
                 count_30.append(0.0); count_90.append(0.0); coverage.append(0.0); dispersion.append(0.0)
             else:
                 recent30 = visible[visible["actual_available_at"] >= t - pd.Timedelta(days=30)]
@@ -219,6 +219,8 @@ def build_fundamental_features(decision_times, pair, releases=None,
                 z90 = recent90["surprise_z"].dropna()
                 overall_30.append(float(z30.mean()) if len(z30) else 0.0)
                 overall_90.append(float(z90.mean()) if len(z90) else 0.0)
+                last_z = visible.iloc[-1]["surprise_z"]
+                latest_z.append(float(last_z) if pd.notna(last_z) else 0.0)
                 revision_values = recent90["revision_z"].dropna()
                 revision_90.append(float(revision_values.mean()) if len(revision_values) else 0.0)
                 age.append(max(0.0, (t - visible.iloc[-1]["actual_available_at"]).total_seconds()/60))
@@ -246,6 +248,7 @@ def build_fundamental_features(decision_times, pair, releases=None,
                     )
                 for metric, value in zip(("surprise_mean_30d", "surprise_mean_90d", "releases_90d", "minutes_since_release", "revision_mean_90d"), values):
                     out.loc[t, f"{col}_{metric}"] = value
+        out[f"macro_{suffix}_latest_surprise_z"] = latest_z
         out[f"macro_{suffix}_surprise_mean_30d"] = overall_30
         out[f"macro_{suffix}_surprise_mean_90d"] = overall_90
         out[f"macro_{suffix}_revision_mean_90d"] = revision_90
