@@ -31,7 +31,7 @@ def test_algovex_releases_keep_only_point_in_time_first_prints_and_hash_raw_rows
     assert frame.iloc[0]["actual_available_at_utc"] == "2025-01-10T13:30:20+00:00"
     assert frame.iloc[0]["consensus_snapshot_at_utc"] == "2025-01-10T13:20:00+00:00"
     assert frame.iloc[0]["previous"] == 0.15
-    assert frame.iloc[0]["point_in_time"] is True
+    assert bool(frame.iloc[0]["point_in_time"]) is True
     assert len(frame.iloc[0]["raw_record_hash"]) == 64
     assert rejected["not_point_in_time"] == 1
 
