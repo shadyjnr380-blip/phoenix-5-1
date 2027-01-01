@@ -206,6 +206,12 @@ def build_fundamental_features(decision_times, pair, releases=None,
         available = subset["actual_available_at"].astype("int64").to_numpy() if len(subset) else np.array([], dtype=np.int64)
         ts_ns = times.asi8
         overall_30, overall_90, latest_z, revision_90, age, count_30, count_90, coverage, dispersion = [], [], [], [], [], [], [], [], []
+        category_values = {
+            category: {metric: [] for metric in (
+                "surprise_mean_30d", "surprise_mean_90d", "releases_90d",
+                "minutes_since_release", "revision_mean_90d"
+            )} for category in CATEGORIES
+        }
         for t_ns, t in zip(ts_ns, times):
             end = int(np.searchsorted(available, t_ns, side="right"))
             visible = subset.iloc[:end]
@@ -247,7 +253,10 @@ def build_fundamental_features(decision_times, pair, releases=None,
                         float(revision_values.mean()) if len(revision_values) else 0.0,
                     )
                 for metric, value in zip(("surprise_mean_30d", "surprise_mean_90d", "releases_90d", "minutes_since_release", "revision_mean_90d"), values):
-                    out.loc[t, f"{col}_{metric}"] = value
+                    category_values[category][metric].append(value)
+        for category, metrics in category_values.items():
+            for metric, values in metrics.items():
+                out[f"macro_{suffix}_{category}_{metric}"] = values
         out[f"macro_{suffix}_latest_surprise_z"] = latest_z
         out[f"macro_{suffix}_surprise_mean_30d"] = overall_30
         out[f"macro_{suffix}_surprise_mean_90d"] = overall_90
