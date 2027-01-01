@@ -78,6 +78,21 @@ def test_scheduled_signal_is_suppressed_after_entry_window(tmp_path):
     }], scheduled=True) == ""
 
 
+
+def test_manual_last_marks_expired_forecast_as_unusable(tmp_path):
+    bot = make_bot(tmp_path)
+    close_time = datetime.now(timezone.utc) - timedelta(minutes=4)
+    result = bot.format_signal([{
+        "pair": "GBPUSD", "close_time": close_time,
+        "directional_forecast": "SELL", "qualified_signal": "WAIT",
+        "forecast_confidence": 0.611, "consensus_agreement_pct": 100,
+    }])
+    assert "LAST FORECAST (EXPIRED)" in result
+    assert "Original entry:" in result and "MISSED" in result
+    assert "No current entry is available" in result
+    assert "Entry is scheduled" not in result
+
+
 def test_forecast_settles_from_entry_open_to_expiry_bar_close(tmp_path):
     close_time = datetime.now(timezone.utc).replace(second=0, microsecond=0) - timedelta(minutes=20)
     entry_time = close_time + timedelta(minutes=1)
