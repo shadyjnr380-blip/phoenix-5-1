@@ -615,6 +615,30 @@ def _ensemble_vote_directions(member_probabilities, ensemble_probabilities):
     return np.where(votes > 0, 1, np.where(votes < 0, -1, fallback))
 
 
+def _regime_ensemble_vote_directions(member_probabilities, regimes, weights_by_regime, ensemble_probabilities):
+    """Apply the live majority-vote rule using the active experts in each regime."""
+    ensemble = np.asarray(ensemble_probabilities, dtype=float)
+    regime_values = np.asarray(regimes)
+    if ensemble.ndim != 2 or ensemble.shape[1] != 3 or regime_values.shape != (len(ensemble),):
+        raise ValueError("Regime vote inputs must be aligned N x 3 probabilities and N regimes")
+    if not isinstance(member_probabilities, dict) or not member_probabilities:
+        raise ValueError("Regime vote requires model probability matrices")
+    names = list(member_probabilities)
+    arrays = {name: np.asarray(value, dtype=float) for name, value in member_probabilities.items()}
+    if any(value.shape != ensemble.shape or not np.isfinite(value).all() for value in arrays.values()):
+        raise ValueError("Regime vote member probabilities must be finite and aligned")
+    output = np.empty(len(ensemble), dtype=int)
+    for i, regime in enumerate(regime_values):
+        mapping = weights_by_regime.get(str(regime), weights_by_regime["__GLOBAL__"])
+        active = [name for name in names if float(mapping.get(name, 0.0)) > 0]
+        if not active:
+            raise ValueError("Every regime must retain at least one active model")
+        votes = sum(1 if arrays[name][i, 2] >= arrays[name][i, 0] else -1 for name in active)
+        output[i] = 1 if votes > 0 else (-1 if votes < 0 else
+            (1 if ensemble[i, 2] >= ensemble[i, 0] else -1))
+    return output
+
+
 def _flex_decision(probabilities, policy):
     """Return a permissive FLEX direction without changing QUALIFIED decisions."""
     p = np.asarray(probabilities, dtype=float)
@@ -1033,11 +1057,12 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
     # with weighted ensemble probability as the tie-breaker.
     # This guarantees forecast coverage, not accuracy or profitability.
     test_member_probabilities = {
-        name: calibrated_model(name, te)
-        for name, weight in zip(names, weights) if weight > 0
+        name: calibrated_model(name, te) for name in names
     }
-    forced_direction_codes = _ensemble_vote_directions(
-        test_member_probabilities, test_probs
+    test_regimes_for_votes = regime_for_rows(te)
+    forced_direction_codes = _regime_ensemble_vote_directions(
+        test_member_probabilities, test_regimes_for_votes,
+        regime_weights_by_regime, test_probs
     )
     decision = np.zeros(len(te), dtype=int)
     sell_threshold = thresholds["SELL"]["threshold"] if thresholds["SELL"] else 2.0
@@ -1173,7 +1198,10 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
             "BUY": _directional_side_accuracy(returns[te], forced_direction_codes, 1),
         },
         "forced_direction_policy": "Active ensemble-member majority vote; exact vote ties use weighted ensemble p_buy versus p_sell; confidence is separate.",
-        "forced_direction_active_members": sorted(test_member_probabilities),
+        "forced_direction_active_members_by_regime": {
+            str(regime): sorted(name for name, weight in mapping.items() if float(weight) > 0)
+            for regime, mapping in regime_weights_by_regime.items()
+        },
         "payout_sensitivity": payout_sensitivity(returns[te], decision),
         "frequency_matched_random_baseline": frequency_matched_random(returns[te], decision, payout),
         "forced_direction_random_baseline": frequency_matched_random(
