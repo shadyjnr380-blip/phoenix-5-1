@@ -10,6 +10,7 @@ import os
 import sqlite3
 import hmac
 import hashlib
+import logging
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
@@ -51,7 +52,7 @@ def _init_db():
                 symbol TEXT NOT NULL,
                 direction TEXT NOT NULL,
                 expiry_at TEXT NOT NULL,
-                entry_price REAL NOT NULL,
+                entry_price REAL,
                 confidence REAL,
                 source TEXT NOT NULL,
                 outcome TEXT NOT NULL DEFAULT 'PENDING',
@@ -59,7 +60,24 @@ def _init_db():
                 result_detail TEXT
             )
         """)
+        prediction_columns = {row["name"]: row for row in con.execute("PRAGMA table_info(predictions)").fetchall()}
+        if prediction_columns.get("entry_price") and int(prediction_columns["entry_price"]["notnull"]) == 1:
+            con.execute("ALTER TABLE predictions RENAME TO predictions_legacy")
+            con.execute("""
+                CREATE TABLE predictions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT NOT NULL,
+                    symbol TEXT NOT NULL, direction TEXT NOT NULL, expiry_at TEXT NOT NULL,
+                    entry_price REAL, confidence REAL, source TEXT NOT NULL,
+                    outcome TEXT NOT NULL DEFAULT 'PENDING', exit_price REAL, result_detail TEXT
+                )
+            """)
+            con.execute("""INSERT INTO predictions
+                (id,created_at,symbol,direction,expiry_at,entry_price,confidence,source,outcome,exit_price,result_detail)
+                SELECT id,created_at,symbol,direction,expiry_at,entry_price,confidence,source,outcome,exit_price,result_detail
+                FROM predictions_legacy""")
+            con.execute("DROP TABLE predictions_legacy")
         con.execute("CREATE INDEX IF NOT EXISTS idx_predictions_created ON predictions(created_at)")
+        con.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_predictions_symbol_candle_source ON predictions(symbol,created_at,source)")
         con.execute("""
             CREATE TABLE IF NOT EXISTS otc_ticks (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -81,7 +99,15 @@ def _init_db():
                 websocket_host TEXT NOT NULL,
                 last_seen_at TEXT NOT NULL
             )
+        """
+        con.execute("""
+            CREATE TABLE IF NOT EXISTS telegram_heartbeat (
+                id INTEGER PRIMARY KEY CHECK(id=1),
+                bot_username TEXT NOT NULL,
+                last_seen_at TEXT NOT NULL
+            )
         """)
+)
 _init_db()
 
 @app.middleware("http")
