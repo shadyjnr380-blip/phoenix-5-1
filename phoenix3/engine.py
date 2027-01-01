@@ -943,6 +943,23 @@ def _validated_side_metrics(returns, y, probabilities, decisions, side_code, pay
             "wilson_95_pct_excluding_ties": [float(x) for x in metrics["accuracy_wilson_95_pct_excluding_ties"]],
             "expectancy_per_stake": float(metrics["expectancy_per_stake"])}
 
+
+def _decision_wait_reasons(direction, confidence, calibration, threshold_spec,
+                           side_validation, data_health):
+    """Explain every gate that can keep a directional forecast at WAIT."""
+    reasons = []
+    if not calibration.get("enabled", False):
+        reasons.append("DIRECTIONAL_CONFIDENCE_NOT_CALIBRATED")
+    if not threshold_spec:
+        reasons.append("NO_QUALIFIED_CONFIDENCE_THRESHOLD")
+    elif float(confidence) < float(threshold_spec["threshold"]):
+        reasons.append("CALIBRATED_CONFIDENCE_BELOW_THRESHOLD")
+    if not side_validation.get("validated", False):
+        reasons.append("LOCKED_TEST_DIRECTION_NOT_VALIDATED")
+    if not data_health.get("healthy", False):
+        reasons.append("MARKET_DATA_INTEGRITY_FAILED")
+    return reasons
+
 def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neutral_move=0.0,
              output_dir="models_phoenix3", feed_type="UNSPECIFIED",
              execution_m1: pd.DataFrame | None = None,
@@ -1629,8 +1646,22 @@ def predict_latest(pair: str, candles: pd.DataFrame, model_dir="models_phoenix3"
         decision = "WAIT"
         side_validation = {}
         validated_win_rate = None
+    wait_reasons = _decision_wait_reasons(
+        directional_forecast, directional_confidence, confidence_calibration,
+        spec, report.get("qualified_side_validation", {}).get(directional_forecast, {}),
+        data_health,
+    ) if decision == "WAIT" else []
     explanation = prediction_explanation(p, calibrated_members, regime=regime, data_health=data_health)
     return {
+        "wait_reasons": wait_reasons,
+        "decision_gate_diagnostics": {
+            "directional_forecast": directional_forecast,
+            "calibrated_directional_confidence_pct": round(directional_confidence * 100, 2),
+            "required_confidence_pct": round(float(spec["threshold"]) * 100, 2) if spec else None,
+            "ensemble_consensus_pct": round(consensus_pct, 2),
+            "locked_test_side_validated": bool(report.get("qualified_side_validation", {}).get(directional_forecast, {}).get("validated", False)),
+            "market_data_healthy": bool(data_health.get("healthy", False)),
+        },
         "pair": pair, "signal": decision,
         "qualified_signal": decision, "flex_signal": flex_decision,
         "validated_win_rate_pct": validated_win_rate,
