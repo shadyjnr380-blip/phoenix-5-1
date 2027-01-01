@@ -1352,7 +1352,7 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
     # side thresholds on a later, purged slice. Reusing the same outcomes for
     # both steps would make the calibrated hit rates and thresholds optimistic.
     confidence_fit_rows, threshold_selection_rows = _split_purged_policy_rows(
-        policy_rows, horizon=2, min_rows=100
+        policy_rows, horizon=2, min_rows=10
     )
     confidence_fit_probs = calibrated_ensemble(confidence_fit_rows)
     confidence_fit_members = {
