@@ -103,3 +103,62 @@ def test_high_impact_event_features_track_pre_and_post_event_windows():
     assert result.iloc[2]["macro_quote_high_impact_event_within_60m_after"] == 0.0
     # The low-importance EUR event must not trigger a high-impact warning.
     assert result.iloc[0]["macro_base_high_impact_event_within_60m_after"] == 0.0
+
+
+def test_strict_pit_requires_pre_release_consensus_and_retrieval_provenance():
+    decisions = pd.to_datetime(["2025-02-01T12:00:00Z"])
+    releases = pd.DataFrame([{
+        "timestamp": "2025-02-01T10:00:00Z", "released_at_utc": "2025-02-01T10:00:00Z",
+        "consensus_snapshot_at_utc": "2025-02-01T09:00:00Z",
+        "retrieved_at_utc": "2025-02-01T10:01:00Z",
+        "currency": "USD", "indicator": "CPI", "actual": 3.1, "consensus": 3.0,
+    }])
+    rates = pd.DataFrame([{
+        "timestamp": "2025-01-01T00:00:00Z", "available_at_utc": "2025-01-01T00:01:00Z",
+        "currency": "USD", "policy_rate": 4.5,
+    }])
+    events = pd.DataFrame([{
+        "timestamp": "2025-02-02T10:00:00Z", "observed_at_utc": "2025-01-30T10:00:00Z",
+        "currency": "USD", "importance": 3,
+    }])
+    result = build_fundamental_features(
+        decisions, "EURUSD", releases, rates, events, strict_pit=True
+    )
+    assert result.iloc[0]["macro_pit_provenance_complete"] == 1.0
+    assert result.iloc[0]["macro_quote_inflation_releases_90d"] == 1.0
+    assert result.iloc[0]["macro_quote_minutes_to_high_impact_event"] == 1320.0
+
+    late_consensus = releases.copy()
+    late_consensus["consensus_snapshot_at_utc"] = "2025-02-01T10:01:00Z"
+    with pytest.raises(ValueError, match="strict PIT"):
+        build_fundamental_features(
+            decisions, "EURUSD", late_consensus, rates, events, strict_pit=True
+        )
+
+
+def test_macro_category_and_relative_surprise_features_are_causal():
+    decisions = pd.to_datetime([
+        "2025-01-01T12:00:00Z", "2025-01-02T12:00:00Z",
+        "2025-01-03T12:00:00Z",
+    ])
+    rows = []
+    for day in range(1, 10):
+        rows.append({
+            "timestamp": f"2024-12-{day:02d}T12:00:00Z",
+            "currency": "EUR", "indicator": "CPI inflation",
+            "actual": float(day), "consensus": 0.0,
+        })
+    rows.append({
+        "timestamp": "2025-01-02T13:00:00Z",
+        "currency": "EUR", "indicator": "CPI inflation",
+        "actual": 1000.0, "consensus": 0.0,
+    })
+    result = build_fundamental_features(
+        decisions, "EURUSD", releases=pd.DataFrame(rows)
+    )
+    assert result.iloc[1]["macro_base_inflation_releases_90d"] == 9.0
+    assert result.iloc[1]["macro_base_inflation_surprise_mean_30d"] > 0.0
+    assert result.iloc[1]["macro_relative_inflation_surprise_30d"] == result.iloc[1]["macro_base_inflation_surprise_mean_30d"]
+    # The Jan 2 13:00 release is not visible at the Jan 2 12:00 decision.
+    assert result.iloc[1]["macro_base_inflation_releases_90d"] == 9.0
+    assert result.iloc[2]["macro_base_inflation_releases_90d"] == 10.0
