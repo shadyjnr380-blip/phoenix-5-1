@@ -101,8 +101,13 @@ def _prepare_releases(releases, strict_pit):
         (rel["consensus_snapshot_at_utc"] < rel["released_at_utc"])
         & (rel["actual_available_at"] >= rel["released_at_utc"])
     )
-    if strict_pit and "actual_available_at_utc" not in rel:
-        raise ValueError("strict PIT releases require actual_available_at_utc (historical first-seen time)")
+    if strict_pit:
+        provenance = {"actual_available_at_utc", "retrieved_at_utc", "provider", "raw_record_hash"}
+        missing_provenance = provenance - set(rel.columns)
+        if missing_provenance:
+            raise ValueError(f"strict PIT releases missing provenance fields: {sorted(missing_provenance)}")
+        if rel[["provider", "raw_record_hash"]].isna().any().any() or rel["raw_record_hash"].astype(str).str.len().eq(0).any():
+            raise ValueError("strict PIT release provider/hash provenance is incomplete")
     if strict_pit and not rel["pit_valid"].all():
         bad = int((~rel["pit_valid"]).sum())
         raise ValueError(f"strict PIT release archive rejected: {bad} rows lack valid pre-release consensus/actual availability provenance")
@@ -158,8 +163,13 @@ def _prepare_rates(policy_rates, strict_pit):
     rates["available_at"] = _optional_utc(
         rates, "available_at_utc", rates["timestamp"], "policy_rates"
     )
-    if strict_pit and "available_at_utc" not in rates:
-        raise ValueError("strict PIT policy rates require available_at_utc")
+    if strict_pit:
+        required = {"available_at_utc", "provider", "raw_record_hash"}
+        missing = required - set(rates.columns)
+        if missing:
+            raise ValueError(f"strict PIT policy rates missing provenance fields: {sorted(missing)}")
+        if rates[["provider", "raw_record_hash"]].isna().any().any():
+            raise ValueError("strict PIT policy-rate provenance is incomplete")
     return rates.sort_values("available_at", kind="stable")
 
 
@@ -176,8 +186,13 @@ def _prepare_events(calendar, strict_pit):
     events["known_at"] = _optional_utc(
         events, "observed_at_utc", events["timestamp"] - pd.Timedelta(days=7), "calendar"
     )
-    if strict_pit and "observed_at_utc" not in events:
-        raise ValueError("strict PIT calendar requires observed_at_utc snapshots")
+    if strict_pit:
+        required = {"observed_at_utc", "provider", "raw_record_hash"}
+        missing = required - set(events.columns)
+        if missing:
+            raise ValueError(f"strict PIT calendar missing provenance fields: {sorted(missing)}")
+        if events[["provider", "raw_record_hash"]].isna().any().any():
+            raise ValueError("strict PIT calendar provenance is incomplete")
     if (events["known_at"] > events["timestamp"]).any():
         raise ValueError("calendar snapshot was observed after its scheduled event")
     return events.sort_values("timestamp", kind="stable")
