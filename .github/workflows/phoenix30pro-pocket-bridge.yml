@@ -30,13 +30,21 @@ jobs:
           cmdline-tools-version: latest
           packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
           accept-android-sdk-licenses: true
-      - name: Build debug bridge APK
-        run: gradle --no-daemon -p pocket-bridge-android :app:assembleDebug
-      - name: Verify APK package exists
-        run: test -s pocket-bridge-android/app/build/outputs/apk/debug/app-debug.apk
+      - name: Build bridge and control APKs
+        run: gradle --no-daemon -p pocket-bridge-android :app:assembleDebug :control-app:assembleDebug
+      - name: Verify both APK packages exist
+        run: |
+          test -s pocket-bridge-android/app/build/outputs/apk/debug/app-debug.apk
+          test -s pocket-bridge-android/control-app/build/outputs/apk/debug/control-app-debug.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: phoenix-3-0-pro-pocket-bridge-debug-apk
+          name: phoenix-3-0-pro-pocket-bridge-apk
           path: pocket-bridge-android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: phoenix-3-0-pro-control-apk
+          path: pocket-bridge-android/control-app/build/outputs/apk/debug/control-app-debug.apk
           if-no-files-found: error
           retention-days: 14
