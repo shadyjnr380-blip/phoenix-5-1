@@ -257,8 +257,37 @@ class PhoenixTelegramBot:
         except Exception as exc:
             return f"PHOENIX 3.0 PRO • CANONICAL API UNAVAILABLE\n{type(exc).__name__}; no fallback feed is used."
 
+    def results_text(self):
+        """Summarize settled outcomes from the canonical EUR/USD OTC journal."""
+        if not self.canonical_api or not self.canonical_token:
+            return "PHOENIX 3.0 PRO • RESULTS UNAVAILABLE\\nCanonical API connection is not configured."
+        try:
+            response = httpx.get(
+                f"{self.canonical_api}/api/predictions",
+                headers={"X-Phoenix-Telegram-Key": self.canonical_token},
+                timeout=8.0,
+            )
+            response.raise_for_status()
+            items = response.json().get("items", [])
+            rows = [
+                row for row in items
+                if row.get("symbol") == "EURUSD_otc"
+                and row.get("source") == "Pocket Option EUR/USD OTC"
+            ]
+            counts = {name: sum(str(row.get("outcome", "PENDING")).upper() == name for row in rows)
+                      for name in ("PASS", "FAIL", "DRAW", "PENDING")}
+            settled = counts["PASS"] + counts["FAIL"] + counts["DRAW"]
+            return (
+                "PHOENIX 3.0 PRO • PAPER RESULTS\\n"
+                f"Settled: {settled} | PASS: {counts['PASS']} | FAIL: {counts['FAIL']} | DRAW: {counts['DRAW']}\\n"
+                f"Pending: {counts['PENDING']}\\n"
+                "Source: canonical Pocket Option EUR/USD OTC journal. Demo/paper only."
+            )
+        except Exception as exc:
+            return f"PHOENIX 3.0 PRO • RESULTS UNAVAILABLE\\n{type(exc).__name__}; canonical journal could not be read."
+
     def status_text(self):
-        return self.availability_status_text() + "\n" + self.results_text().splitlines()[0]
+        return self.availability_status_text()
 
     async def handle_update(self, client, update):
         message = update.get("message") or update.get("edited_message") or {}
