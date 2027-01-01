@@ -336,9 +336,9 @@ public class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
-        stopRelay();
-        if (api != null) api.stop();
-        if (web != null) web.destroy();
+        // The foreground bridge service owns the user's requested background lifetime.
+        // Do not stop the relay merely because Android destroys the Activity window.
+        // Explicit "Stop relay" remains the user's control to stop the service and worker.
         super.onDestroy();
     }
 
