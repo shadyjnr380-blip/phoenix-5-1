@@ -18,6 +18,7 @@ import android.content.Context;
 
 public class MainActivity extends Activity {
     private static final String PREFS = "engine30pro";
+    private static final String DEFAULT_DASHBOARD_URL = "https://engine30pro-secure-gateway-development.up.railway.app/";
     private WebView web;
     private LinearLayout setup;
     private EditText address;
@@ -25,7 +26,11 @@ public class MainActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         String saved = getSharedPreferences(PREFS, MODE_PRIVATE).getString("dashboard_url", "");
-        if (saved.isEmpty()) showSetup(); else showDashboard(saved);
+        if (saved.isEmpty()) {
+            saved = DEFAULT_DASHBOARD_URL;
+            getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString("dashboard_url", saved).apply();
+        }
+        showDashboard(saved);
     }
 
     private void showSetup() {
