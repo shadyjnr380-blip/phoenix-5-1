@@ -1705,6 +1705,15 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
         "payout_net": payout,
         "payout_assumption": "Research assumption only; not a verified live Pocket Option quote.",
         "break_even_probability": break_even,
+        "qualified_selection_gate": {
+            "minimum_signals": 30,
+            "minimum_non_tie_outcomes": 30,
+            "minimum_observed_win_rate": 0.60,
+            "minimum_wilson_95_lower_bound": 0.50,
+            "requires_positive_selection_expectancy": True,
+            "selection_only": True,
+            "locked_test_used_for_selection": False
+        },
         "features": feature_columns,
         "fundamental_intelligence": macro_metadata,
         "class_order": ["SELL", "WAIT", "BUY"],
