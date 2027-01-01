@@ -15,7 +15,7 @@ from sklearn.preprocessing import StandardScaler
 
 RELEASE_AUDIT_COLUMNS = {
     "currency", "indicator", "scheduled_at_utc", "released_at_utc",
-    "consensus", "consensus_snapshot_at_utc", "retrieved_at_utc",
+    "consensus", "actual", "consensus_snapshot_at_utc", "retrieved_at_utc",
     "decision_at_utc", "provider", "raw_record_hash",
 }
 
@@ -40,6 +40,12 @@ def audit_point_in_time_releases(releases: pd.DataFrame) -> dict:
     if x[list(("scheduled_at_utc", "consensus_snapshot_at_utc",
                "retrieved_at_utc", "decision_at_utc"))].isna().any().any():
         raise ValueError("required PIT timestamps contain null or invalid values")
+    x["released_at_utc"] = pd.to_datetime(
+        x["released_at_utc"], utc=True, errors="coerce"
+    )
+    actual_values = pd.to_numeric(x["actual"], errors="coerce")
+    if (x["actual"].notna() & actual_values.isna()).any():
+        raise ValueError("actual must be numeric when present")
     if x[["currency", "indicator", "provider", "raw_record_hash"]].isna().any().any():
         raise ValueError("release identity/provenance fields cannot be null")
     if x["raw_record_hash"].astype(str).str.len().eq(0).any():
@@ -50,7 +56,13 @@ def audit_point_in_time_releases(releases: pd.DataFrame) -> dict:
     before_release = x["consensus_snapshot_at_utc"] < x["scheduled_at_utc"]
     available = x["retrieved_at_utc"] <= x["decision_at_utc"]
     not_future = x["consensus_snapshot_at_utc"] <= x["decision_at_utc"]
-    valid = before_release & available & not_future
+    actual_visible = (
+        x["actual"].isna() |
+        (x["released_at_utc"].notna() &
+         (x["released_at_utc"] <= x["decision_at_utc"]) &
+         (x["retrieved_at_utc"] <= x["decision_at_utc"]))
+    )
+    valid = before_release & available & not_future & actual_visible
     duplicate_hashes = int(x["raw_record_hash"].duplicated(keep=False).sum())
     return {
         "rows": int(len(x)),
@@ -63,7 +75,7 @@ def audit_point_in_time_releases(releases: pd.DataFrame) -> dict:
             "consensus_snapshot_before_scheduled_release": True,
             "provider_retrieval_no_later_than_decision": True,
             "snapshot_no_later_than_decision": True,
-            "future_actuals_not_used_as_consensus": True,
+            "actual_visible_only_after_release_and_retrieval": True,
         },
     }
 
