@@ -1,0 +1,76 @@
+import numpy as np
+import pandas as pd
+import pytest
+
+from phoenix3.intelligence import (
+    adaptive_member_weights, calibration_report, challenger_decision,
+    classify_regime, data_integrity_report, deterioration_report,
+    prediction_explanation,
+)
+
+
+def test_regime_classifier_covers_trend_and_volatility():
+    assert classify_regime(trend_efficiency=.1, realized_volatility=.2,
+        volatility_low=.1, volatility_high=.3) == "ranging_normal"
+    assert classify_regime(trend_efficiency=.8, realized_volatility=.4,
+        volatility_low=.1, volatility_high=.3) == "trending_volatile"
+
+
+def test_calibration_report_is_finite_and_counts_all_rows():
+    p = np.array([[.8,.1,.1],[.1,.1,.8],[.1,.8,.1]])
+    r = calibration_report(p, [-1,1,0])
+    assert r["rows"] == 3
+    assert r["brier_score"] >= 0
+    assert 0 <= r["top_label_ece"] <= 1
+    assert sum(x["count"] for x in r["reliability_bins"]) == 3
+
+
+def test_calibration_rejects_invalid_probability_rows():
+    with pytest.raises(ValueError, match="row-normalized"):
+        calibration_report([[.5,.5,.5]], [1])
+
+
+def test_integrity_detects_gap_and_impossible_ohlc():
+    idx = pd.to_datetime(["2026-01-01T00:00Z","2026-01-01T00:15Z","2026-01-01T00:45Z"])
+    frame = pd.DataFrame({"open":[1,1,1],"high":[1.1,1.1,.8],
+        "low":[.9,.9,.9],"close":[1,1,1]}, index=idx)
+    report = data_integrity_report(frame)
+    codes = {x["code"] for x in report["flags"]}
+    assert not report["healthy"]
+    assert "MISSING_OR_STALE_CANDLES" in codes
+    assert "IMPOSSIBLE_OHLC" in codes
+
+
+def test_adaptive_weights_require_matured_outcomes_and_are_shrunk():
+    y = np.tile([-1,0,1], 40)
+    good = np.eye(3)[y+1]
+    bad = np.roll(good, 1, axis=1)
+    pending = adaptive_member_weights({"good":good[:30],"bad":bad[:30]}, y[:30])
+    assert not pending["adapted"]
+    result = adaptive_member_weights({"good":good,"bad":bad}, y)
+    assert result["adapted"]
+    assert result["weights"]["good"] > result["weights"]["bad"]
+    assert sum(result["weights"].values()) == pytest.approx(1)
+
+
+def test_deterioration_requires_sample_and_flags_large_drop():
+    assert deterioration_report([1,-1]*10, baseline_rate=.65)["status"] == "INSUFFICIENT_EVIDENCE"
+    result = deterioration_report([1]*20+[-1]*80, baseline_rate=.65, min_recent=50)
+    assert result["alert"]
+
+
+def test_explanation_distinguishes_relative_confidence_from_win_rate():
+    result = prediction_explanation([.2,.1,.7], {"a":[.1,.1,.8],"b":[.7,.1,.2]},
+                                    regime="trending_normal", data_health={"healthy":True})
+    assert result["direction"] == "BUY"
+    assert result["relative_confidence"] == pytest.approx(.875)
+    assert result["model_votes"] == {"a":"BUY","b":"SELL"}
+    assert result["causal_attribution"] is False
+
+
+def test_challenger_gate_keeps_human_approval():
+    champ={"signals":200,"win_rate":.61,"wilson_lower":.55,"expectancy":.01,"brier":.24}
+    challenger={"signals":200,"win_rate":.64,"wilson_lower":.56,"expectancy":.03,"brier":.22}
+    assert challenger_decision(champ, challenger)["eligible"]
+    weak={**challenger,"win_rate":.59}
+    assert not challenger_decision(champ, weak)["eligible"]
