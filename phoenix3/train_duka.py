@@ -105,8 +105,19 @@ def load_macro_archive(macro_dir, pair):
             raise ValueError(f"Macro archive has no rows: {path}")
     base, quote = (("EUR", "USD") if pair == "EURUSD" else ("GBP", "USD"))
     releases, rates, calendar = frames["releases"], frames["policy_rates"], frames["calendar"]
-    if not {"currency", "actual_available_at_utc", "consensus_snapshot_at_utc", "released_at_utc"}.issubset(releases.columns):
-        raise ValueError("Release archive lacks strict PIT consensus/actual-availability fields")
+    required_release_fields = {
+        "currency", "actual_available_at_utc", "consensus_snapshot_at_utc",
+        "released_at_utc", "point_in_time", "provider", "raw_record_hash",
+    }
+    if not required_release_fields.issubset(releases.columns):
+        raise ValueError(f"Release archive lacks strict PIT/provenance fields: {sorted(required_release_fields-set(releases.columns))}")
+    pit_flags = releases["point_in_time"].map(
+        lambda value: value is True or str(value).strip().lower() in {"true", "1", "yes"}
+    )
+    if not pit_flags.all():
+        raise ValueError(f"{pair}: release archive contains revised/non-PIT rows")
+    if releases[["provider", "raw_record_hash"]].isna().any().any():
+        raise ValueError(f"{pair}: release provider/hash provenance is incomplete")
     for currency in (base, quote):
         count = int((releases["currency"].astype(str).str.upper() == currency).sum())
         if count < 30:
