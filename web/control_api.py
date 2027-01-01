@@ -144,8 +144,8 @@ def record_prediction(symbol: str, direction: str, created_at: str,
         raise ValueError("Prediction source must be Pocket Option EUR/USD OTC.")
     with _db() as con:
         cur = con.execute(
-            "INSERT INTO predictions(created_at,symbol,direction,expiry_at,entry_price,confidence,source) VALUES(?,?,?,?,?,?,?)",
-            (created_at, symbol, direction, expiry_at, float(entry_price), confidence, source)
+            "INSERT OR IGNORE INTO predictions(created_at,symbol,direction,expiry_at,entry_price,confidence,source) VALUES(?,?,?,?,?,?,?)",
+            (created_at, symbol, direction, expiry_at, float(entry_price) if entry_price is not None else None, confidence, source)
         )
         return int(cur.lastrowid)
 
