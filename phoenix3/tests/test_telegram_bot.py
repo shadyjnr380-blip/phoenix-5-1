@@ -359,3 +359,24 @@ def test_safe_telegram_error_classifies_timeouts():
     summary = _safe_telegram_error(error)
     assert summary.startswith("ReadTimeout")
     assert "timed out" in summary
+
+
+
+def test_telegram_labels_empirical_confidence_and_uncalibrated_scores(tmp_path):
+    bot = make_bot(tmp_path)
+    close_time = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+    calibrated = bot.format_signal([{
+        "pair": "EURUSD", "close_time": close_time,
+        "directional_forecast": "BUY", "forecast_confidence": 0.71,
+        "forecast_confidence_type": "CALIBRATED_DIRECTIONAL_HIT_RATE_ESTIMATE",
+        "consensus_agreement_pct": 100,
+    }])
+    assert "CALIBRATED DIRECTIONAL HIT-RATE ESTIMATE: 71.0%" in calibrated
+
+    uncalibrated = bot.format_signal([{
+        "pair": "GBPUSD", "close_time": close_time,
+        "directional_forecast": "SELL", "forecast_confidence": 0.61,
+        "forecast_confidence_type": "UNCALIBRATED_RELATIVE_DIRECTIONAL_SCORE",
+        "consensus_agreement_pct": 100,
+    }])
+    assert "RELATIVE DIRECTIONAL SCORE (NOT WIN PROBABILITY): 61.0%" in uncalibrated
