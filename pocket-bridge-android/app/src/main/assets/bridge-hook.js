@@ -1,6 +1,7 @@
 (() => {
   if (window.__phoenixPocketBridgeInstalled) return;
   const NativeWebSocket = window.WebSocket;
+  const ALLOWED = 'demo-api-eu.po.market';
   const notify = (method, value) => {
     try {
       const bridge = window.PhoenixPocketBridge;
@@ -11,9 +12,9 @@
     const socket = protocols === undefined ? new NativeWebSocket(url) : new NativeWebSocket(url, protocols);
     try {
       const parsed = new URL(String(url), location.href);
-      if (parsed.hostname === 'demo-api-eu.po.market') {
-        const host = parsed.hostname;
-        notify('onSocketConnecting', host);
+      const host = parsed.hostname.toLowerCase();
+      notify('onSocketConnecting', host);
+      if (host === ALLOWED) {
         socket.addEventListener('open', () => notify('onSocketOpen', host));
         socket.addEventListener('message', event => {
           if (typeof event.data === 'string') notify('onTextFrame', host + '|' + event.data);
