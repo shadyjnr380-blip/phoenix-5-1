@@ -213,7 +213,19 @@ class PhoenixTelegramBot:
         agreement = best.get("consensus_agreement_pct")
         agreement_line = f"MODEL AGREEMENT: {float(agreement):.1f}%" if agreement is not None else "MODEL AGREEMENT: unavailable"
         data_health = best.get("data_integrity", {})
-        health_line = "DATA: healthy" if data_health.get("healthy", True) else "DATA: WARNING — forecast is informational; do not demo trade"
+        if not data_health.get("healthy", True):
+            if scheduled:
+                return ""
+            codes = ", ".join(flag.get("code", "UNKNOWN_DATA_ISSUE")
+                              for flag in data_health.get("flags", []))
+            return (
+                "PHOENIX 3 • FORECAST BLOCKED\\n"
+                f"PAIR: {best['pair']}\\n"
+                "No actionable direction is being issued because market data failed integrity checks.\\n"
+                f"DATA FLAGS: {codes or 'DATA_INTEGRITY_FAILED'}\\n"
+                "Waiting for fresh, complete candles. Paper/demo only."
+            )
+        health_line = "DATA: healthy"
         return (
             "PHOENIX 3\n"
             f"PAIR: {label}\n"
@@ -232,6 +244,10 @@ class PhoenixTelegramBot:
         for prediction in predictions:
             required = ("p_sell", "p_wait", "p_buy", "model_version")
             if not all(key in prediction for key in required):
+                continue
+            if not prediction.get("data_integrity", {}).get("healthy", False):
+                log.warning("Learning ledger skipped pair=%s: market data integrity failed",
+                            prediction.get("pair"))
                 continue
             probabilities = [float(prediction["p_sell"]), float(prediction["p_wait"]), float(prediction["p_buy"])]
             class_signal = ("SELL", "WAIT", "BUY")[max(range(3), key=lambda i: probabilities[i])]
