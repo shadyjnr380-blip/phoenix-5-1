@@ -70,6 +70,17 @@ CREATE TABLE IF NOT EXISTS market_health (
  status TEXT NOT NULL,
  details_json TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS adaptive_weight_proposals (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ pair TEXT NOT NULL,
+ created_at REAL NOT NULL,
+ latest_outcome_at REAL NOT NULL,
+ sample_size INTEGER NOT NULL,
+ member_set_json TEXT NOT NULL,
+ proposal_json TEXT NOT NULL,
+ status TEXT NOT NULL DEFAULT 'PROPOSED_NOT_APPLIED',
+ UNIQUE(pair,latest_outcome_at,member_set_json)
+);
 """
 
 class LearningStore:
@@ -269,14 +280,15 @@ class LearningStore:
         if pair not in {"EURUSD", "GBPUSD"}:
             raise ValueError("Unsupported pair")
         with self.connect() as db:
-            rows = db.execute("""SELECT f.feature_json,e.outcome
+            rows = db.execute("""SELECT f.feature_json,e.outcome,e.occurred_at
                 FROM forecasts f JOIN forecast_events e
                   ON e.forecast_id=f.id AND e.event_type='OUTCOME_VERIFIED'
                 WHERE f.pair=? AND f.feature_json IS NOT NULL
                 ORDER BY e.occurred_at DESC LIMIT ?""", (pair, int(limit))).fetchall()
         snapshots = []
         outcomes = []
-        for feature_json, outcome in rows:
+        outcome_times = []
+        for feature_json, outcome, occurred_at in rows:
             try:
                 features = json.loads(feature_json)
                 members = features.get("ensemble_member_probabilities", {})
@@ -284,6 +296,7 @@ class LearningStore:
                     continue
                 snapshots.append(members)
                 outcomes.append(int(outcome))
+                outcome_times.append(float(occurred_at))
             except (TypeError, ValueError, json.JSONDecodeError):
                 continue
         if not snapshots:
@@ -303,7 +316,35 @@ class LearningStore:
         proposal["pair"] = pair
         proposal["verified_forecasts_used"] = len(outcomes)
         proposal["member_set"] = names
+        proposal["latest_outcome_at"] = max(outcome_times)
         return proposal
+
+    def record_adaptive_proposal(self, proposal):
+        """Persist a deduplicated, immutable proposal; never apply it to active weights."""
+        if not isinstance(proposal, dict) or not proposal.get("adapted"):
+            return False
+        pair = proposal.get("pair")
+        weights = proposal.get("weights")
+        members = proposal.get("member_set")
+        sample_size = proposal.get("verified_forecasts_used")
+        latest = proposal.get("latest_outcome_at")
+        if pair not in {"EURUSD", "GBPUSD"} or not isinstance(weights, dict) or not weights:
+            raise ValueError("Adaptive proposal identity or weights are invalid")
+        if not isinstance(members, list) or sorted(weights) != sorted(members):
+            raise ValueError("Adaptive proposal member set does not match its weights")
+        if not isinstance(sample_size, int) or sample_size < 1 or not np.isfinite(float(latest)):
+            raise ValueError("Adaptive proposal sample metadata is invalid")
+        values = np.asarray(list(weights.values()), dtype=float)
+        if not np.isfinite(values).all() or (values < 0).any() or not np.isclose(values.sum(), 1, atol=1e-8):
+            raise ValueError("Adaptive proposal weights must be finite and sum to one")
+        member_json = json.dumps(sorted(members), separators=(",", ":"))
+        proposal_json = json.dumps(proposal, sort_keys=True, allow_nan=False)
+        with self.connect() as db:
+            cursor = db.execute("""INSERT OR IGNORE INTO adaptive_weight_proposals
+                (pair,created_at,latest_outcome_at,sample_size,member_set_json,proposal_json)
+                VALUES(?,?,?,?,?,?)""",
+                (pair, time.time(), float(latest), sample_size, member_json, proposal_json))
+            return cursor.rowcount == 1
 
     def register_model(self, version, validation, parent=None, status="candidate"):
         if status not in {"candidate","champion","rejected","archived"}: raise ValueError("Invalid status")
