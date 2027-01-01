@@ -1,0 +1,60 @@
+import numpy as np
+
+from phoenix3.engine import (
+    _apply_directional_confidence_calibrator,
+    _directional_calibration_diagnostics,
+    _directional_score,
+    _fit_directional_confidence_calibrator,
+    _validated_side_metrics,
+)
+
+
+def test_directional_score_is_for_the_actual_consensus_direction():
+    probabilities = np.array([[0.30, 0.20, 0.50], [0.50, 0.20, 0.30]])
+    directions = np.array([1, -1])
+    scores = _directional_score(probabilities, directions)
+    assert np.allclose(scores, [0.50 / 0.80, 0.50 / 0.80])
+
+
+def test_directional_confidence_calibrator_maps_scores_to_empirical_hit_rates():
+    scores = np.tile(np.linspace(0.50, 0.95, 20), 10)
+    correct = (scores >= 0.73).astype(int)
+    calibration = _fit_directional_confidence_calibrator(scores, correct)
+    assert calibration["enabled"] is True
+    mapped = _apply_directional_confidence_calibrator(np.array([0.55, 0.90]), calibration)
+    assert mapped[0] < mapped[1]
+    assert 0 <= mapped[0] <= 1
+    assert 0 <= mapped[1] <= 1
+
+
+def test_directional_confidence_fails_closed_without_enough_evidence():
+    calibration = _fit_directional_confidence_calibrator(
+        np.linspace(0.5, 0.9, 20), np.array([0, 1] * 10)
+    )
+    assert calibration["enabled"] is False
+    raw = np.array([0.61])
+    assert np.array_equal(_apply_directional_confidence_calibrator(raw, calibration), raw)
+
+
+def test_locked_test_reliability_diagnostics_report_observed_accuracy_by_bin():
+    confidence = np.array([0.71, 0.72, 0.75, 0.76, 0.77])
+    directions = np.array([1, 1, 1, 1, 1])
+    actual = np.array([1, 1, -1, 1, -1])
+    result = _directional_calibration_diagnostics(confidence, directions, actual)
+    assert result["rows"] == 5
+    assert result["bins"][0]["count"] == 5
+    assert result["bins"][0]["observed_directional_accuracy_pct"] == 60.0
+
+
+def test_validation_no_longer_has_an_arbitrary_60_percent_floor():
+    # 58% observed accuracy is above the 80%-payout break-even rate and,
+    # with this sample size, the Wilson lower bound clears 50%.
+    returns = np.r_[np.ones(174), -np.ones(126)]
+    labels = np.sign(returns).astype(int)
+    probabilities = np.tile([0.1, 0.1, 0.8], (len(returns), 1))
+    decisions = np.ones(len(returns), dtype=int)
+    result = _validated_side_metrics(
+        returns, labels, probabilities, decisions, side_code=1, payout=0.80
+    )
+    assert result["validated"] is True
+    assert result["validated_win_rate_pct"] == 58.0
