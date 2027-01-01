@@ -227,7 +227,9 @@ public class MainActivity extends Activity {
         try {
             JSONObject diagnostic = new JSONObject(health.toString());
             diagnostic.put("symbol", "EURUSD_otc");
-            diagnostic.put("diagnosticDetail", "frames=" + health.optInt("textFrameCount") + "/" + health.optInt("binaryFrameCount") + "; parser=" + health.optString("lastParserEvent", "none"));
+            diagnostic.put("diagnosticDetail", "frames=" + health.optInt("textFrameCount") + "/" + health.optInt("binaryFrameCount")
+                + "; namespace=" + health.optString("lastParserNamespace", "/")
+                + "; parser_event=" + health.optString("lastParserEvent", "none"));
             HttpURLConnection diag = (HttpURLConnection) new URL(CLOUD_API + "/api/feed/diagnostic").openConnection();
             diag.setRequestMethod("POST");
             diag.setConnectTimeout(5000);
@@ -364,6 +366,7 @@ public class MainActivity extends Activity {
         private JSONObject latest;
         private String pendingBinaryEvent = "";
         private String lastParserEvent = "none";
+        private String lastParserNamespace = "/";
 
         private JSONObject one(String key, Object value) {
             JSONObject j = new JSONObject();
@@ -425,6 +428,7 @@ public class MainActivity extends Activity {
                 SocketIoEventParser.Packet packet = SocketIoEventParser.parse(frame);
                 if (packet == null) return;
                 lastParserEvent = packet.event.isEmpty() ? "unnamed" : packet.event;
+                lastParserNamespace = packet.namespace;
                 if (packet.type == 5) {
                     if (packet.attachments != 1) {
                         pendingBinaryEvent = "";
@@ -508,7 +512,7 @@ public class MainActivity extends Activity {
                  .put("websocketHost", host).put("authenticated", authenticated)
                  .put("streamEventCount", streamEventCount).put("textFrameCount", textFrameCount)
                  .put("binaryFrameCount", binaryFrameCount).put("lastFrameAt", lastFrameAt)
-                 .put("lastParserEvent", lastParserEvent);
+                 .put("lastParserEvent", lastParserEvent).put("lastParserNamespace", lastParserNamespace);
             } catch (JSONException ignored) {}
             return j;
         }
