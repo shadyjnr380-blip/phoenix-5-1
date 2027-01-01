@@ -133,7 +133,7 @@ class PhoenixTelegramBot:
             ),
         )
 
-    def format_signal(self, results, scheduled=False):
+    def format_signal(self, results, scheduled=False, now=None):
         if not results:
             return "PHOENIX 3: no validated iTick model is ready yet. No trade signal has been issued."
         best = self.best_prediction(results)
@@ -142,8 +142,10 @@ class PhoenixTelegramBot:
         latest = best["close_time"]
         entry = latest + timedelta(seconds=60)
         expiry = entry + timedelta(minutes=15)
-        now = datetime.now(timezone.utc)
-        if scheduled and now >= entry:
+        now = now or datetime.now(timezone.utc)
+        # A scheduled alert needs a usable lead time; a message delivered at or
+        # after entry is stale even if the entry timestamp has only just passed.
+        if scheduled and (entry - now).total_seconds() < 30:
             return ""
         label = best["pair"][:3] + "/" + best["pair"][3:]
         signal = str(best.get("qualified_signal", "WAIT")).upper()
@@ -223,8 +225,14 @@ class PhoenixTelegramBot:
                 entry_price REAL, exit_price REAL,
                 forced_result TEXT, qualified_result TEXT,
                 settled_at TEXT, notified_at TEXT,
+                telegram_accepted_at TEXT, entry_delay_seconds REAL,
                 PRIMARY KEY(signal_candle, pair)
             )""")
+            columns = {row[1] for row in db.execute("PRAGMA table_info(phoenix3_forecast_results_v2)")}
+            if "telegram_accepted_at" not in columns:
+                db.execute("ALTER TABLE phoenix3_forecast_results_v2 ADD COLUMN telegram_accepted_at TEXT")
+            if "entry_delay_seconds" not in columns:
+                db.execute("ALTER TABLE phoenix3_forecast_results_v2 ADD COLUMN entry_delay_seconds REAL")
             # Preserve legacy records while moving all new writes to the composite key.
             db.execute("""INSERT OR IGNORE INTO phoenix3_forecast_results_v2
                 (signal_candle,pair,direction,qualified_direction,entry_time,expiry_time,
@@ -233,20 +241,27 @@ class PhoenixTelegramBot:
                        entry_price,exit_price,forced_result,qualified_result,settled_at,notified_at
                 FROM phoenix3_forecast_results""")
 
-    def record_forecast(self, prediction):
+    def record_forecast(self, prediction, delivered_at=None):
         self.ensure_forecast_results_v2()
         close_time = prediction["close_time"]
         entry_time = close_time + timedelta(seconds=60)
         expiry_time = entry_time + timedelta(minutes=15)
+        accepted = delivered_at or datetime.now(timezone.utc)
+        if accepted.tzinfo is None:
+            raise ValueError("Telegram acceptance time must include a timezone")
+        accepted = accepted.astimezone(timezone.utc)
+        delay_seconds = (accepted - entry_time).total_seconds()
         with self.connect() as db:
             db.execute(
                 """INSERT OR IGNORE INTO phoenix3_forecast_results_v2
-                (signal_candle,pair,direction,qualified_direction,entry_time,expiry_time)
-                VALUES(?,?,?,?,?,?)""",
+                (signal_candle,pair,direction,qualified_direction,entry_time,expiry_time,
+                 telegram_accepted_at,entry_delay_seconds)
+                VALUES(?,?,?,?,?,?,?,?)""",
                 (close_time.isoformat(), prediction["pair"],
                  str(prediction.get("directional_forecast", "WAIT")).upper(),
                  str(prediction.get("qualified_signal", "WAIT")).upper(),
-                 entry_time.isoformat(), expiry_time.isoformat()),
+                 entry_time.isoformat(), expiry_time.isoformat(),
+                 accepted.isoformat(), float(delay_seconds)),
             )
 
     def results_text(self):
@@ -458,7 +473,7 @@ class PhoenixTelegramBot:
                                 message = self.format_signal(results, scheduled=True)
                                 if message:
                                     await self.send(client, owner, message)
-                                    self.record_forecast(best)
+                                    self.record_forecast(best, delivered_at=datetime.now(timezone.utc))
                                 last_sent = candle_key
                                 self.set_state("last_signal_candle", candle_key)
                 except Exception as exc:
