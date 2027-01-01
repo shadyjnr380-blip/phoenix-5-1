@@ -178,3 +178,14 @@ Last updated: 2026-12-31
 - Next research run uses an 80% net-return assumption based only on the user's earlier $10 stake / $18 total-return example. This is not a verified current Pocket Option payout.
 - New M1 microstructure features are now included: 5m/15m return, realized volatility, path efficiency, up-minute fraction, volatility ratio, range/ATR, close location, tick-volume z-score and availability flag. All features are aligned to completed M1 bar-close timestamps; incomplete windows are rejected.
 - Latest research CI before this feature expansion passed 42 tests. The expanded suite and retraining must pass before the new model can be evaluated.
+
+
+## PHOENIX 3 continuation — 2027-01-01
+
+- Current research branch head verified: `c169c53731adf287f3f6bf7ea0c9a28fecd75056`.
+- The PHOENIX 3 research checks and repository PHOENIX checks both completed successfully on this exact head. The research test suite passed; these are engineering checks, not evidence of improved trading accuracy.
+- Added transparent human-style strategy proxy comparisons (trend following, mean reversion, breakout, liquidity-sweep reversal). These are not measurements of real human analysts.
+- The two-pair historical research/training workflow run `53073738175` remains pending and currently has no jobs assigned. No new trained artifact or performance report was produced by that run.
+- The 99% figure is an aspirational research target, not a demonstrated result or guarantee. Any future accuracy claim must state exact pair/feed, entry and expiry schedule, payout/cost assumptions, sample size, wins/losses/ties, coverage, Wilson interval, and expectancy.
+- Next priority: unblock or replace the pending training/evaluation run, obtain fresh walk-forward and locked-month results for EURUSD and GBPUSD, then retain only changes that improve unseen-data results after realistic costs. Do not tune against the locked month.
+- Research-only boundary remains in force: no merge, production deployment, Railway changes, automatic promotion, or live execution.
