@@ -479,8 +479,10 @@ def analyze_daily_results(rows):
 
 
 def resume_background_services():
-    """Resume only workers explicitly enabled by the user before a restart."""
-    if _state_get("training_enabled", "0") == "1":
-        start_training_job()
+    """Always resume the self-training worker; signal delivery remains separately gated."""
+    # Learning is a permanent background responsibility of the canonical brain.
+    # When authenticated OTC data is absent, the worker pauses and retains its
+    # verified history; it resumes automatically when fresh data returns.
+    start_training_job()
     if _state_get("signals_enabled", "0") == "1" and _has_champion():
         start_signal_loop()
