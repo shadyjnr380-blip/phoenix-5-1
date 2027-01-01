@@ -173,3 +173,7 @@ def test_adaptive_weight_proposal_uses_only_verified_member_snapshots(tmp_path):
     assert proposal["adapted"]
     assert proposal["verified_forecasts_used"] == 4
     assert proposal["weights"]["good"] > proposal["weights"]["bad"]
+    assert store.record_adaptive_proposal(proposal)
+    assert not store.record_adaptive_proposal(proposal)
+    with store.connect() as db:
+        assert db.execute("SELECT COUNT(*) FROM adaptive_weight_proposals").fetchone()[0] == 1
