@@ -160,9 +160,22 @@ class PhoenixTelegramBot:
         expiry = entry + timedelta(minutes=15)
         now = datetime.now(timezone.utc)
         timing = "Entry is scheduled" if now <= entry else "Scheduled entry time has passed"
-        if scheduled and now > entry + timedelta(seconds=45):
+        expired = now > entry + timedelta(seconds=45)
+        if scheduled and expired:
             return ""
         label = best["pair"][:3] + "/" + best["pair"][3:]
+        if expired:
+            return (
+                "PHOENIX 3 • LAST FORECAST (EXPIRED)\n"
+                f"Selected pair: {label}\n"
+                f"Direction: {best.get('directional_forecast', 'WAIT')}\n"
+                f"Qualified trade: {best.get('qualified_signal', 'WAIT')}\n"
+                f"Original entry: {entry.strftime('%H:%M:%S UTC')} — MISSED\n"
+                f"15-minute expiry: {expiry.strftime('%H:%M:%S UTC')}\n"
+                f"Completed M15 candle: {latest.strftime('%Y-%m-%d %H:%M UTC')}\n"
+                "No current entry is available from this forecast. Wait for a fresh M15 forecast.\n"
+                "Manual/paper only • No trades are executed automatically."
+            )
         return (
             "PHOENIX 3 • PAPER FORECAST\n"
             f"Selected pair: {label}\n"
