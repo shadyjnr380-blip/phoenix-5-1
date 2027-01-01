@@ -1,6 +1,6 @@
 # PHOENIX 3 macro data acquisition and point-in-time contract
 
-Status: research-only specification. No provider credentials are configured and no external feed is being called by the live system.
+Status: research-only implementation. The point-in-time feature builder is now wired into the isolated research training and inference interfaces. No provider credentials are configured, no real macro archive has been ingested, and no live fundamental feed is active.
 
 ## Decision
 
@@ -65,7 +65,7 @@ Store each calendar snapshot, not only the latest event row:
 
 ## Current limitation
 
-The feature builder in `fundamentals.py` accepts normalized point-in-time tables, but it is not connected to a provider, model training, or live inference. No paid provider has been purchased or authorized. Do not fabricate historical consensus, release times, or a live feed.
+The feature builder in `fundamentals.py` now produces category-level inflation, labour, growth, central-bank and sentiment surprise features; currency-relative surprise impulses; 30/90-day surprise breadth and dispersion; policy-rate differentials and 90/180-day policy momentum; and observed-calendar event density/proximity. The research engine accepts these features during training and requires the same archive inputs at inference for any macro-enabled model. `train_duka.py --macro-dir` loads normalized pair-specific CSV archives and enforces strict PIT timestamps. The Telegram research code looks for matching archives under `PHOENIX_MACRO_DATA_DIR` and skips a macro-enabled pair if none are present. No paid provider has been purchased or authorized. Do not fabricate historical consensus, release times, or a live feed.
 
 
 ## Implementation status (2027-01-01)
@@ -85,3 +85,15 @@ The research branch now includes `macro_research.py`:
 ### Remaining blockers
 
 No provider has been authenticated, licensed, or connected. No real release archive has been downloaded, so no macro-only or combined trading-performance result exists yet. Do not use the synthetic unit-test fixtures as evidence of predictive skill. Before any training experiment, ingest the provider's raw records with immutable hashes, run the PIT audit, quantify coverage by pair/currency/indicator/month, and reject the archive if consensus snapshots or actual publication timestamps cannot be verified. Keep the current live model, feature list and production inference untouched.
+
+
+## Macro model training interface (research only)
+
+Place normalized, provider-exported files in a directory using these names:
+- `EURUSD_releases.csv` / `GBPUSD_releases.csv`: required fields `timestamp,currency,indicator,actual,consensus,released_at_utc,consensus_snapshot_at_utc,retrieved_at_utc`.
+- `EURUSD_policy_rates.csv` / `GBPUSD_policy_rates.csv`: required fields `timestamp,currency,policy_rate,available_at_utc`.
+- `EURUSD_calendar.csv` / `GBPUSD_calendar.csv`: required fields `timestamp,currency,importance,observed_at_utc`.
+
+Run `python -m phoenix3.train_duka --pairs EURUSD GBPUSD --days 730 --macro-dir /path/to/pit_macro_archive`. The same chronological partitions, ensemble tournament and locked-test rules are used, with macro columns added to the model schema. Strict PIT validation rejects a release archive if consensus was not observed before publication, rejects rates without availability timestamps, and rejects calendar events without observation timestamps. No synthetic rows or current revised values may be backfilled into historical decisions.
+
+The research model report records macro feature names, strict-PIT mode, archive SHA-256 hashes, PIT completeness and mean coverage. Inference requires matching pair-specific macro archives; it cannot silently substitute zero-valued features. A real macro model has **not yet been trained** because no licensed/verified point-in-time archive has been supplied or connected. Existing synthetic unit tests are engineering tests only, not performance evidence.
