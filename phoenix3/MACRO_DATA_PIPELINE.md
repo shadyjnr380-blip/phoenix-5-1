@@ -98,3 +98,8 @@ Place normalized, provider-exported files in a directory using these names:
 Run `python -m phoenix3.train_duka --pairs EURUSD GBPUSD --days 730 --macro-dir /path/to/pit_macro_archive`. The same chronological partitions, ensemble tournament and locked-test rules are used, with macro columns added to the model schema. Strict PIT validation rejects a release archive if consensus was not observed before publication, rejects rates without availability timestamps, and rejects calendar events without observation timestamps. No synthetic rows or current revised values may be backfilled into historical decisions.
 
 The research model report records macro feature names, strict-PIT mode, archive SHA-256 hashes, PIT completeness and mean coverage. Inference requires matching pair-specific macro archives; it cannot silently substitute zero-valued features. A real macro model has **not yet been trained** because no licensed/verified point-in-time archive has been supplied or connected. Existing synthetic unit tests are engineering tests only, not performance evidence.
+
+
+### Training archive admission checks
+
+The research CLI refuses a fundamental training run unless all three pair-specific files are present. For each currency in the pair it requires at least 30 historical release observations, at least two policy-rate observations spanning 180 days with availability timestamps, and at least 10 calendar snapshots with observed-at timestamps. These are minimum admission checks, not proof of sufficient statistical power; the final report must still disclose actual per-period coverage and unseen-data sample sizes.
