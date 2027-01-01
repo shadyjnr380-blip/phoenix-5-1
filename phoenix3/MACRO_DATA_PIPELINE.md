@@ -22,6 +22,7 @@ Required fields:
 - `scheduled_at_utc`: timestamp known before release
 - `released_at_utc`: actual publication timestamp, nullable until known
 - `actual`: numeric actual, nullable until published
+- `actual_available_at_utc`: historical first-seen timestamp when the actual became available to the market/provider; this is distinct from when PHOENIX later downloads the archive
 - `consensus`: numeric consensus snapshot captured before publication
 - `previous`: prior published value, nullable
 - `importance`: normalized 1/2/3 impact
@@ -45,7 +46,7 @@ Store each calendar snapshot, not only the latest event row:
 ## Leakage and quality gates
 
 - A consensus value is usable only if `consensus_snapshot_at_utc < released_at_utc` and the snapshot was available by the forecast decision time.
-- Actual values become visible only at or after `released_at_utc`; revised values must be separate versions with their own availability timestamps.
+- Actual values become visible only at or after both `released_at_utc` and historical `actual_available_at_utc`; revised values must be separate versions with their own availability timestamps. Archive ingestion `retrieved_at_utc` is provenance only and must never be mistaken for historical market availability.
 - Never backfill a historical event with today's consensus or revised actual and pretend it was known then.
 - Store all timestamps in UTC and preserve original provider timestamps/time zones in raw records.
 - Reject duplicate provider IDs with conflicting payload hashes; retain revisions explicitly.
@@ -90,7 +91,7 @@ No provider has been authenticated, licensed, or connected. No real release arch
 ## Macro model training interface (research only)
 
 Place normalized, provider-exported files in a directory using these names:
-- `EURUSD_releases.csv` / `GBPUSD_releases.csv`: required fields `timestamp,currency,indicator,actual,consensus,released_at_utc,consensus_snapshot_at_utc,retrieved_at_utc`.
+- `EURUSD_releases.csv` / `GBPUSD_releases.csv`: required fields `timestamp,currency,indicator,actual,consensus,released_at_utc,actual_available_at_utc,consensus_snapshot_at_utc,retrieved_at_utc`.
 - `EURUSD_policy_rates.csv` / `GBPUSD_policy_rates.csv`: required fields `timestamp,currency,policy_rate,available_at_utc`.
 - `EURUSD_calendar.csv` / `GBPUSD_calendar.csv`: required fields `timestamp,currency,importance,observed_at_utc`.
 
