@@ -220,9 +220,37 @@ public class MainActivity extends Activity {
         String feedKey = preferences.getString("feed_key", "");
         if (feedKey == null || feedKey.isEmpty()) return;
         JSONObject health = store.health();
+        try {
+            JSONObject diagnostic = new JSONObject(health.toString());
+            diagnostic.put("symbol", "EURUSD_otc");
+            diagnostic.put("diagnosticDetail", "Local bridge state; latest=" + store.latest().optJSONObject("latest"));
+            HttpURLConnection diag = (HttpURLConnection) new URL(CLOUD_API + "/api/feed/diagnostic").openConnection();
+            diag.setRequestMethod("POST");
+            diag.setConnectTimeout(5000);
+            diag.setReadTimeout(5000);
+            diag.setDoOutput(true);
+            diag.setRequestProperty("Content-Type", "application/json");
+            diag.setRequestProperty("X-Feed-Key", feedKey);
+            byte[] diagBody = diagnostic.toString().getBytes(StandardCharsets.UTF_8);
+            diag.setFixedLengthStreamingMode(diagBody.length);
+            try (OutputStream out = diag.getOutputStream()) { out.write(diagBody); }
+            int diagCode = diag.getResponseCode();
+            diag.disconnect();
+            if (diagCode != 200) {
+                runOnUiThread(() -> cloudStatus.setText("Cloud diagnostics relay HTTP " + diagCode));
+                return;
+            }
+        } catch (Exception diagnosticError) {
+            runOnUiThread(() -> cloudStatus.setText("Cloud diagnostics retrying · " + diagnosticError.getClass().getSimpleName()));
+            return;
+        }
         if (!health.optBoolean("authenticated") || !health.optBoolean("websocketConnected")
                 || !"demo-api-eu.po.market".equals(health.optString("websocketHost"))) {
-            runOnUiThread(() -> cloudStatus.setText("Cloud relay: waiting for authenticated Pocket Option DEMO EUR/USD OTC stream…"));
+            String detail = !health.optBoolean("hookInstalled") ? "WebSocket hook not installed"
+                : !health.optBoolean("websocketSeen") ? "Waiting for Pocket Option market socket"
+                : !health.optBoolean("websocketConnected") ? "Pocket Option socket is not open"
+                : "Waiting for Pocket Option success-auth confirmation";
+            runOnUiThread(() -> cloudStatus.setText("Cloud relay: " + detail + " · diagnostics sent"));
             return;
         }
         JSONArray events = store.events(lastRelayedId);
@@ -313,6 +341,7 @@ public class MainActivity extends Activity {
         private final Store store; private final MainActivity activity;
         JsBridge(Store s, MainActivity a) { store = s; activity = a; }
         @JavascriptInterface public void onHookInstalled(String origin) { store.hookInstalled = true; activity.runOnUiThread(activity::refreshStatus); }
+        @JavascriptInterface public void onSocketConnecting(String host) { store.socketConnecting(host); activity.runOnUiThread(activity::refreshStatus); }
         @JavascriptInterface public void onSocketOpen(String host) { store.socketOpen(host); activity.runOnUiThread(activity::refreshStatus); }
         @JavascriptInterface public void onSocketClose(String value) { String[] p = value.split("\\|", 2); if (p.length == 2) store.socketClose(p[0], p[1]); activity.runOnUiThread(activity::refreshStatus); }
         @JavascriptInterface public void onSocketError(String value) { String[] p = value.split("\\|", 2); if (p.length == 2) store.addMeta("socket_error", p[0] + ":" + p[1]); }
@@ -343,6 +372,7 @@ public class MainActivity extends Activity {
             while (events.size() > 40) events.removeFirst();
         }
         synchronized void addMeta(String type, String value) { add(type, one("value", value)); }
+        synchronized void socketConnecting(String value) { host = value; websocketSeen = true; websocketConnected = false; authenticated = false; addMeta("socket_connecting", value); }
         synchronized void socketOpen(String value) { host = value; websocketSeen = true; websocketConnected = true; authenticated = false; addMeta("socket_open", value); }
         synchronized void socketClose(String socketHost, String code) { if ("demo-api-eu.po.market".equals(socketHost)) { websocketConnected = false; authenticated = false; } addMeta("socket_close", socketHost + ":" + code); }
 
