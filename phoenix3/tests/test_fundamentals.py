@@ -111,7 +111,7 @@ def test_strict_pit_requires_pre_release_consensus_and_retrieval_provenance():
         "timestamp": "2025-02-01T10:00:00Z", "released_at_utc": "2025-02-01T10:00:00Z",
         "actual_available_at_utc": "2025-02-01T10:00:00Z",
         "consensus_snapshot_at_utc": "2025-02-01T09:00:00Z",
-        "retrieved_at_utc": "2025-02-01T10:01:00Z",
+        "retrieved_at_utc": "2027-01-01T00:00:00Z",
         "currency": "USD", "indicator": "CPI", "actual": 3.1, "consensus": 3.0,
     }])
     rates = pd.DataFrame([{
