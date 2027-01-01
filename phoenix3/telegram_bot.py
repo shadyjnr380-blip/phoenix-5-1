@@ -103,16 +103,24 @@ class PhoenixTelegramBot:
         if not payload.get("ok"):
             raise RuntimeError(f"Telegram sendMessage rejected error_code={payload.get('error_code')}")
 
-    def predictions(self):
+    async def predictions(self, client):
         """Read only canonical journal records; never infer inside the Telegram process."""
         if not self.canonical_api or not self.canonical_token:
             return []
-        response = httpx.get(
-            f"{self.canonical_api}/api/predictions",
-            headers={"X-Phoenix-Telegram-Key": self.canonical_token},
-            timeout=8.0,
-        )
-        response.raise_for_status()
+        response = None
+        for attempt in range(3):
+            try:
+                response = await client.get(
+                    f"{self.canonical_api}/api/predictions",
+                    headers={"X-Phoenix-Telegram-Key": self.canonical_token},
+                    timeout=20.0,
+                )
+                response.raise_for_status()
+                break
+            except (httpx.TimeoutException, httpx.TransportError):
+                if attempt == 2:
+                    raise
+                await asyncio.sleep(0.5 * (attempt + 1))
         payload = response.json()
         results = []
         for row in payload.get("items", []):
@@ -267,7 +275,7 @@ class PhoenixTelegramBot:
         elif command == "/status":
             await self.send(client, chat_id, self.status_text())
         elif command == "/last":
-            await self.send(client, chat_id, self.format_signal(self.predictions()))
+            await self.send(client, chat_id, self.format_signal(await self.predictions(client)))
         elif command == "/results":
             await self.send(client, chat_id, self.results_text())
         elif command == "/diagnostics":
@@ -329,7 +337,7 @@ class PhoenixTelegramBot:
                         except Exception as heartbeat_exc:
                             log.warning("Canonical Telegram heartbeat retry failed: %s", _safe_telegram_error(heartbeat_exc))
                     owner = self.state("owner_chat_id")
-                    results = self.predictions()
+                    results = await self.predictions(client)
                     if results:
                         last_status_notice = None
                         if owner:
