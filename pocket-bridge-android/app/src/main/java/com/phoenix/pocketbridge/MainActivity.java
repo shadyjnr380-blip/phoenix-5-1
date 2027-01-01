@@ -42,7 +42,7 @@ import javax.crypto.spec.SecretKeySpec;
 
 public class MainActivity extends Activity {
     private static final String HOME = "https://m.pocketoption.com/";
-    private static final String CLOUD_API = "https://engine30pro-secure-gateway-development.up.railway.app";
+    private static final String CLOUD_API = "https://phoenix-3-0-pro-development.up.railway.app";
     private static final String FEED_CONTEXT = "phoenix3-feed-ingest-v1";
     private WebView web;
     private TextView status;
