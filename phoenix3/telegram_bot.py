@@ -250,8 +250,8 @@ class PhoenixTelegramBot:
             owner = str(chat_id)
             await self.send(
                 client, chat_id,
-                "PHOENIX 3 is activated. This chat is now the private alert destination. "
-                "I am checking the market feed and prediction models now. Alerts are paper/manual only."
+                "PHOENIX 3.0 PRO delivery client is activated. This chat is now the private alert destination. "
+                "I am checking the canonical backend; this bot does not run a separate predictor. Alerts are paper/manual only."
             )
             await self.send(client, chat_id, self.availability_status_text())
             log.info("Telegram private destination registered")
