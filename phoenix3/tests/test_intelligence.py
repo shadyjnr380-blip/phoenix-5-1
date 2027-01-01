@@ -83,4 +83,4 @@ def test_calibration_reports_directional_confidence_separately_from_top_class():
     assert result["directional_accuracy_excluding_neutral"] == 1.0
     assert result["directional_ece"] == pytest.approx(1 - (.8 / .9))
     assert sum(row["count"] for row in result["directional_reliability_bins"]) == 2
-    assert result["mean_directional_probability_mass"] == pytest.approx(.9)
+    assert result["mean_directional_probability_mass"] == pytest.approx((.9 + .9 + .2) / 3)
