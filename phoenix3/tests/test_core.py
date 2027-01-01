@@ -878,6 +878,21 @@ def test_biquote_gbpusd_collector_requests_pair_specific_endpoints(tmp_path):
 
 
 
+def test_forced_direction_side_accuracy_reports_buy_sell_samples_and_wilson_intervals():
+    from phoenix3.engine import _directional_side_accuracy
+    returns = np.array([.01, -.01, .02, -.02, 0.0])
+    decisions = np.array([1, 1, -1, -1, 1])
+    buy = _directional_side_accuracy(returns, decisions, 1)
+    sell = _directional_side_accuracy(returns, decisions, -1)
+    assert buy["signals"] == 3
+    assert buy["wins"] == 1 and buy["losses"] == 1 and buy["ties"] == 1
+    assert buy["accuracy_pct_excluding_ties"] == 50.0
+    assert len(buy["wilson_95_pct_excluding_ties"]) == 2
+    assert sell["signals"] == 2
+    assert sell["wins"] == 2 and sell["losses"] == 0
+    assert sell["accuracy_pct_excluding_ties"] == 100.0
+
+
 def test_locked_test_side_validation_requires_60_percent_and_positive_expectancy():
     import numpy as np
     from phoenix3.engine import _validated_side_metrics
