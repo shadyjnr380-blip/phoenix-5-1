@@ -572,6 +572,7 @@ def _flex_policy(selection_probs, min_confidence=0.40, target_side_coverage=0.35
         thresholds[side] = round(max(float(min_confidence), threshold), 4)
     policy = {
         "enabled": True,
+        "market_regime_cutoffs": market_regime_cutoffs,
         "thresholds": thresholds,
         "min_directional_margin": float(min_directional_margin),
         "target_side_coverage": float(target_side_coverage),
@@ -954,6 +955,23 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
     decision[both & (test_probs[:, 2] > test_probs[:, 0])] = 1
 
     specialist_tournament = _specialist_tournament(data, y, returns, tr, ca, se, te, payout)
+    # Fit regime boundaries on training rows only; later partitions never affect cutoffs.
+    trend_train = data["regime_trend_efficiency_20"].to_numpy(dtype=float)[tr]
+    vol_train = data["realized_vol"].to_numpy(dtype=float)[tr]
+    if not np.isfinite(trend_train).all() or not np.isfinite(vol_train).all():
+        raise ValueError("Training regime features contain non-finite values")
+    trend_low, trend_high = np.quantile(trend_train, [1/3, 2/3])
+    volatility_low, volatility_high = np.quantile(vol_train, [1/3, 2/3])
+    if not (trend_low < trend_high and volatility_low < volatility_high):
+        raise ValueError("Training data cannot define distinct market regime cutoffs")
+    market_regime_cutoffs = {
+        "method": "training_partition_tertiles_only",
+        "trend_efficiency_low": float(trend_low),
+        "trend_efficiency_high": float(trend_high),
+        "realized_volatility_low": float(volatility_low),
+        "realized_volatility_high": float(volatility_high),
+        "training_rows": int(len(tr)),
+    }
     qualified_side_validation = {
         side: _validated_side_metrics(returns[te], y[te], test_probs, decision, code, payout)
         for side, code in (("SELL", -1), ("BUY", 1))
@@ -1172,9 +1190,16 @@ def predict_latest(pair: str, candles: pd.DataFrame, model_dir="models_phoenix3"
     confidence_tier = "HIGHER_RELATIVE_CONFIDENCE" if directional_confidence >= 0.60 else "LOWER_RELATIVE_CONFIDENCE"
     from .intelligence import classify_regime, data_integrity_report, prediction_explanation
     latest_features = f.iloc[-1]
+    regime_cutoffs = report.get("market_regime_cutoffs")
+    if not isinstance(regime_cutoffs, dict) or regime_cutoffs.get("method") != "training_partition_tertiles_only":
+        raise ValueError("Model report is missing training-only market regime cutoffs")
     regime = classify_regime(
         trend_efficiency=float(latest_features["regime_trend_efficiency_20"]),
         realized_volatility=float(latest_features["realized_vol"]),
+        trend_low=float(regime_cutoffs["trend_efficiency_low"]),
+        trend_high=float(regime_cutoffs["trend_efficiency_high"]),
+        volatility_low=float(regime_cutoffs["realized_volatility_low"]),
+        volatility_high=float(regime_cutoffs["realized_volatility_high"]),
     )
     data_health = data_integrity_report(candles)
     explanation = prediction_explanation(p, calibrated_members, regime=regime, data_health=data_health)
