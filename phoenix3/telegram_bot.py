@@ -201,7 +201,15 @@ class PhoenixTelegramBot:
             )
         else:
             accuracy_line = "HISTORICAL DIRECTIONAL ACCURACY: not available"
-        confidence_line = f"MODEL DIRECTIONAL CONFIDENCE: {confidence * 100:.1f}%" if math.isfinite(confidence) else "MODEL DIRECTIONAL CONFIDENCE: unavailable"
+        confidence_type = str(best.get("forecast_confidence_type", "")).upper()
+        if not math.isfinite(confidence):
+            confidence_line = "DIRECTIONAL CONFIDENCE: unavailable"
+        elif confidence_type == "CALIBRATED_DIRECTIONAL_HIT_RATE_ESTIMATE":
+            confidence_line = f"CALIBRATED DIRECTIONAL HIT-RATE ESTIMATE: {confidence * 100:.1f}%"
+        elif confidence_type == "UNCALIBRATED_RELATIVE_DIRECTIONAL_SCORE":
+            confidence_line = f"RELATIVE DIRECTIONAL SCORE (NOT WIN PROBABILITY): {confidence * 100:.1f}%"
+        else:
+            confidence_line = f"MODEL DIRECTIONAL CONFIDENCE: {confidence * 100:.1f}%"
         agreement = best.get("consensus_agreement_pct")
         agreement_line = f"MODEL AGREEMENT: {float(agreement):.1f}%" if agreement is not None else "MODEL AGREEMENT: unavailable"
         data_health = best.get("data_integrity", {})
