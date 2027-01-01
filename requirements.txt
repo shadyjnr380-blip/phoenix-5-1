@@ -2,3 +2,5 @@ numpy>=2.0
 pandas>=2.2
 dukascopy-python>=7.0.0
 requests>=2.31
+fastapi>=0.115,<1
+uvicorn[standard]>=0.30,<1
