@@ -33,8 +33,7 @@ def audit_point_in_time_releases(releases: pd.DataFrame) -> dict:
     if missing:
         raise ValueError(f"release audit missing columns: {sorted(missing)}")
     x = releases.copy()
-    for col in ("scheduled_at_utc", "released_at_utc",
-                "consensus_snapshot_at_utc", "actual_available_at_utc",
+    for col in ("scheduled_at_utc", "consensus_snapshot_at_utc",
                 "retrieved_at_utc", "decision_at_utc"):
         x[col] = pd.to_datetime(x[col], utc=True, errors="coerce")
     if x[list(("scheduled_at_utc", "consensus_snapshot_at_utc",
@@ -42,6 +41,9 @@ def audit_point_in_time_releases(releases: pd.DataFrame) -> dict:
         raise ValueError("required PIT timestamps contain null or invalid values")
     x["released_at_utc"] = pd.to_datetime(
         x["released_at_utc"], utc=True, errors="coerce"
+    )
+    x["actual_available_at_utc"] = pd.to_datetime(
+        x["actual_available_at_utc"], utc=True, errors="coerce"
     )
     actual_values = pd.to_numeric(x["actual"], errors="coerce")
     if (x["actual"].notna() & actual_values.isna()).any():
@@ -64,7 +66,7 @@ def audit_point_in_time_releases(releases: pd.DataFrame) -> dict:
     # consensus snapshot; it is simply unavailable to that earlier decision.
     actual_visible = (
         x["actual"].isna() |
-        (x["released_at_utc"].notna() &
+        (x["released_at_utc"].notna() & x["actual_available_at_utc"].notna() &
          (x["released_at_utc"] <= x["decision_at_utc"]) &
          (x["actual_available_at_utc"] >= x["released_at_utc"]) &
          (x["actual_available_at_utc"] <= x["decision_at_utc"]))
