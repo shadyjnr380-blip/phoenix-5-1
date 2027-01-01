@@ -13,7 +13,7 @@
       : new NativeWebSocket(url, protocols);
     try {
       const parsed = new URL(String(url), location.href);
-      if (/socket\\.io|po\\.market/i.test(parsed.href)) {
+      if (/socket\.io|po\.market/i.test(parsed.href)) {
         notify('onSocketOpen', parsed.host);
         socket.addEventListener('message', event => {
           if (typeof event.data === 'string') notify('onTextFrame', event.data);
