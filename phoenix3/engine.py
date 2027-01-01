@@ -955,12 +955,44 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
     weights = np.array([ensemble_selection["weights"][name] for name in names], dtype=float)
     selected_model = ensemble_selection["best_single_model"]
 
+    # Fit regime-specific expert weights only from the first two chronological
+    # OOF folds; the third fold is a one-time retain/reject gate.
+    from .regime_tournament import select_regime_experts
+    from .intelligence import classify_regime
+    trend_train_for_tournament = data["regime_trend_efficiency_20"].to_numpy(dtype=float)[tr]
+    vol_train_for_tournament = data["realized_vol"].to_numpy(dtype=float)[tr]
+    regime_edges = {
+        "trend_low": float(np.quantile(trend_train_for_tournament, 1/3)),
+        "trend_high": float(np.quantile(trend_train_for_tournament, 2/3)),
+        "vol_low": float(np.quantile(vol_train_for_tournament, 1/3)),
+        "vol_high": float(np.quantile(vol_train_for_tournament, 2/3)),
+    }
+    if regime_edges["trend_low"] >= regime_edges["trend_high"] or regime_edges["vol_low"] >= regime_edges["vol_high"]:
+        raise ValueError("Training-only regime boundaries are degenerate")
+    def regime_for_rows(rows):
+        return np.asarray([
+            classify_regime(
+                trend_efficiency=float(data["regime_trend_efficiency_20"].iloc[i]),
+                realized_volatility=float(data["realized_vol"].iloc[i]),
+                trend_low=regime_edges["trend_low"], trend_high=regime_edges["trend_high"],
+                volatility_low=regime_edges["vol_low"], volatility_high=regime_edges["vol_high"],
+            ) for i in rows
+        ], dtype=str)
+    fold_regimes = [regime_for_rows(fold) for fold in tournament_folds]
+    regime_tournament = select_regime_experts(
+        candidate_oof, common_fold_labels, fold_regimes,
+        ensemble_selection["weights"], min_regime_rows=60,
+        prior_strength=250.0, temperature=0.15, min_improvement=0.002,
+    )
+    regime_weights_by_regime = regime_tournament["weights_by_regime"]
+    regime_tournament["regime_boundaries_training_only"] = regime_edges
+
     def calibrated_ensemble(rows):
-        probs = np.zeros((len(rows), 3))
-        for weight, name in zip(weights, names):
-            if weight:
-                probs += weight * calibrated_model(name, rows)
-        return probs
+        from .regime_ensemble import apply_regime_weights
+        member_probabilities = {name: calibrated_model(name, rows) for name in names}
+        return apply_regime_weights(
+            member_probabilities, regime_for_rows(rows), regime_weights_by_regime
+        )
 
     # Thresholds are selected only on the later, disjoint policy-selection slice.
     selection_probs = calibrated_ensemble(policy_rows)
@@ -1106,6 +1138,8 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
         "class_counts": {str(int(k)): int(v) for k, v in zip(*np.unique(y, return_counts=True))},
         "random_seed": 41,
         "ensemble_weights": dict(zip(names, map(float, weights))),
+        "regime_tournament": regime_tournament,
+        "regime_weights_by_regime": regime_weights_by_regime,
         "model_tournament": {
             "selection_method": "three-fold expanding-window calibrated log loss with instability penalty",
             "candidate_selection_rows": int(len(tournament_rows)),
@@ -1256,8 +1290,7 @@ def predict_latest(pair: str, candles: pd.DataFrame, model_dir="models_phoenix3"
         raise ValueError("Model ensemble weights must be non-negative and sum to one")
     # Zero-weight challengers must not vote on the forecast: only the active
     # champion contributes probabilities, directional consensus and confidence.
-    names = [name for name, weight in weight_values.items() if weight > 0]
-    probs = np.zeros((1, 3))
+    names = list(weight_values)
     calibrated_members = {}
     for name in names:
         artifact_path = root / f"{pair}_{name}.joblib"
@@ -1272,13 +1305,37 @@ def predict_latest(pair: str, candles: pd.DataFrame, model_dir="models_phoenix3"
         cp = np.clip(cp, 1e-5, None)
         cp /= cp.sum()
         calibrated_members[name] = cp
-        probs[0] += weight_values[name] * cp
-    p = probs[0]
+    latest_features = f.iloc[-1]
+    regime_cutoffs = report.get("market_regime_cutoffs")
+    if not isinstance(regime_cutoffs, dict) or regime_cutoffs.get("method") != "training_partition_tertiles_only":
+        raise ValueError("Model report is missing training-only market regime cutoffs")
+    from .intelligence import classify_regime
+    regime = classify_regime(
+        trend_efficiency=float(latest_features["regime_trend_efficiency_20"]),
+        realized_volatility=float(latest_features["realized_vol"]),
+        trend_low=float(regime_cutoffs["trend_efficiency_low"]),
+        trend_high=float(regime_cutoffs["trend_efficiency_high"]),
+        volatility_low=float(regime_cutoffs["realized_volatility_low"]),
+        volatility_high=float(regime_cutoffs["realized_volatility_high"]),
+    )
+    from .regime_ensemble import apply_regime_weights
+    regime_maps = report.get("regime_weights_by_regime")
+    if isinstance(regime_maps, dict) and "__GLOBAL__" in regime_maps:
+        p = apply_regime_weights(
+            {name: cp.reshape(1, 3) for name, cp in calibrated_members.items()},
+            np.asarray([regime]), regime_maps,
+        )[0]
+        effective_weights = regime_maps.get(regime, regime_maps["__GLOBAL__"])
+    else:
+        p = sum(weight_values[name] * calibrated_members[name] for name in names)
+        effective_weights = weight_values
+    active_members = {name: cp for name, cp in calibrated_members.items()
+                      if float(effective_weights.get(name, 0.0)) > 0}
     flex_decision = _flex_decision(p, report.get("flex_policy"))
     # These are ensemble-member votes, not the separate research specialist families.
     ensemble_member_votes = {
         name: ("BUY" if cp[2] >= cp[0] else "SELL")
-        for name, cp in calibrated_members.items()
+        for name, cp in active_members.items()
     }
     buy_votes = sum(v == "BUY" for v in ensemble_member_votes.values())
     sell_votes = sum(v == "SELL" for v in ensemble_member_votes.values())
@@ -1309,19 +1366,7 @@ def predict_latest(pair: str, candles: pd.DataFrame, model_dir="models_phoenix3"
         side_validation = {}
     validated_win_rate = side_validation.get("validated_win_rate_pct")
     confidence_tier = "HIGHER_RELATIVE_CONFIDENCE" if directional_confidence >= 0.60 else "LOWER_RELATIVE_CONFIDENCE"
-    from .intelligence import classify_regime, data_integrity_report, prediction_explanation
-    latest_features = f.iloc[-1]
-    regime_cutoffs = report.get("market_regime_cutoffs")
-    if not isinstance(regime_cutoffs, dict) or regime_cutoffs.get("method") != "training_partition_tertiles_only":
-        raise ValueError("Model report is missing training-only market regime cutoffs")
-    regime = classify_regime(
-        trend_efficiency=float(latest_features["regime_trend_efficiency_20"]),
-        realized_volatility=float(latest_features["realized_vol"]),
-        trend_low=float(regime_cutoffs["trend_efficiency_low"]),
-        trend_high=float(regime_cutoffs["trend_efficiency_high"]),
-        volatility_low=float(regime_cutoffs["realized_volatility_low"]),
-        volatility_high=float(regime_cutoffs["realized_volatility_high"]),
-    )
+    from .intelligence import data_integrity_report, prediction_explanation
     data_health = data_integrity_report(candles)
     if not data_health.get("healthy", False):
         # Preserve the forced directional forecast, but never qualify a trade
