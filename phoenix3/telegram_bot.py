@@ -109,7 +109,7 @@ class PhoenixTelegramBot:
             return []
         response = httpx.get(
             f"{self.canonical_api}/api/predictions",
-            headers={"Authorization": f"Bearer {self.canonical_token}"},
+            headers={"X-Phoenix-Telegram-Key": self.canonical_token},
             timeout=8.0,
         )
         response.raise_for_status()
@@ -215,7 +215,7 @@ class PhoenixTelegramBot:
         try:
             response = httpx.get(
                 f"{self.canonical_api}/api/status",
-                headers={"Authorization": f"Bearer {self.canonical_token}"},
+                headers={"X-Phoenix-Telegram-Key": self.canonical_token},
                 timeout=8.0,
             )
             response.raise_for_status()
