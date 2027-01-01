@@ -75,6 +75,10 @@ def test_matched_macro_ablation_uses_same_forward_folds_and_three_feature_sets()
         "technical_only", "macro_only", "technical_plus_macro"
     }
     assert all(len(v["folds"]) == 3 for v in report["comparisons"].values())
+    assert report["purge_bars"] == 2
+    for comparison in report["comparisons"].values():
+        for fold in comparison["folds"]:
+            assert pd.Timestamp(fold["train_end"]) <= pd.Timestamp(fold["test_start"]) - pd.Timedelta(minutes=30)
     assert report["locked_test"] is False
     assert report["model_promotion_allowed"] is False
 
