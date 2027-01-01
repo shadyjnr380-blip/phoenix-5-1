@@ -25,7 +25,7 @@ MODEL_DIR = Path(os.environ.get("PHOENIX_OTC_MODEL_DIR", "/data/phoenix3_pocket_
 CANDIDATE_DIR = Path(os.environ.get("PHOENIX_OTC_CANDIDATE_DIR", "/data/phoenix3_pocket_option_otc_candidates"))
 REVIEW_DIR = Path(os.environ.get("PHOENIX_OTC_REVIEW_DIR", "/data/phoenix3_pocket_option_otc_reviews"))
 FEED_ID = "POCKET_OPTION_DEMO_OTC_V1"
-MIN_M15_BARS = int(os.environ.get("PHOENIX_OTC_MIN_M15_BARS", "1200"))
+MIN_M15_BARS = int(os.environ.get("PHOENIX_OTC_MIN_M15_BARS", "1500"))
 PAYOUT_ASSUMPTION = float(os.environ.get("PHOENIX_OTC_PAYOUT_ASSUMPTION", "0.80"))
 
 _lock = threading.RLock()
@@ -99,28 +99,55 @@ def feed_status():
 
 
 def load_verified_candles():
-    """Return completed M1 bars (bar-start index) and M15 bars (bar-close index)."""
+    """Return M1 bars (bar-start index) and M15 bars (bar-close index), sourced only from Pocket Option."""
     with _db() as con:
-        rows = con.execute(
-            "SELECT timestamp_ms,price FROM otc_ticks WHERE symbol='EURUSD_otc' ORDER BY timestamp_ms"
-        ).fetchall()
-    if len(rows) < 10:
-        return pd.DataFrame(), pd.DataFrame()
-    frame = pd.DataFrame([(int(r["timestamp_ms"]), float(r["price"])) for r in rows],
-                         columns=["timestamp_ms", "price"])
-    frame = frame.drop_duplicates(["timestamp_ms", "price"]).sort_values("timestamp_ms")
-    idx = pd.to_datetime(frame["timestamp_ms"], unit="ms", utc=True)
-    ticks = pd.Series(frame["price"].to_numpy(dtype=float), index=idx).sort_index()
-    m1 = ticks.resample("1min", label="left", closed="left").ohlc().dropna()
+        ticks = con.execute("SELECT timestamp_ms,price FROM otc_ticks WHERE symbol='EURUSD_otc' ORDER BY timestamp_ms").fetchall()
+        try:
+            history = con.execute("SELECT timeframe_s,timestamp_s,open,high,low,close FROM otc_history_candles WHERE symbol='EURUSD_otc' ORDER BY timeframe_s,timestamp_s").fetchall()
+        except sqlite3.OperationalError:
+            history = []
     current_minute = pd.Timestamp.now(tz="UTC").floor("min")
-    m1 = m1[(m1.index + pd.Timedelta(minutes=1)) <= current_minute]
+    m1_parts = []
+    history_m15_parts = []
+    if history:
+        hdf = pd.DataFrame([dict(row) for row in history])
+        for period in (60, 900):
+            part = hdf[hdf["timeframe_s"] == period].copy()
+            if part.empty:
+                continue
+            part["timestamp"] = pd.to_datetime(part["timestamp_s"], unit="s", utc=True)
+            part = part.set_index("timestamp")[["open", "high", "low", "close"]].sort_index()
+            if period == 60:
+                part = part[(part.index + pd.Timedelta(seconds=60)) <= current_minute]
+                m1_parts.append(part)
+            else:
+                part.index = part.index + pd.Timedelta(seconds=900)
+                part = part[part.index <= current_minute]
+                history_m15_parts.append(part)
+    if ticks:
+        frame = pd.DataFrame([(int(row["timestamp_ms"]), float(row["price"])) for row in ticks], columns=["timestamp_ms", "price"])
+        frame = frame.drop_duplicates(["timestamp_ms", "price"]).sort_values("timestamp_ms")
+        idx = pd.to_datetime(frame["timestamp_ms"], unit="ms", utc=True)
+        series = pd.Series(frame["price"].to_numpy(dtype=float), index=idx).sort_index()
+        live_m1 = series.resample("1min", label="left", closed="left").ohlc().dropna()
+        live_m1 = live_m1[(live_m1.index + pd.Timedelta(minutes=1)) <= current_minute]
+        m1_parts.append(live_m1)
+    if not m1_parts:
+        return pd.DataFrame(), pd.DataFrame()
+    m1 = pd.concat(m1_parts).sort_index()
+    m1 = m1[~m1.index.duplicated(keep="last")]
+    m1 = m1[["open", "high", "low", "close"]].dropna()
     if m1.empty:
         return m1, pd.DataFrame()
-    m15 = m1.resample("15min", label="right", closed="left").agg(
+    m15_live = m1.resample("15min", label="right", closed="left").agg(
         {"open": "first", "high": "max", "low": "min", "close": "last"}
     )
     counts = m1["close"].resample("15min", label="right", closed="left").count()
-    m15 = m15[(counts == 15)].dropna()
+    m15_live = m15_live[counts == 15].dropna()
+    m15_parts = history_m15_parts + ([m15_live] if not m15_live.empty else [])
+    m15 = pd.concat(m15_parts).sort_index() if m15_parts else pd.DataFrame()
+    if not m15.empty:
+        m15 = m15[~m15.index.duplicated(keep="last")].dropna()
     return m1, m15
 
 
