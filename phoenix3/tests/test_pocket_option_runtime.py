@@ -62,9 +62,9 @@ def test_feed_status_rejects_wrong_host_and_stale_ticks(tmp_path, monkeypatch):
 
 def test_live_ticks_aggregate_to_completed_m1_and_m15_bars(tmp_path, monkeypatch):
     db_path = make_db(tmp_path, monkeypatch)
-    start = datetime.now(timezone.utc).replace(second=0, microsecond=0) - timedelta(minutes=40)
+    start = pd.Timestamp.now(tz="UTC").floor("15min").to_pydatetime() - timedelta(minutes=60)
     rows = []
-    for minute in range(40):
+    for minute in range(60):
         for second, delta in ((5, 0.0), (35, 0.0001)):
             ts = start + timedelta(minutes=minute, seconds=second)
             rows.append(("EURUSD_otc", int(ts.timestamp()*1000), 1.05 + minute*0.00001 + delta,
@@ -110,9 +110,9 @@ def test_signal_loop_refuses_to_start_without_otc_champion(tmp_path, monkeypatch
 
 def test_history_m1_candles_are_loaded_without_fabricating_ticks(tmp_path, monkeypatch):
     db_path = make_db(tmp_path, monkeypatch)
-    start = datetime.now(timezone.utc).replace(second=0, microsecond=0) - timedelta(minutes=40)
+    start = pd.Timestamp.now(tz="UTC").floor("15min").to_pydatetime() - timedelta(minutes=60)
     rows = []
-    for minute in range(35):
+    for minute in range(60):
         ts = start + timedelta(minutes=minute)
         price = 1.05 + minute * 0.00001
         rows.append(("EURUSD_otc", 60, int(ts.timestamp()), price, price + 0.00002,
