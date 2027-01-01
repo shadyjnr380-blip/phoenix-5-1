@@ -1,7 +1,7 @@
 name: PHOENIX checks
 on:
   push:
-    branches: [main]
+    branches: [phoenix-3-0-pro]
   pull_request:
 jobs:
   test:
