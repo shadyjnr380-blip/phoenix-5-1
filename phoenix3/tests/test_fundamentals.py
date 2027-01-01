@@ -86,7 +86,7 @@ def test_surprise_lookback_excludes_stale_history_and_flags_missing_data():
 def test_high_impact_event_features_track_pre_and_post_event_windows():
     decisions = pd.to_datetime([
         "2025-01-02T12:00:00Z",
-        "2025-01-02T13:30:00Z",
+        "2025-01-02T14:30:00Z",
         "2025-01-02T15:30:00Z",
     ])
     calendar = pd.DataFrame([
@@ -97,8 +97,9 @@ def test_high_impact_event_features_track_pre_and_post_event_windows():
         decisions, "EURUSD", calendar=calendar, event_horizon_minutes=240
     )
     assert result.iloc[0]["macro_quote_minutes_to_high_impact_event"] == 120.0
-    assert result.iloc[1]["macro_quote_minutes_since_high_impact_event"] == 0.0
+    assert result.iloc[1]["macro_quote_minutes_since_high_impact_event"] == 30.0
     assert result.iloc[1]["macro_quote_high_impact_event_within_60m_after"] == 1.0
+    assert result.iloc[2]["macro_quote_minutes_since_high_impact_event"] == 90.0
     assert result.iloc[2]["macro_quote_high_impact_event_within_60m_after"] == 0.0
     # The low-importance EUR event must not trigger a high-impact warning.
     assert result.iloc[0]["macro_base_high_impact_event_within_60m_after"] == 0.0
