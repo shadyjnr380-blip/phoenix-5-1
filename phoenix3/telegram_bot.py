@@ -3,8 +3,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
-import hashlib
-import json
 import os
 import sqlite3
 from contextlib import contextmanager
@@ -12,11 +10,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import httpx
-import pandas as pd
 
-from .biquote_collector import PAIRS
-from .itick_collector import ItickCollector, MODEL_FEED_TYPE
-from .learning import LearningStore
 
 log = logging.getLogger("phoenix3.telegram")
 
@@ -51,21 +45,10 @@ class PhoenixTelegramBot:
         self.canonical_api = os.environ.get("PHOENIX_CANONICAL_API_URL", "").strip().rstrip("/")
         self.canonical_token = os.environ.get("PHOENIX_CANONICAL_API_TOKEN", os.environ.get("ENGINE30_CONTROL_TOKEN", "")).strip()
         self.db_path = Path(os.environ.get("PHOENIX_DB_PATH", "/data/phoenix_biquote.sqlite3"))
-        self.collector = ItickCollector(db_path=self.db_path)
-        self.learning = LearningStore(self.db_path)
         with self.connect() as db:
             db.execute("""CREATE TABLE IF NOT EXISTS phoenix3_telegram_state (
                 key TEXT PRIMARY KEY, value TEXT NOT NULL
             )""")
-            db.execute("""CREATE TABLE IF NOT EXISTS phoenix3_forecast_results (
-                signal_candle TEXT PRIMARY KEY, pair TEXT NOT NULL,
-                direction TEXT NOT NULL, qualified_direction TEXT NOT NULL,
-                entry_time TEXT NOT NULL, expiry_time TEXT NOT NULL,
-                entry_price REAL, exit_price REAL,
-                forced_result TEXT, qualified_result TEXT,
-                settled_at TEXT, notified_at TEXT
-            )""")
-        self.ensure_forecast_results_v2()
 
     @contextmanager
     def connect(self):
@@ -161,7 +144,7 @@ class PhoenixTelegramBot:
 
     def format_signal(self, results, scheduled=False, now=None):
         if not results:
-            return ("PHOENIX 3.0 PRO • NO CANONICAL FORECAST\\n"
+            return ("PHOENIX 3.0 PRO • NO CANONICAL FORECAST\n"
                     "The shared Pocket Option EUR/USD OTC prediction journal has no eligible record. "
                     "No alternate feed or local model is used.")
         best = self.best_prediction(results)
@@ -175,7 +158,7 @@ class PhoenixTelegramBot:
             return ""
         signal = str(best.get("directional_forecast", "NO SIGNAL")).upper()
         if signal not in ("BUY", "SELL", "WAIT", "NO SIGNAL"):
-            return "PHOENIX 3.0 PRO • NO SIGNAL\\nUnrecognised canonical direction; blocked."
+            return "PHOENIX 3.0 PRO • NO SIGNAL\nUnrecognised canonical direction; blocked."
         confidence = best.get("forecast_confidence")
         confidence_line = (
             f"DIRECTIONAL CONFIDENCE: {float(confidence) * 100:.1f}% (model score; not a guaranteed win probability)"
@@ -185,100 +168,26 @@ class PhoenixTelegramBot:
         entry_price = best.get("entry_price")
         entry_line = f"REFERENCE ENTRY: {float(entry_price):.6f}" if entry_price is not None else "REFERENCE ENTRY: awaiting scheduled M1 open"
         return (
-            "PHOENIX 3.0 PRO • PAPER FORECAST\\n"
-            "PAIR: EUR/USD OTC\\n"
-            f"DIRECTION: {signal}\\n"
-            "SOURCE: authenticated Pocket Option OTC feed via canonical brain\\n"
-            f"{confidence_line}\\n"
-            f"{entry_line}\\n"
-            f"ENTRY: {entry.strftime('%H:%M:%S UTC')}\\n"
-            f"EXPIRY: {expiry.strftime('%H:%M:%S UTC')}\\n"
-            f"RECORD: #{best.get('prediction_id', 'unknown')}\\n"
+            "PHOENIX 3.0 PRO • PAPER FORECAST\n"
+            "PAIR: EUR/USD OTC\n"
+            f"DIRECTION: {signal}\n"
+            "SOURCE: authenticated Pocket Option OTC feed via canonical brain\n"
+            f"{confidence_line}\n"
+            f"{entry_line}\n"
+            f"ENTRY: {entry.strftime('%H:%M:%S UTC')}\n"
+            f"EXPIRY: {expiry.strftime('%H:%M:%S UTC')}\n"
+            f"RECORD: #{best.get('prediction_id', 'unknown')}\n"
             "Dashboard and Telegram share this same journal record. Paper/demo only."
         )
 
-    def record_learning_forecasts(self, predictions):
-        # Learning and outcome recording belong to the canonical backend, not Telegram.
-        return 0
-
-    def settle_learning_forecasts(self):
-        # Telegram must never settle from its former iTick database.
-        return 0
-
-    def ensure_forecast_results_v2(self):
-        """Use pair+candle identity so simultaneous FX pairs cannot overwrite each other."""
-        with self.connect() as db:
-            db.execute("""CREATE TABLE IF NOT EXISTS phoenix3_forecast_results_v2 (
-                signal_candle TEXT NOT NULL, pair TEXT NOT NULL,
-                direction TEXT NOT NULL, qualified_direction TEXT NOT NULL,
-                entry_time TEXT NOT NULL, expiry_time TEXT NOT NULL,
-                entry_price REAL, exit_price REAL,
-                forced_result TEXT, qualified_result TEXT,
-                settled_at TEXT, notified_at TEXT,
-                telegram_accepted_at TEXT, entry_delay_seconds REAL,
-                PRIMARY KEY(signal_candle, pair)
-            )""")
-            columns = {row[1] for row in db.execute("PRAGMA table_info(phoenix3_forecast_results_v2)")}
-            if "telegram_accepted_at" not in columns:
-                db.execute("ALTER TABLE phoenix3_forecast_results_v2 ADD COLUMN telegram_accepted_at TEXT")
-            if "entry_delay_seconds" not in columns:
-                db.execute("ALTER TABLE phoenix3_forecast_results_v2 ADD COLUMN entry_delay_seconds REAL")
-            # Preserve legacy records while moving all new writes to the composite key.
-            db.execute("""INSERT OR IGNORE INTO phoenix3_forecast_results_v2
-                (signal_candle,pair,direction,qualified_direction,entry_time,expiry_time,
-                 entry_price,exit_price,forced_result,qualified_result,settled_at,notified_at)
-                SELECT signal_candle,pair,direction,qualified_direction,entry_time,expiry_time,
-                       entry_price,exit_price,forced_result,qualified_result,settled_at,notified_at
-                FROM phoenix3_forecast_results""")
-
-    def record_forecast(self, prediction, delivered_at=None):
-        self.ensure_forecast_results_v2()
-        close_time = prediction["close_time"]
-        entry_time = close_time + timedelta(seconds=60)
-        expiry_time = entry_time + timedelta(minutes=15)
-        accepted = delivered_at or datetime.now(timezone.utc)
-        if accepted.tzinfo is None:
-            raise ValueError("Telegram acceptance time must include a timezone")
-        accepted = accepted.astimezone(timezone.utc)
-        delay_seconds = (accepted - entry_time).total_seconds()
-        with self.connect() as db:
-            db.execute(
-                """INSERT OR IGNORE INTO phoenix3_forecast_results_v2
-                (signal_candle,pair,direction,qualified_direction,entry_time,expiry_time,
-                 telegram_accepted_at,entry_delay_seconds)
-                VALUES(?,?,?,?,?,?,?,?)""",
-                (close_time.isoformat(), prediction["pair"],
-                 str(prediction.get("directional_forecast", "WAIT")).upper(),
-                 str(prediction.get("qualified_signal", "WAIT")).upper(),
-                 entry_time.isoformat(), expiry_time.isoformat(),
-                 accepted.isoformat(), float(delay_seconds)),
-            )
-
-    def results_text(self):
-        predictions = sorted(self.predictions(), key=lambda item: item["close_time"], reverse=True)
-        lines = ["PHOENIX 3.0 PRO • SHARED PAPER JOURNAL"]
-        if not predictions:
-            return "\\n".join(lines + ["No canonical Pocket Option OTC records are available."])
-        for item in predictions[:15]:
-            lines.append(
-                f"#{item['prediction_id']} {item['directional_forecast']} — "
-                f"{item.get('outcome', 'PENDING')} — {item['close_time'].strftime('%Y-%m-%d %H:%M UTC')}"
-            )
-        lines.append("Results are read from the same backend journal used by the dashboard.")
-        return "\\n".join(lines)
-
-    async def settle_due_forecasts(self, client, chat_id):
-        # Canonical backend owns settlement and sends one immutable outcome record.
-        return 0
-
     def condition_diagnostics_text(self):
-        return ("PHOENIX 3.0 PRO • DAILY REVIEW\\n"
+        return ("PHOENIX 3.0 PRO • DAILY REVIEW\n"
                 "Condition diagnostics are generated by the canonical backend review service. "
                 "Telegram does not calculate a separate model or performance report.")
 
     def availability_status_text(self):
         if not self.canonical_api or not self.canonical_token:
-            return ("PHOENIX 3.0 PRO • CONNECTION REQUIRED\\n"
+            return ("PHOENIX 3.0 PRO • CONNECTION REQUIRED\n"
                     "The Telegram delivery client is not configured with the canonical API. "
                     "No iTick or alternate-feed fallback is permitted.")
         try:
@@ -292,17 +201,17 @@ class PhoenixTelegramBot:
             feed = state.get("feed", {})
             signals = state.get("signals", {})
             return (
-                "PHOENIX 3.0 PRO • CANONICAL STATUS\\n"
-                f"Pocket Option feed: {feed.get('status', 'UNKNOWN')}\\n"
-                f"Signal worker: {signals.get('status', 'UNKNOWN')}\\n"
-                f"Detail: {feed.get('detail', 'No detail')}\\n"
+                "PHOENIX 3.0 PRO • CANONICAL STATUS\n"
+                f"Pocket Option feed: {feed.get('status', 'UNKNOWN')}\n"
+                f"Signal worker: {signals.get('status', 'UNKNOWN')}\n"
+                f"Detail: {feed.get('detail', 'No detail')}\n"
                 "Telegram is a delivery client only; it does not run an independent predictor."
             )
         except Exception as exc:
-            return f"PHOENIX 3.0 PRO • CANONICAL API UNAVAILABLE\\n{type(exc).__name__}; no fallback feed is used."
+            return f"PHOENIX 3.0 PRO • CANONICAL API UNAVAILABLE\n{type(exc).__name__}; no fallback feed is used."
 
     def status_text(self):
-        return self.availability_status_text() + "\\n" + self.results_text().splitlines()[0]
+        return self.availability_status_text() + "\n" + self.results_text().splitlines()[0]
 
     async def handle_update(self, client, update):
         message = update.get("message") or update.get("edited_message") or {}
@@ -329,10 +238,10 @@ class PhoenixTelegramBot:
             return
         command = text.split()[0].split("@")[0].lower()
         if command == "/start":
-            await self.send(client, chat_id, "PHOENIX 3 is active. Checking market data and models now.")
+            await self.send(client, chat_id, "PHOENIX 3.0 PRO delivery client is active. Reading the canonical prediction service only.")
             await self.send(client, chat_id, self.availability_status_text())
         elif command == "/help":
-            await self.send(client, chat_id, "Commands: /start — activate/check service; /status — feed and model status; /last — latest forecast; /results — settled paper outcomes; /diagnostics — verified win/loss patterns by market condition. PHOENIX 3 scans automatically after activation and sends BUY/SELL forecasts when valid data is ready.")
+            await self.send(client, chat_id, "Commands: /start — activate/check service; /status — feed and model status; /last — latest forecast; /results — settled paper outcomes; /diagnostics — verified win/loss patterns by market condition. PHOENIX 3.0 PRO reads the canonical backend; it does not run a separate predictor.")
         elif command == "/status":
             await self.send(client, chat_id, self.status_text())
         elif command == "/last":
@@ -371,7 +280,7 @@ class PhoenixTelegramBot:
                         await self.handle_update(client, update)
                         self.set_state("update_offset", offset)
                     owner = self.state("owner_chat_id")
-                            results = self.predictions()
+                    results = self.predictions()
                     if results:
                         last_status_notice = None
                         if owner:
@@ -394,7 +303,7 @@ class PhoenixTelegramBot:
                     log.warning("Telegram polling/send attempt failed: %s", _safe_telegram_error(exc))
                     owner = self.state("owner_chat_id")
                     error_notice = (
-                        f"PHOENIX 3 • PROCESSING ERROR\\n"
+                        f"PHOENIX 3 • PROCESSING ERROR\n"
                         f"Prediction check failed ({type(exc).__name__}). "
                         "The bot is retrying automatically; no prediction was fabricated."
                     )
