@@ -239,11 +239,12 @@ def import_pair_archives(pair, start, end, output_dir, client=None):
     banks_payload = client.get("/central-banks/")
     banks = _records(banks_payload)
     rate_records = []
-    target_codes = set(country_codes.values())
     for bank in banks:
         bank_country = str(bank.get("country") or bank.get("country_code") or "").upper()
         bank_code = bank.get("code")
-        if bank_country not in target_codes or not bank_code:
+        if not bank_code or bank_country not in COUNTRY_CURRENCY:
+            continue
+        if COUNTRY_CURRENCY[bank_country] not in currencies:
             continue
         detail = client.get(f"/central-banks/{bank_code}/", {"start": start})
         detail_data = detail.get("data", detail) if isinstance(detail, dict) else detail
