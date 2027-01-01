@@ -325,11 +325,27 @@ class ItickCollector:
     async def run_forever(self):
         async with httpx.AsyncClient(timeout=30.0) as client:
             await self.backfill(client)
-            try:
-                await asyncio.to_thread(self.train_and_validate)
-            except Exception:
-                log.exception("iTick data is archived but model validation did not pass")
+            # Bootstrap and scheduled retrains are ALWAYS isolated candidates.
+            # Never write a newly trained model into the active inference directory.
             retrain_interval = max(3600, int(os.environ.get("PHOENIX_RETRAIN_INTERVAL_SECONDS", "21600")))
+
+            async def train_candidate(reason):
+                stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+                candidate_dir = Path("/data/phoenix3_candidates") / stamp
+                try:
+                    reports = await asyncio.to_thread(self.train_and_validate, str(candidate_dir))
+                    log.info(
+                        "Research candidate completed reason=%s path=%s pairs=%s; "
+                        "active champion unchanged and human approval required",
+                        reason, candidate_dir, ",".join(sorted(reports))
+                    )
+                except Exception:
+                    log.exception(
+                        "Research candidate failed reason=%s; active champion unchanged",
+                        reason
+                    )
+
+            await train_candidate("startup")
             next_research_at = asyncio.get_running_loop().time() + retrain_interval
             while True:
                 try:
@@ -337,17 +353,11 @@ class ItickCollector:
                 except Exception:
                     log.exception("iTick live collection failed; will retry")
                 if asyncio.get_running_loop().time() >= next_research_at:
-                    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-                    candidate_dir = Path("/data/phoenix3_candidates") / stamp
-                    try:
-                        reports = await asyncio.to_thread(self.train_and_validate, str(candidate_dir))
-                        log.info("Continuous research candidate completed path=%s pairs=%s; candidate was not promoted", candidate_dir, ",".join(sorted(reports)))
-                    except Exception:
-                        log.exception("Continuous research candidate failed; active model artifacts were not changed")
+                    await train_candidate("scheduled")
                     next_research_at = asyncio.get_running_loop().time() + retrain_interval
                 await asyncio.sleep(RATE_INTERVAL)
 
-    def train_and_validate(self, output_dir="/data/phoenix3_itick_models"):
+    def train_and_validate(self, output_dir):
         from .engine import research
         output = Path(output_dir)
         output.mkdir(parents=True, exist_ok=True)
