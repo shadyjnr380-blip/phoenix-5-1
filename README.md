@@ -9,8 +9,8 @@ PHOENIX 3.0 PRO is a paper-only FX research and forecasting system. The canonica
 - The canonical development branch is `phoenix-3-0-pro`.
 - The isolated Railway development gateway is connected to that branch.
 - The Android client is a bundled dashboard client; it does not contain an independent prediction model.
-- The Pocket Option Android bridge is a separate read-only capture prototype. Its current API is phone-local and is not yet a cloud feed.
-- The existing Telegram bot still contains a separate iTick prediction path. It is not yet connected to the canonical OTC signal service.
+- The Pocket Option Android bridge now includes a secure read-only cloud relay for EURUSD_otc live ticks and historical M1/M15 candles; its updated APK still requires a real-device authenticated-session test.
+- The canonical Telegram client now reads only the shared prediction journal and has no local predictor. The production Railway bot has not yet been switched to this branch.
 - Live Pocket Option EUR/USD OTC signals are disabled until the authenticated feed, canonical runtime, settlement and Telegram delivery pass end-to-end tests.
 
 ## Safety and evidence rules
@@ -36,4 +36,4 @@ python -m compileall -q phoenix3
 python -m pytest -q phoenix3/tests
 ```
 
-See [PHOENIX_UNIFIED_ARCHITECTURE.md](PHOENIX_UNIFIED_ARCHITECTURE.md) and [PHOENIX_3_0_PRO_SOURCE_OF_TRUTH.md](PHOENIX_3_0_PRO_SOURCE_OF_TRUTH.md) for integration requirements and release controls.
+See [PHOENIX_UNIFIED_ARCHITECTURE.md](PHOENIX_UNIFIED_ARCHITECTURE.md), [PHOENIX_3_0_PRO_SOURCE_OF_TRUTH.md](PHOENIX_3_0_PRO_SOURCE_OF_TRUTH.md), and [PHOENIX_3_0_PRO_BRANCH_POLICY.md](PHOENIX_3_0_PRO_BRANCH_POLICY.md) for the architecture, remaining verification gates and branch policy.
