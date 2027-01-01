@@ -728,19 +728,18 @@ def test_predict_latest_always_returns_directional_forecast_with_specialist_vote
     assert result["qualified_signal"] == "WAIT"
 
 
-def test_forced_direction_backtest_matches_live_ensemble_majority_rule():
+def test_forced_direction_backtest_uses_weighted_ensemble_probabilities():
     from phoenix3.engine import _ensemble_vote_directions
 
-    # Weighted ensemble slightly favours BUY, but 2 of 3 active members vote SELL.
+    # Member majority disagrees with the weighted aggregate on the first row.
     ensemble = np.array([[0.40, 0.05, 0.55], [0.45, 0.10, 0.45]])
     members = {
         "a": np.array([[0.70, 0.10, 0.20], [0.30, 0.10, 0.60]]),
         "b": np.array([[0.65, 0.10, 0.25], [0.40, 0.10, 0.50]]),
         "c": np.array([[0.10, 0.10, 0.80], [0.20, 0.10, 0.70]]),
     }
-    # First row: SELL majority despite ensemble probability leaning BUY.
-    # Second row: BUY majority despite an exact ensemble pBUY/pSELL tie.
-    assert _ensemble_vote_directions(members, ensemble).tolist() == [-1, 1]
+    # The weighted aggregate determines direction; ties resolve consistently to BUY.
+    assert _ensemble_vote_directions(members, ensemble).tolist() == [1, 1]
 
 
 def test_forced_direction_vote_tie_uses_weighted_ensemble_probability():
