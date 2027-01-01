@@ -434,3 +434,17 @@ def test_learning_ledger_skips_forecasts_with_unhealthy_market_data(tmp_path):
     with bot.learning.connect() as db:
         count = db.execute("SELECT COUNT(*) FROM forecasts").fetchone()[0]
     assert count == 0
+
+
+def test_condition_diagnostics_text_explains_insufficient_samples(tmp_path):
+    bot = make_bot(tmp_path)
+    close_time = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+    bot.predictions = lambda: [{
+        "pair": "EURUSD", "model_version": "v-test",
+        "close_time": close_time, "directional_forecast": "BUY",
+        "forecast_confidence": 0.6, "data_integrity": {"healthy": True, "flags": []},
+    }]
+    text = bot.condition_diagnostics_text()
+    assert "VERIFIED CONDITION DIAGNOSTICS" in text
+    assert "No condition-level outcomes recorded yet." in text
+    assert "Only verified outcomes are counted" in text
