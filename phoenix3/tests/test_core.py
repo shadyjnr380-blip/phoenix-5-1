@@ -1167,3 +1167,39 @@ def test_feature_quality_diagnostics_use_training_rows_and_report_redundancy():
     assert result["features"][2]["std_train"] == 0.0
     assert result["high_correlation_pairs"][0]["feature_a"] in {"a", "b"}
     assert result["note"] == "Diagnostics only; no feature is automatically removed."
+
+
+def test_selective_directional_metrics_report_accuracy_and_coverage_without_claiming_win_probability():
+    from phoenix3.engine import _walk_forward_selective_directional_metrics
+    probabilities = [
+        np.array([
+            [0.90, 0.02, 0.08],
+            [0.05, 0.05, 0.90],
+            [0.40, 0.10, 0.50],
+            [0.50, 0.00, 0.50],
+        ])
+    ]
+    labels = [np.array([-1, 1, -1, 0])]
+    report = _walk_forward_selective_directional_metrics(
+        probabilities, labels, thresholds=(0.55, 0.80, 0.90)
+    )
+    low, high, strict = report["thresholds"]
+    assert low["selected_rows"] == 3
+    assert low["decisive_rows"] == 3
+    assert low["wins"] == 2 and low["losses"] == 1
+    assert low["accuracy_pct_excluding_wait"] == pytest.approx(200/3*1.0)
+    assert high["selected_rows"] == 2
+    assert high["decisive_rows"] == 2
+    assert high["accuracy_pct_excluding_wait"] == 100.0
+    assert strict["selected_rows"] == 2
+    assert "not calibrated win probability" in report["definition"]
+    assert high["coverage_pct_all_rows"] == 50.0
+
+
+def test_selective_directional_metrics_reject_invalid_thresholds():
+    from phoenix3.engine import _walk_forward_selective_directional_metrics
+    probs = [np.array([[0.4, 0.1, 0.5]])]
+    labels = [np.array([1])]
+    with pytest.raises(ValueError):
+        _walk_forward_selective_directional_metrics(probs, labels, thresholds=(0.7, 0.6))
+
