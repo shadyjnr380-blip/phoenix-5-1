@@ -362,7 +362,8 @@ public class MainActivity extends Activity {
         private boolean websocketSeen, websocketConnected, authenticated, hookSupported, hookInstalled;
         private int streamEventCount, textFrameCount, binaryFrameCount;
         private JSONObject latest;
-        private String pendingBinaryEvent = "";\n        private String lastParserEvent = "none";
+        private String pendingBinaryEvent = "";
+        private String lastParserEvent = "none";
 
         private JSONObject one(String key, Object value) {
             JSONObject j = new JSONObject();
@@ -506,7 +507,8 @@ public class MainActivity extends Activity {
                  .put("websocketSeen", websocketSeen).put("websocketConnected", websocketConnected)
                  .put("websocketHost", host).put("authenticated", authenticated)
                  .put("streamEventCount", streamEventCount).put("textFrameCount", textFrameCount)
-                 .put("binaryFrameCount", binaryFrameCount).put("lastFrameAt", lastFrameAt)\n                 .put("lastParserEvent", lastParserEvent);
+                 .put("binaryFrameCount", binaryFrameCount).put("lastFrameAt", lastFrameAt)
+                 .put("lastParserEvent", lastParserEvent);
             } catch (JSONException ignored) {}
             return j;
         }
