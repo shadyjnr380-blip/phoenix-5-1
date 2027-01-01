@@ -44,7 +44,7 @@ def test_telegram_reads_only_canonical_otc_journal(tmp_path, monkeypatch):
     assert items[0]["prediction_id"] == 7
     assert items[0]["directional_forecast"] == "BUY"
     assert called["url"] == "https://canonical.example/api/predictions"
-    assert called["headers"] == {"Authorization": "Bearer test-canonical-token"}
+    assert called["headers"] == {"X-Phoenix-Telegram-Key": "test-canonical-token"}
 
 
 def test_missing_canonical_configuration_fails_closed(tmp_path):
