@@ -271,6 +271,84 @@ class LearningStore:
                 "accuracy_pct_excluding_ties":accuracy*100 if accuracy is not None else None,
                 "brier":float(brier)}
 
+
+    def condition_performance(self, pair, model_version, *, limit=1000, min_decisive=30):
+        """Summarize verified outcomes by market regime, side and confidence band."""
+        if pair not in {"EURUSD", "GBPUSD"}:
+            raise ValueError("Unsupported pair")
+        if not isinstance(model_version, str) or not model_version.strip():
+            raise ValueError("model_version must be non-empty")
+        if int(limit) < 1 or int(min_decisive) < 1:
+            raise ValueError("limit and min_decisive must be positive")
+        with self.connect() as db:
+            rows = db.execute("""SELECT f.signal, f.feature_json, e.outcome
+                FROM forecasts f JOIN forecast_events e
+                  ON e.forecast_id=f.id AND e.event_type='OUTCOME_VERIFIED'
+                WHERE f.pair=? AND f.model_version=?
+                ORDER BY e.occurred_at DESC LIMIT ?""",
+                (pair, model_version, int(limit))).fetchall()
+        groups = {}
+        for signal, feature_json, outcome in rows:
+            if signal not in {"BUY", "SELL"} or outcome not in (-1, 0, 1):
+                continue
+            try:
+                features = json.loads(feature_json) if feature_json else {}
+            except (TypeError, ValueError, json.JSONDecodeError):
+                features = {}
+            regime = str(features.get("market_regime") or "UNKNOWN")
+            try:
+                confidence = float(features.get("directional_confidence"))
+            except (TypeError, ValueError):
+                confidence = float("nan")
+            if not np.isfinite(confidence):
+                band = "UNKNOWN"
+            elif confidence < 0.55:
+                band = "LOW"
+            elif confidence < 0.65:
+                band = "MEDIUM"
+            else:
+                band = "HIGH"
+            key = (regime, signal, band)
+            bucket = groups.setdefault(key, {"wins": 0, "losses": 0, "ties": 0})
+            if outcome == 0:
+                bucket["ties"] += 1
+            elif (signal == "BUY" and outcome == 1) or (signal == "SELL" and outcome == -1):
+                bucket["wins"] += 1
+            else:
+                bucket["losses"] += 1
+
+        summaries = []
+        for (regime, side, band), values in sorted(groups.items()):
+            wins, losses, ties = values["wins"], values["losses"], values["ties"]
+            decisive = wins + losses
+            total = decisive + ties
+            rate = wins / decisive if decisive else None
+            if decisive:
+                z = 1.96
+                denom = 1 + z*z/decisive
+                center = rate + z*z/(2*decisive)
+                margin = z*np.sqrt((rate*(1-rate)+z*z/(4*decisive))/decisive)
+                lower = max(0.0, (center-margin)/denom)
+                upper = min(1.0, (center+margin)/denom)
+            else:
+                lower = upper = None
+            summaries.append({
+                "regime": regime, "side": side, "confidence_band": band,
+                "signals": int(total), "decisive_signals": int(decisive),
+                "wins": int(wins), "losses": int(losses), "ties": int(ties),
+                "win_rate_pct_excluding_ties": 100*rate if rate is not None else None,
+                "wilson_95_pct_excluding_ties": [100*lower, 100*upper]
+                    if lower is not None else None,
+                "evidence": "SUFFICIENT" if decisive >= int(min_decisive) else "INSUFFICIENT",
+            })
+        summaries.sort(key=lambda row: (row["decisive_signals"], row["regime"], row["side"]), reverse=True)
+        return {
+            "pair": pair, "model_version": model_version,
+            "verified_forecasts": len(rows), "conditions": summaries,
+            "minimum_decisive_for_sufficient_evidence": int(min_decisive),
+            "verified_outcomes_only": True,
+        }
+
     def adaptive_weight_proposal(self, pair, *, min_outcomes=100, limit=1000):
         """Propose ensemble weights from matured verified forecasts with member snapshots.
 
