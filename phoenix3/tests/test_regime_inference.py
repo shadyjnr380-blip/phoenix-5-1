@@ -40,8 +40,8 @@ def test_regime_direction_uses_weighted_ensemble_when_member_majority_disagrees(
         "trend": {"a": .2, "b": .2, "c": .6},
         "range": {"a": .2, "b": .2, "c": .6},
     }
-    # The aggregate is authoritative: despite two SELL member votes, its
-    # weighted probabilities favour BUY in both regimes.
+    # The aggregate is authoritative: despite all three SELL member votes,
+    # its weighted probabilities favour BUY in both regimes.
     ensemble = np.array([[.45, .05, .50], [.45, .05, .50]])
     result = _regime_ensemble_vote_directions(probabilities, regimes, weights, ensemble)
     assert result.tolist() == [1, 1]
