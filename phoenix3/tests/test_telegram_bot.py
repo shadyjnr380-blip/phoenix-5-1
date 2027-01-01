@@ -392,3 +392,42 @@ def test_telegram_labels_empirical_confidence_and_uncalibrated_scores(tmp_path):
         "consensus_agreement_pct": 100,
     }])
     assert "RELATIVE DIRECTIONAL SCORE (NOT WIN PROBABILITY): 61.0%" in uncalibrated
+
+
+def test_format_signal_blocks_stale_market_data(tmp_path):
+    bot = make_bot(tmp_path)
+    close_time = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+    result = bot.format_signal([{
+        "pair": "EURUSD", "close_time": close_time,
+        "directional_forecast": "BUY", "qualified_signal": "BUY",
+        "forecast_confidence": 0.75, "consensus_agreement_pct": 90,
+        "data_integrity": {"healthy": False,
+                           "flags": [{"code": "M1_STALE_LATEST_CANDLE"}]},
+    }])
+    assert "FORECAST BLOCKED" in result
+    assert "DIRECTION: BUY" not in result
+    assert "M1_STALE_LATEST_CANDLE" in result
+
+
+def test_scheduled_signal_suppressed_when_market_data_is_unhealthy(tmp_path):
+    bot = make_bot(tmp_path)
+    close_time = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+    result = bot.format_signal([{
+        "pair": "EURUSD", "close_time": close_time,
+        "directional_forecast": "SELL", "qualified_signal": "SELL",
+        "data_integrity": {"healthy": False,
+                           "flags": [{"code": "STALE_LATEST_CANDLE"}]},
+    }], scheduled=True, now=close_time)
+    assert result == ""
+
+
+def test_learning_ledger_skips_forecasts_with_unhealthy_market_data(tmp_path):
+    bot = make_bot(tmp_path)
+    bot.record_learning_forecasts([{
+        "pair": "EURUSD", "close_time": datetime.now(timezone.utc),
+        "model_version": "test", "p_sell": 0.1, "p_wait": 0.1, "p_buy": 0.8,
+        "data_integrity": {"healthy": False, "flags": [{"code": "M1_STALE_LATEST_CANDLE"}]},
+    }])
+    with bot.learning.connect() as db:
+        count = db.execute("SELECT COUNT(*) FROM forecasts").fetchone()[0]
+    assert count == 0
