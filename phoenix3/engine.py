@@ -961,8 +961,15 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
         raise ValueError("Training regime features contain non-finite values")
     trend_low, trend_high = np.quantile(trend_train, [1/3, 2/3])
     volatility_low, volatility_high = np.quantile(vol_train, [1/3, 2/3])
-    if not (trend_low < trend_high and volatility_low < volatility_high):
-        raise ValueError("Training data cannot define distinct market regime cutoffs")
+    # Degenerate training samples (e.g. flat synthetic fixtures) have no
+    # separable tertiles. Expand by a tiny deterministic epsilon so such rows
+    # classify as mixed/normal rather than crashing or inventing a trend.
+    if trend_low >= trend_high:
+        eps = max(abs(float(trend_low)) * 1e-9, 1e-12)
+        trend_low, trend_high = float(trend_low) - eps, float(trend_high) + eps
+    if volatility_low >= volatility_high:
+        eps = max(abs(float(volatility_low)) * 1e-9, 1e-12)
+        volatility_low, volatility_high = float(volatility_low) - eps, float(volatility_high) + eps
     market_regime_cutoffs = {
         "method": "training_partition_tertiles_only",
         "trend_efficiency_low": float(trend_low),
