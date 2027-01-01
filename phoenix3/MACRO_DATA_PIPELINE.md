@@ -1,0 +1,68 @@
+# PHOENIX 3 macro data acquisition and point-in-time contract
+
+Status: research-only specification. No provider credentials are configured and no external feed is being called by the live system.
+
+## Decision
+
+Use a two-source design rather than pretending one free calendar is a complete historical macro dataset:
+
+1. **Historical training/evaluation source:** a licensed point-in-time economic calendar that preserves the consensus snapshot available before each release, the actual value, the original scheduled/release timestamp, revisions, currency, indicator identity and impact. Trading Economics documents actual, survey consensus and point-in-time calendar history. Its published Standard API pricing is currently USD 199/month after the trial; do not subscribe automatically.
+2. **Live event-risk source:** a separate current calendar feed can be used for upcoming-event proximity only after timestamp, impact and update freshness checks. ShowMyTrades publishes a no-key upcoming calendar API for major currencies, but its public description does not establish a point-in-time historical consensus archive. Treat it as a candidate live event feed, not a historical training source.
+
+FRED/ALFRED can supplement US macro history and vintage/release-date research, but it is not a substitute for economist-survey consensus snapshots. Use official ECB, Federal Reserve and Bank of England sources for policy-rate observations where their timestamps and effective dates can be verified.
+
+## Required canonical tables
+
+### economic_releases
+
+Required fields:
+- `release_id`: stable provider event/release identifier
+- `currency`: ISO currency code (EUR, USD, GBP)
+- `indicator`: stable normalized indicator key, not display text alone
+- `scheduled_at_utc`: timestamp known before release
+- `released_at_utc`: actual publication timestamp, nullable until known
+- `actual`: numeric actual, nullable until published
+- `consensus`: numeric consensus snapshot captured before publication
+- `previous`: prior published value, nullable
+- `importance`: normalized 1/2/3 impact
+- `consensus_snapshot_at_utc`: when the consensus value was observed
+- `retrieved_at_utc`: when PHOENIX obtained the record
+- `revision_of`: prior release/version identifier, nullable
+- `provider`, `raw_record_hash`: lineage and immutable raw-record identity
+
+### policy_rates
+
+Required fields:
+- `currency`, `effective_at_utc`, `decision_at_utc`, `policy_rate`
+- `retrieved_at_utc`, `provider`, `raw_record_hash`
+
+### event_calendar_snapshots
+
+Store each calendar snapshot, not only the latest event row:
+- `event_id`, `currency`, `indicator`, `scheduled_at_utc`, `importance`
+- `observed_at_utc`, `retrieved_at_utc`, `provider`, `raw_record_hash`
+
+## Leakage and quality gates
+
+- A consensus value is usable only if `consensus_snapshot_at_utc < released_at_utc` and the snapshot was available by the forecast decision time.
+- Actual values become visible only at or after `released_at_utc`; revised values must be separate versions with their own availability timestamps.
+- Never backfill a historical event with today's consensus or revised actual and pretend it was known then.
+- Store all timestamps in UTC and preserve original provider timestamps/time zones in raw records.
+- Reject duplicate provider IDs with conflicting payload hashes; retain revisions explicitly.
+- Do not infer missing release times from date-only values for 15-minute event windows.
+- Require source freshness, currency coverage, event coverage and null-rate reports before enabling any live event-risk feature.
+- Keep missing-data flags distinct for releases, consensus, rates and calendar coverage. Missing data is not a neutral surprise.
+- Do not train or validate a macro model until coverage and point-in-time integrity can be demonstrated on the exact historical period used for the price outcomes.
+
+## Research protocol
+
+1. Build a 24-month EUR/USD and GBP/USD release archive, prioritizing central-bank decisions, CPI/inflation, employment/wages, GDP, PMIs and retail sales.
+2. Reconstruct only information available at each M15 decision timestamp.
+3. Compare technical-only, macro-only and combined models with chronological walk-forward folds, purge/embargo around overlapping labels, and an untouched locked test.
+4. Evaluate directional accuracy, Brier/log loss, calibration, coverage, Wilson intervals and net expectancy at realistic payout, spread and slippage.
+5. Test event-risk separately from direction. A high-impact event can justify WAIT or reduced confidence without implying BUY or SELL.
+6. Keep all macro experiments on the research branch. No production integration or model promotion without explicit approval and unseen-data evidence.
+
+## Current limitation
+
+The feature builder in `fundamentals.py` accepts normalized point-in-time tables, but it is not connected to a provider, model training, or live inference. No paid provider has been purchased or authorized. Do not fabricate historical consensus, release times, or a live feed.
