@@ -156,6 +156,15 @@ class PhoenixTelegramBot:
         now = now or datetime.now(timezone.utc)
         if scheduled and (entry - now).total_seconds() < 30:
             return ""
+        if not scheduled and now > entry + timedelta(seconds=45):
+            return (
+                "PHOENIX 3.0 PRO • LAST FORECAST (EXPIRED)\\n"
+                "PAIR: EUR/USD OTC\\n"
+                f"DIRECTION: {best.get('directional_forecast', 'NO SIGNAL')}\\n"
+                f"Original entry: {entry.strftime('%H:%M:%S UTC')} — MISSED\\n"
+                f"15-minute expiry: {expiry.strftime('%H:%M:%S UTC')}\\n"
+                "No current entry is available from this forecast. Wait for the next completed M15 candle."
+            )
         signal = str(best.get("directional_forecast", "NO SIGNAL")).upper()
         if signal not in ("BUY", "SELL", "WAIT", "NO SIGNAL"):
             return "PHOENIX 3.0 PRO • NO SIGNAL\nUnrecognised canonical direction; blocked."
@@ -258,6 +267,19 @@ class PhoenixTelegramBot:
         last_sent = self.state("last_signal_candle")
         last_status_notice = None
         async with httpx.AsyncClient(timeout=35.0) as client:
+            # This bot uses getUpdates long polling. Clear any old webhook without
+            # dropping queued messages, otherwise Telegram returns HTTP 409.
+            webhook = await client.post(
+                self.api_url("deleteWebhook"),
+                json={"drop_pending_updates": False},
+                timeout=15.0,
+            )
+            webhook.raise_for_status()
+            webhook_payload = webhook.json()
+            if not webhook_payload.get("ok"):
+                raise RuntimeError(
+                    f"Telegram deleteWebhook rejected error_code={webhook_payload.get('error_code')}"
+                )
             # Check bot identity without logging the token or request URL.
             me = await client.get(self.api_url("getMe"), timeout=15.0)
             me.raise_for_status()
