@@ -807,6 +807,31 @@ def _hard_negative_diagnostics(y, probabilities, timestamps=None, top_n=12):
     }
 
 
+def _directional_side_accuracy(actual_returns, decisions, side_code):
+    """Report forced-direction accuracy for one emitted side, with sample and CI."""
+    returns = np.asarray(actual_returns, dtype=float)
+    decisions = np.asarray(decisions, dtype=int)
+    if returns.ndim != 1 or decisions.ndim != 1 or len(returns) != len(decisions):
+        raise ValueError("side accuracy inputs must be aligned one-dimensional arrays")
+    if not np.isfinite(returns).all() or int(side_code) not in (-1, 1):
+        raise ValueError("side accuracy inputs or side code are invalid")
+    mask = decisions == int(side_code)
+    signed = returns[mask] * int(side_code)
+    wins = int((signed > 0).sum())
+    losses = int((signed < 0).sum())
+    ties = int((signed == 0).sum())
+    decisive = wins + losses
+    return {
+        "signals": int(mask.sum()),
+        "wins": wins,
+        "losses": losses,
+        "ties": ties,
+        "decisive_outcomes": decisive,
+        "accuracy_pct_excluding_ties": float(100 * wins / decisive) if decisive else None,
+        "wilson_95_pct_excluding_ties": [float(100 * v) for v in wilson(wins, decisive)],
+    }
+
+
 def _validated_side_metrics(returns, y, probabilities, decisions, side_code, payout):
     """Validate one qualified direction on the untouched locked test only."""
     decisions = np.asarray(decisions, dtype=int)
@@ -943,7 +968,10 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
     thresholds = {}
     for side, col in (("SELL", 0), ("BUY", 2)):
         best = None
-        for threshold in np.arange(max(.50, break_even), .951, .01):
+        # Extend the search into the extreme-confidence tail. The 95% target
+        # remains a research objective, not a promised result; minimum sample
+        # and payout-adjusted gates still apply on the selection partition.
+        for threshold in np.arange(max(.50, break_even), .996, .005):
             mask = selection_probs[:, col] >= threshold
             n = int(mask.sum())
             if n < 30:
@@ -1106,6 +1134,10 @@ def research(pair: str, candles: pd.DataFrame, payout: float, expiry_bars=1, neu
         "time_of_day_metrics": time_of_day_metrics,
         "test": _metrics(returns[te], y[te], test_probs, decision, payout),
         "forced_direction_test": _metrics(returns[te], y[te], test_probs, forced_direction_codes, payout),
+        "forced_direction_side_accuracy": {
+            "SELL": _directional_side_accuracy(returns[te], forced_direction_codes, -1),
+            "BUY": _directional_side_accuracy(returns[te], forced_direction_codes, 1),
+        },
         "forced_direction_policy": "Active ensemble-member majority vote; exact vote ties use weighted ensemble p_buy versus p_sell; confidence is separate.",
         "forced_direction_active_members": sorted(test_member_probabilities),
         "payout_sensitivity": payout_sensitivity(returns[te], decision),
