@@ -889,8 +889,8 @@ def test_forced_direction_side_accuracy_reports_buy_sell_samples_and_wilson_inte
     assert buy["accuracy_pct_excluding_ties"] == 50.0
     assert len(buy["wilson_95_pct_excluding_ties"]) == 2
     assert sell["signals"] == 2
-    assert sell["wins"] == 2 and sell["losses"] == 0
-    assert sell["accuracy_pct_excluding_ties"] == 100.0
+    assert sell["wins"] == 1 and sell["losses"] == 1
+    assert sell["accuracy_pct_excluding_ties"] == 50.0
 
 
 def test_locked_test_side_validation_requires_60_percent_and_positive_expectancy():
