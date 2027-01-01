@@ -1,10 +1,12 @@
 package com.phoenix.pocketbridge;
 
 import android.annotation.SuppressLint;
+import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.SharedPreferences;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.text.InputType;
 import android.graphics.Color;
 import android.util.Base64;
@@ -170,6 +172,7 @@ public class MainActivity extends Activity {
                     input.getText().clear();
                     lastRelayedId = 0;
                     cloudStatus.setText("Cloud relay: secure key saved; waiting for authenticated Pocket Option stream…");
+                    requestNotificationPermissionIfNeeded();
                     startRelay();
                 } catch (Exception e) {
                     cloudStatus.setText("Cloud relay setup failed: " + e.getMessage());
@@ -186,6 +189,13 @@ public class MainActivity extends Activity {
         StringBuilder hex = new StringBuilder();
         for (byte b : bytes) hex.append(String.format(java.util.Locale.US, "%02x", b & 0xff));
         return hex.toString();
+    }
+
+    private void requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 3011);
+        }
     }
 
     private synchronized void startRelay() {
