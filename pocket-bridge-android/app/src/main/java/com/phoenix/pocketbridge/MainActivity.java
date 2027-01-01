@@ -253,6 +253,7 @@ public class MainActivity extends Activity {
             String detail = !health.optBoolean("hookInstalled") ? "WebSocket hook not installed"
                 : !health.optBoolean("websocketSeen") ? "Waiting for Pocket Option market socket"
                 : !health.optBoolean("websocketConnected") ? "Pocket Option socket is not open"
+                : !("demo-api-eu.po.market".equals(health.optString("websocketHost"))) ? "Unexpected Pocket Option socket host: " + health.optString("websocketHost")
                 : "Waiting for Pocket Option success-auth confirmation";
             runOnUiThread(() -> cloudStatus.setText("Cloud relay: " + detail + " · diagnostics sent"));
             return;
