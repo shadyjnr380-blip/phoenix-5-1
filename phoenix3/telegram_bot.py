@@ -368,7 +368,9 @@ class PhoenixTelegramBot:
                                     await self.send(client, owner, message)
                                     last_sent = candle_key
                                     self.set_state("last_signal_candle", candle_key)
-                    elif owner:
+                    elif owner and notifications_on:
+                        # All proactive Telegram messages, including offline/status notices,
+                        # obey the same canonical ON/OFF switch as prediction alerts.
                         status = self.availability_status_text()
                         if status != last_status_notice:
                             await self.send(client, owner, status)
@@ -384,8 +386,11 @@ class PhoenixTelegramBot:
                     )
                     if owner and error_notice != last_status_notice:
                         try:
-                            await self.send(client, owner, error_notice)
-                            last_status_notice = error_notice
+                            # Fail closed: never send automatic error notices while alerts
+                            # are OFF or when the canonical setting cannot be checked.
+                            if await self.notifications_enabled(client):
+                                await self.send(client, owner, error_notice)
+                                last_status_notice = error_notice
                         except Exception:
                             pass
                     await asyncio.sleep(5)
