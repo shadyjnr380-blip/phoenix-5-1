@@ -22,7 +22,7 @@ main{max-width:980px;margin:auto;padding:24px 16px 48px}.top{display:flex;justif
 </section><footer>PHOENIX 3.0 PRO · PAPER / DEMO ONLY · NO BROKER ORDER EXECUTION</footer>
 </main>
 <script>
-const API_BASE="https://engine30pro-secure-gateway-development.up.railway.app";
+const API_BASE="https://phoenix-3-0-pro-development.up.railway.app";
 const $=id=>document.getElementById(id);
 let controlToken=localStorage.getItem("phoenix_control_token")||"";let authPrompted=!!controlToken;let installPrompt=null;
 async function api(path,method="GET"){if(!controlToken){if(authPrompted)throw new Error("Secure access key required. Close and reopen the app after entering it.");authPrompted=true;controlToken=window.prompt("Enter your PHOENIX 3.0 PRO secure access key")||"";if(!controlToken)throw new Error("Secure access key required to unlock controls.");localStorage.setItem("phoenix_control_token",controlToken)}const r=await fetch(API_BASE+"/api"+path,{method,headers:{"Content-Type":"application/json","Authorization":"Bearer "+controlToken}});let d={};try{d=await r.json()}catch{}if(r.status===401){localStorage.removeItem("phoenix_control_token");controlToken="";throw new Error("Access key rejected. Close and reopen the app, then enter the correct key.")}if(!r.ok)throw new Error(d.detail||d.error||("Request failed ("+r.status+")"));return d}
