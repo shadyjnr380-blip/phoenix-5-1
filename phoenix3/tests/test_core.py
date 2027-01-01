@@ -998,6 +998,27 @@ def test_higher_timeframe_context_features_are_populated_and_causal():
     )
 
 
+def test_policy_confidence_calibration_and_threshold_rows_are_chronologically_separated():
+    from phoenix3.engine import _split_purged_policy_rows
+
+    rows = np.arange(500, 900)
+    fit_rows, threshold_rows = _split_purged_policy_rows(rows, horizon=2, min_rows=100)
+    assert fit_rows[0] == 500
+    assert threshold_rows[-1] == 899
+    assert fit_rows[-1] < threshold_rows[0]
+    assert threshold_rows[0] - fit_rows[-1] == 3
+    assert len(fit_rows) >= 100 and len(threshold_rows) >= 100
+
+
+def test_policy_split_rejects_insufficient_rows_and_bad_order():
+    from phoenix3.engine import _split_purged_policy_rows
+
+    with pytest.raises(ValueError, match="Insufficient rows"):
+        _split_purged_policy_rows(np.arange(150), horizon=2, min_rows=100)
+    with pytest.raises(ValueError, match="increasing index"):
+        _split_purged_policy_rows(np.array([1, 2, 2, 4]), horizon=2, min_rows=1)
+
+
 def test_model_tournament_selects_only_by_development_log_loss():
     scorecard = {
         "candidate_a": {
