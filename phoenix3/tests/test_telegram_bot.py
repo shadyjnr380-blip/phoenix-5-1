@@ -122,6 +122,29 @@ def test_forecast_settles_from_entry_open_to_expiry_bar_close(tmp_path):
     assert len(client.messages) == 1
 
 
+def test_forecast_settles_when_only_endpoint_minutes_are_available(tmp_path):
+    close_time = datetime.now(timezone.utc).replace(second=0, microsecond=0) - timedelta(minutes=20)
+    entry_time = close_time + timedelta(minutes=1)
+    frame = pd.DataFrame(
+        {"open": [1.2000, 1.2000], "close": [1.2000, 1.2010]},
+        index=pd.DatetimeIndex([entry_time, entry_time + timedelta(minutes=14)]),
+    )
+    bot = make_bot(tmp_path, frame)
+    bot.record_forecast({
+        "pair": "EURUSD", "close_time": close_time,
+        "directional_forecast": "BUY", "qualified_signal": "WAIT",
+    })
+    client = FakeTelegramClient()
+    asyncio.run(bot.settle_due_forecasts(client, 123))
+    with bot.connect() as db:
+        row = db.execute(
+            "SELECT forced_result,settled_at FROM phoenix3_forecast_results"
+        ).fetchone()
+    assert row == ("WIN", row[1])
+    assert row[1] is not None
+    assert len(client.messages) == 1
+
+
 def test_transport_loggers_are_disabled_to_protect_telegram_token():
     assert logging.getLogger("httpx").disabled is True
     assert logging.getLogger("httpcore").disabled is True
