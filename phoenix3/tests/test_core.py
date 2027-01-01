@@ -710,6 +710,8 @@ def test_predict_latest_always_returns_directional_forecast_with_specialist_vote
     report={"pair":"EURUSD","expiry_bars":1,"entry_lead_seconds":60,"expiry_minutes":15,
             "features":engine.FEATURES,"feed_type":"TEST","ensemble_weights":{"one":1.0,"two":0.0,"three":0.0},
             "artifact_sha256":hashes,"calibration_maps":maps,
+            "directional_side_calibrations":{"BUY":{"enabled":False},"SELL":{"enabled":False}},
+            "qualified_side_validation":{"BUY":{"validated":False},"SELL":{"validated":False}},
             "flex_policy":{"enabled":False},"thresholds":{"BUY":None,"SELL":None},
             "market_regime_cutoffs":{"method":"training_partition_tertiles_only","trend_efficiency_low":0.2,"trend_efficiency_high":0.5,"realized_volatility_low":0.1,"realized_volatility_high":0.2}}
     (tmp_path/"EURUSD_report.json").write_text(json.dumps(report))
