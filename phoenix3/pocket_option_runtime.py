@@ -155,6 +155,25 @@ def _has_champion():
     return (MODEL_DIR / "EURUSD_report.json").is_file()
 
 
+def model_status():
+    report_path = MODEL_DIR / "EURUSD_report.json"
+    if not report_path.is_file():
+        return {"status": "NOT TRAINED", "detail": "No promoted Pocket Option OTC-only champion exists."}
+    try:
+        report = json.loads(report_path.read_text())
+    except Exception:
+        return {"status": "INVALID", "detail": "Champion report cannot be read; signal start is blocked."}
+    if report.get("feed_type") != FEED_ID:
+        return {"status": "REJECTED", "detail": "Champion feed type does not match authenticated Pocket Option DEMO OTC."}
+    return {
+        "status": "READY",
+        "detail": "Promoted Pocket Option DEMO OTC champion is loaded.",
+        "model_version": report.get("version"),
+        "feed_type": FEED_ID,
+        "trained_at": report.get("created_at") or report.get("generated_at"),
+    }
+
+
 def signal_status():
     with _lock:
         return dict(_runtime["signals"])
