@@ -183,7 +183,8 @@ def build_fundamental_features(decision_times, pair, releases=None,
     """Build as-of macro features for each completed M15 decision timestamp.
 
     Consensus is accepted only when its snapshot predates publication. Actual
-    surprises become visible only after both release and provider retrieval.
+    surprises become visible only after release and historical first-seen time;
+    later archive ingestion is provenance, not historical market availability.
     Rates are carried forward only after their effective/available timestamps.
     Calendar events are visible only after their observed snapshot timestamp.
     """
