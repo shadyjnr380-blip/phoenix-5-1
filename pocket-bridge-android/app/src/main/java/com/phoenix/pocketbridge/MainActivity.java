@@ -199,18 +199,23 @@ public class MainActivity extends Activity {
         }
         JSONArray events = store.events(lastRelayedId);
         JSONArray ticks = new JSONArray();
+        JSONArray history = new JSONArray();
         long maxId = lastRelayedId;
         try {
             for (int i = 0; i < events.length(); i++) {
                 JSONObject event = events.getJSONObject(i);
                 maxId = Math.max(maxId, event.optLong("id", maxId));
-                if (!"price_tick".equals(event.optString("type"))) continue;
-                JSONObject data = event.optJSONObject("data");
-                if (data == null || !"EURUSD_otc".equalsIgnoreCase(data.optString("symbol"))) continue;
-                JSONObject tick = new JSONObject();
-                tick.put("timestamp", data.optDouble("timestamp"));
-                tick.put("price", data.optDouble("price"));
-                ticks.put(tick);
+                if ("price_tick".equals(event.optString("type"))) {
+                    JSONObject data = event.optJSONObject("data");
+                    if (data == null || !"EURUSD_otc".equalsIgnoreCase(data.optString("symbol"))) continue;
+                    JSONObject tick = new JSONObject();
+                    tick.put("timestamp", data.optDouble("timestamp"));
+                    tick.put("price", data.optDouble("price"));
+                    ticks.put(tick);
+                } else if ("history_candles".equals(event.optString("type"))) {
+                    JSONObject data = event.optJSONObject("data");
+                    if (data != null && "EURUSD_otc".equals(data.optString("symbol"))) history.put(data);
+                }
             }
             JSONObject payload = new JSONObject();
             payload.put("symbol", "EURUSD_otc");
@@ -219,6 +224,7 @@ public class MainActivity extends Activity {
             payload.put("authenticated", health.optBoolean("authenticated"));
             payload.put("websocket_connected", health.optBoolean("websocketConnected"));
             payload.put("ticks", ticks);
+        payload.put("history", history);
 
             HttpURLConnection connection = (HttpURLConnection) new URL(CLOUD_API + "/api/feed/ingest").openConnection();
             connection.setRequestMethod("POST");
@@ -331,11 +337,44 @@ public class MainActivity extends Activity {
                 String event = packet.optString(0, "");
                 if ("successauth".equals(event)) {
                     authenticated = true; add("auth_confirmed", new JSONObject());
-                } else if ("updateStream".equals(event) || "updateHistoryNewFast".equals(event)) {
+                } else if ("updateStream".equals(event)) {
                     streamEventCount++;
                     latest = one("event", event);
                     latest.put("packet", packet);
-                    add(event, one("packet", packet));
+                    add("updateStream", one("event", event));
+                } else if ("updateHistoryNewFast".equals(event)) {
+                    JSONObject data = packet.optJSONObject(1);
+                    if (data != null && "EURUSD_otc".equalsIgnoreCase(data.optString("asset"))) {
+                        int period = data.optInt("period", 0);
+                        JSONArray raw = data.optJSONArray("candles");
+                        if (raw == null) raw = data.optJSONArray("history");
+                        if ((period == 60 || period == 900) && raw != null) {
+                            JSONArray candles = new JSONArray();
+                            for (int i = 0; i < raw.length() && i < 1500; i++) {
+                                JSONArray row = raw.optJSONArray(i);
+                                if (row == null || row.length() < 5) continue;
+                                double ts = row.optDouble(0, 0);
+                                double open = row.optDouble(1, Double.NaN);
+                                double close = row.optDouble(2, Double.NaN);
+                                double high = row.optDouble(3, Double.NaN);
+                                double low = row.optDouble(4, Double.NaN);
+                                if (ts <= 0 || Double.isNaN(open) || Double.isNaN(close)
+                                        || Double.isNaN(high) || Double.isNaN(low)) continue;
+                                if (ts > 1e12) ts = ts / 1000.0;
+                                if (open <= 0 || close <= 0 || high < Math.max(open, close)
+                                        || low > Math.min(open, close) || low <= 0) continue;
+                                JSONObject candle = new JSONObject();
+                                candle.put("timestamp", ts).put("open", open).put("high", high)
+                                      .put("low", low).put("close", close);
+                                candles.put(candle);
+                            }
+                            if (candles.length() > 0) {
+                                JSONObject history = new JSONObject();
+                                history.put("symbol", "EURUSD_otc").put("period", period).put("candles", candles);
+                                add("history_candles", history);
+                            }
+                        }
+                    }
                 } else if ("updateAssets".equals(event)) {
                     add("asset_catalogue_seen", new JSONObject());
                 }
