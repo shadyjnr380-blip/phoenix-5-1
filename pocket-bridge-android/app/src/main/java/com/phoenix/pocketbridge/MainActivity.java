@@ -214,7 +214,7 @@ public class MainActivity extends Activity {
                     ticks.put(tick);
                 } else if ("history_candles".equals(event.optString("type"))) {
                     JSONObject data = event.optJSONObject("data");
-                    if (data != null && "EURUSD_otc".equals(data.optString("symbol")) && history.length() < 8) history.put(data);
+                    if (data != null && "EURUSD_otc".equals(data.optString("symbol")) && history.length() < 2) history.put(data);
                 }
             }
             JSONObject payload = new JSONObject();
