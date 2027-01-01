@@ -139,11 +139,11 @@ public class MainActivity extends Activity {
         JsBridge(Store s, MainActivity a) { store = s; activity = a; }
         @JavascriptInterface public void onHookInstalled(String origin) { store.hookInstalled = true; activity.runOnUiThread(activity::refreshStatus); }
         @JavascriptInterface public void onSocketOpen(String host) { store.socketOpen(host); activity.runOnUiThread(activity::refreshStatus); }
-        @JavascriptInterface public void onSocketClose(String code) { store.socketClose(code); activity.runOnUiThread(activity::refreshStatus); }
-        @JavascriptInterface public void onSocketError(String value) { store.addMeta("socket_error", value); }
+        @JavascriptInterface public void onSocketClose(String value) { String[] p = value.split("\\\\|", 2); if (p.length == 2) store.socketClose(p[0], p[1]); activity.runOnUiThread(activity::refreshStatus); }
+        @JavascriptInterface public void onSocketError(String value) { String[] p = value.split("\\\\|", 2); if (p.length == 2) store.addMeta("socket_error", p[0] + ":" + p[1]); }
         @JavascriptInterface public void onBinaryError(String value) { store.addMeta("binary_error", value); }
-        @JavascriptInterface public void onTextFrame(String frame) { store.acceptText(frame); activity.runOnUiThread(activity::refreshStatus); }
-        @JavascriptInterface public void onBinaryFrame(String base64) { store.acceptBinary(base64); }
+        @JavascriptInterface public void onTextFrame(String value) { int at = value.indexOf('|'); if (at > 0) store.acceptText(value.substring(at + 1)); activity.runOnUiThread(activity::refreshStatus); }
+        @JavascriptInterface public void onBinaryFrame(String value) { int at = value.indexOf('|'); if (at > 0) store.acceptBinary(value.substring(at + 1)); }
     }
 
     static class Store {
@@ -168,7 +168,7 @@ public class MainActivity extends Activity {
         }
         synchronized void addMeta(String type, String value) { add(type, one("value", value)); }
         synchronized void socketOpen(String value) { host = value; websocketSeen = true; websocketConnected = true; addMeta("socket_open", value); }
-        synchronized void socketClose(String code) { websocketConnected = false; addMeta("socket_close", code); }
+        synchronized void socketClose(String socketHost, String code) { if ("demo-api-eu.po.market".equals(socketHost)) websocketConnected = false; addMeta("socket_close", socketHost + ":" + code); }
 
         synchronized void acceptText(String frame) {
             lastFrameAt = System.currentTimeMillis(); textFrameCount++;
