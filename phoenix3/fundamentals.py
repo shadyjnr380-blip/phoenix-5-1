@@ -277,6 +277,9 @@ def build_fundamental_features(decision_times, pair, releases=None,
         out[f"macro_{suffix}_surprise_dispersion_90d"] = dispersion
         out[f"macro_{suffix}_release_data_available"] = (np.asarray(count_90) > 0).astype(float)
 
+    # Compact the frame between feature families to avoid fragmented inserts.
+    out = out.copy()
+
     # Currency-relative macro impulse: positive means the base currency's
     # recent release surprises have been stronger than the quote currency's.
     for category in CATEGORIES:
@@ -287,6 +290,8 @@ def build_fundamental_features(decision_times, pair, releases=None,
     out["macro_relative_surprise_90d"] = out["macro_base_surprise_mean_90d"] - out["macro_quote_surprise_mean_90d"]
     out["macro_relative_revision_90d"] = out["macro_base_revision_mean_90d"] - out["macro_quote_revision_mean_90d"]
     out["macro_relative_release_count_90d"] = out["macro_base_releases_90d"] - out["macro_quote_releases_90d"]
+
+    out = out.copy()
 
     # Monetary-policy stance and rate momentum, with strict as-of availability.
     rate_values = {}
@@ -316,6 +321,8 @@ def build_fundamental_features(decision_times, pair, releases=None,
         rate_values[suffix] = np.asarray(current, dtype=float)
     out["macro_policy_rate_diff"] = rate_values["base"] - rate_values["quote"]
     out["macro_base_minus_quote_policy_change_90d"] = out["macro_base_policy_change_90d"] - out["macro_quote_policy_change_90d"]
+
+    out = out.copy()
 
     # Calendar features are only allowed for events already observed by the
     # decision time. A future event row with no observation snapshot is not used
