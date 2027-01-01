@@ -1,0 +1,391 @@
+"""Canonical Pocket Option DEMO OTC runtime.
+
+Only authenticated EURUSD_otc ticks received from the PHOENIX bridge are used.
+Training candidates are OTC-only, evaluated chronologically, and promoted only
+after the locked-test gate passes. Telegram never runs inference.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import shutil
+import sqlite3
+import threading
+import time
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pandas as pd
+
+log = logging.getLogger("phoenix3.pocket_option_runtime")
+DB_PATH = Path(os.environ.get("ENGINE30_JOURNAL_DB", "/data/engine30pro_journal.sqlite3"))
+MODEL_DIR = Path(os.environ.get("PHOENIX_OTC_MODEL_DIR", "/data/phoenix3_pocket_option_otc_models"))
+CANDIDATE_DIR = Path(os.environ.get("PHOENIX_OTC_CANDIDATE_DIR", "/data/phoenix3_pocket_option_otc_candidates"))
+REVIEW_DIR = Path(os.environ.get("PHOENIX_OTC_REVIEW_DIR", "/data/phoenix3_pocket_option_otc_reviews"))
+FEED_ID = "POCKET_OPTION_DEMO_OTC_V1"
+MIN_M15_BARS = int(os.environ.get("PHOENIX_OTC_MIN_M15_BARS", "1200"))
+PAYOUT_ASSUMPTION = float(os.environ.get("PHOENIX_OTC_PAYOUT_ASSUMPTION", "0.80"))
+
+_lock = threading.RLock()
+_signal_thread = None
+_training_thread = None
+_signal_stop = threading.Event()
+_training_stop = threading.Event()
+_runtime = {
+    "signals": {"status": "STOPPED", "detail": "Signal worker is stopped."},
+    "training": {"status": "IDLE", "detail": "Learning is disabled.", "candidate": "None"},
+    "last_review": None,
+}
+
+
+def _db():
+    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(DB_PATH, timeout=30)
+    con.row_factory = sqlite3.Row
+    return con
+
+
+def _utc():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _state_get(key, default=None):
+    with _db() as con:
+        con.execute("CREATE TABLE IF NOT EXISTS phoenix_runtime_state (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        row = con.execute("SELECT value FROM phoenix_runtime_state WHERE key=?", (key,)).fetchone()
+    return row["value"] if row else default
+
+
+def _state_set(key, value):
+    with _db() as con:
+        con.execute("CREATE TABLE IF NOT EXISTS phoenix_runtime_state (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        con.execute(
+            "INSERT INTO phoenix_runtime_state(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            (key, str(value)),
+        )
+
+
+def feed_status():
+    now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+    with _db() as con:
+        heartbeat = con.execute(
+            "SELECT authenticated,websocket_connected,websocket_host,last_seen_at FROM otc_feed_heartbeat WHERE id=1"
+        ).fetchone()
+        latest = con.execute("SELECT MAX(timestamp_ms) AS latest_ms FROM otc_ticks WHERE symbol='EURUSD_otc'").fetchone()
+    if heartbeat is None or latest is None or latest["latest_ms"] is None:
+        return {"status": "NOT CONNECTED", "detail": "No authenticated Pocket Option EUR/USD OTC feed has reached the cloud."}
+    tick_age = now_ms - int(latest["latest_ms"])
+    try:
+        heartbeat_age = now_ms - int(datetime.fromisoformat(heartbeat["last_seen_at"]).timestamp() * 1000)
+    except (TypeError, ValueError):
+        return {"status": "STALE / OFFLINE", "detail": "Feed heartbeat timestamp is invalid."}
+    if not heartbeat["authenticated"] or not heartbeat["websocket_connected"]:
+        return {"status": "STALE / OFFLINE", "detail": "Pocket Option DEMO session is not authenticated and connected."}
+    if heartbeat["websocket_host"] != "demo-api-eu.po.market":
+        return {"status": "REJECTED", "detail": "Unexpected Pocket Option WebSocket host."}
+    if tick_age < -5000 or tick_age > 20000 or heartbeat_age > 30000:
+        return {"status": "STALE / OFFLINE", "detail": f"Latest OTC tick age {tick_age} ms; fresh ticks are required."}
+    return {"status": "CONNECTED", "detail": f"Pocket Option EUR/USD OTC DEMO feed fresh ({tick_age} ms old)."}
+
+
+def load_verified_candles():
+    """Return completed M1 bars (bar-start index) and M15 bars (bar-close index)."""
+    with _db() as con:
+        rows = con.execute(
+            "SELECT timestamp_ms,price FROM otc_ticks WHERE symbol='EURUSD_otc' ORDER BY timestamp_ms"
+        ).fetchall()
+    if len(rows) < 10:
+        return pd.DataFrame(), pd.DataFrame()
+    frame = pd.DataFrame([(int(r["timestamp_ms"]), float(r["price"])) for r in rows],
+                         columns=["timestamp_ms", "price"])
+    frame = frame.drop_duplicates(["timestamp_ms", "price"]).sort_values("timestamp_ms")
+    idx = pd.to_datetime(frame["timestamp_ms"], unit="ms", utc=True)
+    ticks = pd.Series(frame["price"].to_numpy(dtype=float), index=idx).sort_index()
+    m1 = ticks.resample("1min", label="left", closed="left").ohlc().dropna()
+    current_minute = pd.Timestamp.now(tz="UTC").floor("min")
+    m1 = m1[(m1.index + pd.Timedelta(minutes=1)) <= current_minute]
+    if m1.empty:
+        return m1, pd.DataFrame()
+    m15 = m1.resample("15min", label="right", closed="left").agg(
+        {"open": "first", "high": "max", "low": "min", "close": "last"}
+    )
+    counts = m1["close"].resample("15min", label="right", closed="left").count()
+    m15 = m15[(counts == 15)].dropna()
+    return m1, m15
+
+
+def _has_champion():
+    return (MODEL_DIR / "EURUSD_report.json").is_file()
+
+
+def signal_status():
+    with _lock:
+        return dict(_runtime["signals"])
+
+
+def training_status():
+    with _lock:
+        status = dict(_runtime["training"])
+    m1, m15 = load_verified_candles()
+    status["verified_m1_bars"] = int(len(m1))
+    status["verified_m15_bars"] = int(len(m15))
+    status["minimum_m15_bars_for_training"] = MIN_M15_BARS
+    status["feed"] = feed_status()["status"]
+    return status
+
+
+def _signal_loop():
+    from .engine import predict_latest
+    last_candle = _state_get("last_signal_candle", "")
+    with _lock:
+        _runtime["signals"] = {"status": "RUNNING", "detail": "Watching verified Pocket Option EUR/USD OTC M15 closes."}
+    while not _signal_stop.is_set():
+        try:
+            feed = feed_status()
+            if feed["status"] != "CONNECTED":
+                with _lock:
+                    _runtime["signals"] = {"status": "PAUSED", "detail": feed["detail"]}
+                _signal_stop.wait(2)
+                continue
+            if not _has_champion():
+                with _lock:
+                    _runtime["signals"] = {"status": "WAITING FOR OTC MODEL", "detail": "No promoted OTC-only champion exists. Start Learning and wait for validated training data."}
+                _signal_stop.wait(5)
+                continue
+            m1, m15 = load_verified_candles()
+            if m15.empty or m1.empty:
+                _signal_stop.wait(2)
+                continue
+            close_time = m15.index[-1]
+            candle_key = close_time.isoformat()
+            if candle_key == last_candle:
+                _signal_stop.wait(2)
+                continue
+            now = datetime.now(timezone.utc)
+            close_dt = close_time.to_pydatetime()
+            if now > close_dt + timedelta(seconds=30):
+                last_candle = candle_key
+                _state_set("last_signal_candle", last_candle)
+                _signal_stop.wait(2)
+                continue
+            prediction = predict_latest(
+                "EURUSD", m15, model_dir=str(MODEL_DIR),
+                expected_feed_type=FEED_ID, execution_m1=m1,
+            )
+            integrity = prediction.get("data_integrity", {})
+            if not integrity.get("healthy", False):
+                with _lock:
+                    _runtime["signals"] = {"status": "WAITING FOR CLEAN DATA", "detail": "Latest M15/M1 data-integrity checks failed; no signal was journaled."}
+                last_candle = candle_key
+                _state_set("last_signal_candle", last_candle)
+                _signal_stop.wait(2)
+                continue
+            direction = str(prediction.get("directional_forecast", "WAIT")).upper()
+            if direction not in {"BUY", "SELL", "WAIT"}:
+                direction = "WAIT"
+            created_at = close_dt.isoformat()
+            expiry_at = (close_dt + timedelta(minutes=16)).isoformat()
+            confidence = prediction.get("forecast_confidence")
+            with _db() as con:
+                con.execute(
+                    """INSERT OR IGNORE INTO predictions
+                    (created_at,symbol,direction,expiry_at,entry_price,confidence,source,outcome)
+                    VALUES(?,?,?,?,NULL,?,?, 'PENDING')""",
+                    (created_at, "EURUSD_otc", direction, expiry_at,
+                     float(confidence) if confidence is not None else None,
+                     "Pocket Option EUR/USD OTC"),
+                )
+            last_candle = candle_key
+            _state_set("last_signal_candle", last_candle)
+            with _lock:
+                _runtime["signals"] = {"status": "RUNNING", "detail": f"Journaled {direction} for M15 close {close_dt:%H:%M UTC}; scheduled entry +60s, expiry +15m."}
+        except Exception as exc:
+            log.warning("OTC signal cycle failed: %s", type(exc).__name__)
+            with _lock:
+                _runtime["signals"] = {"status": "ERROR", "detail": f"Signal cycle failed ({type(exc).__name__}); retrying without alternate feed."}
+        _signal_stop.wait(2)
+    with _lock:
+        _runtime["signals"] = {"status": "STOPPED", "detail": "Signal worker stopped by user."}
+
+
+def start_signal_loop():
+    global _signal_thread
+    if not _has_champion():
+        raise RuntimeError("No validated Pocket Option OTC champion model exists yet. Start Learning first; the signal worker will not use iTick or ordinary FX artifacts.")
+    _signal_stop.clear()
+    _state_set("signals_enabled", "1")
+    if _signal_thread is None or not _signal_thread.is_alive():
+        _signal_thread = threading.Thread(target=_signal_loop, name="phoenix-otc-signals", daemon=True)
+        _signal_thread.start()
+    return {"status": "RUNNING"}
+
+
+def stop_signal_loop():
+    _state_set("signals_enabled", "0")
+    _signal_stop.set()
+    return {"status": "STOPPING"}
+
+
+def _candidate_passes(report):
+    metrics = report.get("forced_direction_test", {})
+    wins = int(metrics.get("wins", 0) or 0)
+    losses = int(metrics.get("losses", 0) or 0)
+    decisive = wins + losses
+    interval = metrics.get("accuracy_wilson_95_pct_excluding_ties") or [None, None]
+    lower = interval[0]
+    accuracy = metrics.get("accuracy_pct_excluding_ties")
+    expectancy = metrics.get("expectancy_per_stake")
+    sides = report.get("qualified_side_validation", {})
+    at_least_one_side_validated = any(bool(v.get("validated")) for v in sides.values() if isinstance(v, dict))
+    return bool(
+        decisive >= 30 and accuracy is not None and float(accuracy) >= 60.0
+        and lower is not None and float(lower) > 50.0
+        and expectancy is not None and float(expectancy) > 0
+        and at_least_one_side_validated
+    )
+
+
+def _training_loop():
+    from .engine import research
+    last_training_day = _state_get("last_training_day", "")
+    while not _training_stop.is_set():
+        try:
+            feed = feed_status()
+            if feed["status"] != "CONNECTED":
+                with _lock:
+                    _runtime["training"] = {"status": "PAUSED", "detail": feed["detail"], "candidate": "Waiting for fresh authenticated OTC ticks."}
+                _training_stop.wait(60)
+                continue
+            m1, m15 = load_verified_candles()
+            if len(m15) < MIN_M15_BARS or len(m1) < MIN_M15_BARS * 15:
+                with _lock:
+                    _runtime["training"] = {
+                        "status": "COLLECTING OTC DATA",
+                        "detail": f"{len(m15)} complete M15 bars collected; {MIN_M15_BARS} required before candidate research.",
+                        "candidate": "No candidate trained; no non-OTC data fallback.",
+                    }
+                _training_stop.wait(300)
+                continue
+            today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+            if last_training_day == today:
+                _training_stop.wait(900)
+                continue
+            candidate = CANDIDATE_DIR / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+            candidate.mkdir(parents=True, exist_ok=True)
+            with _lock:
+                _runtime["training"] = {"status": "TRAINING", "detail": f"Researching OTC-only candidate on {len(m15)} M15 bars.", "candidate": str(candidate)}
+            report = research(
+                "EURUSD", m15, payout=PAYOUT_ASSUMPTION, expiry_bars=1,
+                neutral_move=0.0, output_dir=str(candidate), feed_type=FEED_ID,
+                execution_m1=m1, entry_lead_seconds=60, expiry_minutes=15,
+            )
+            passed = _candidate_passes(report)
+            if passed:
+                MODEL_DIR.mkdir(parents=True, exist_ok=True)
+                archive = MODEL_DIR / "previous_champion"
+                if archive.exists():
+                    shutil.rmtree(archive)
+                if any(MODEL_DIR.iterdir()):
+                    archive.mkdir(parents=True, exist_ok=True)
+                    for item in list(MODEL_DIR.iterdir()):
+                        if item.name != "previous_champion":
+                            target = archive / item.name
+                            if item.is_file():
+                                shutil.copy2(item, target)
+                for item in candidate.iterdir():
+                    if item.is_file():
+                        shutil.copy2(item, MODEL_DIR / item.name)
+                status = "CANDIDATE PROMOTED"
+                detail = "OTC-only candidate passed locked-test promotion gates; previous champion archived."
+            else:
+                status = "CANDIDATE REJECTED"
+                detail = "Candidate did not pass minimum sample, directional accuracy, Wilson lower-bound, positive-expectancy and side-validation gates. Champion unchanged."
+            last_training_day = today
+            _state_set("last_training_day", today)
+            _state_set("last_candidate_report", json.dumps({
+                "status": status, "detail": detail, "rows_total": report.get("rows_total"),
+                "forced_direction_test": report.get("forced_direction_test"),
+                "qualified_side_validation": report.get("qualified_side_validation"),
+                "candidate_path": str(candidate),
+            }, allow_nan=False))
+            with _lock:
+                _runtime["training"] = {"status": status, "detail": detail, "candidate": str(candidate)}
+        except Exception as exc:
+            log.warning("OTC candidate training failed: %s", type(exc).__name__)
+            with _lock:
+                _runtime["training"] = {"status": "RETRYING", "detail": f"OTC-only candidate research failed ({type(exc).__name__}); champion unchanged.", "candidate": "No promotion"}
+            _training_stop.wait(300)
+            continue
+        _training_stop.wait(86400)
+    with _lock:
+        _runtime["training"] = {"status": "STOPPED", "detail": "Continuous learning disabled by user.", "candidate": "No automatic promotion while disabled."}
+
+
+def start_training_job():
+    global _training_thread
+    _training_stop.clear()
+    _state_set("training_enabled", "1")
+    if _training_thread is None or not _training_thread.is_alive():
+        _training_thread = threading.Thread(target=_training_loop, name="phoenix-otc-training", daemon=True)
+        _training_thread.start()
+    return {"status": "QUEUED", "detail": "Continuous OTC-only training enabled; worker will wait for enough verified data."}
+
+
+def stop_training_job():
+    _state_set("training_enabled", "0")
+    _training_stop.set()
+    return {"status": "STOPPING"}
+
+
+def resolve_expired_predictions(update_callback):
+    m1, _ = load_verified_candles()
+    if m1.empty:
+        return 0
+    now = datetime.now(timezone.utc)
+    with _db() as con:
+        rows = con.execute(
+            "SELECT id,created_at,expiry_at,direction FROM predictions WHERE outcome='PENDING' AND expiry_at<=? ORDER BY expiry_at LIMIT 500",
+            (now.isoformat(),),
+        ).fetchall()
+    resolved = 0
+    for row in rows:
+        close_time = datetime.fromisoformat(row["created_at"])
+        entry_time = close_time + timedelta(minutes=1)
+        expiry_bar = entry_time + timedelta(minutes=14)
+        if entry_time not in m1.index or expiry_bar not in m1.index:
+            continue
+        entry_price = float(m1.loc[entry_time]["open"])
+        exit_price = float(m1.loc[expiry_bar]["close"])
+        side = row["direction"]
+        if side not in {"BUY", "SELL"}:
+            outcome = "DRAW"
+        else:
+            move = (exit_price - entry_price) * (1 if side == "BUY" else -1)
+            outcome = "PASS" if move > 0 else ("FAIL" if move < 0 else "DRAW")
+        detail = f"Pocket Option EUR/USD OTC M1 open-to-close settlement; entry={entry_price:.6f}; exit={exit_price:.6f}."
+        update_callback(int(row["id"]), outcome, exit_price, detail, entry_price=entry_price)
+        resolved += 1
+    return resolved
+
+
+def analyze_daily_results(rows):
+    decisive = [r for r in rows if r.get("outcome") in {"PASS", "FAIL"}]
+    wins = sum(r.get("outcome") == "PASS" for r in decisive)
+    losses = len(decisive) - wins
+    ties = sum(r.get("outcome") == "DRAW" for r in rows)
+    accuracy = (100.0 * wins / len(decisive)) if decisive else None
+    return {
+        "source": "Pocket Option EUR/USD OTC",
+        "forecasts": len(rows), "wins": wins, "losses": losses, "ties": ties,
+        "decisive_accuracy_pct": accuracy,
+        "note": "Daily review is descriptive only. It does not change champion weights or promote a model.",
+    }
+
+
+def resume_background_services():
+    """Resume only workers explicitly enabled by the user before a restart."""
+    if _state_get("training_enabled", "0") == "1":
+        start_training_job()
+    if _state_get("signals_enabled", "0") == "1" and _has_champion():
+        start_signal_loop()
