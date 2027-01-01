@@ -139,8 +139,8 @@ public class MainActivity extends Activity {
         JsBridge(Store s, MainActivity a) { store = s; activity = a; }
         @JavascriptInterface public void onHookInstalled(String origin) { store.hookInstalled = true; activity.runOnUiThread(activity::refreshStatus); }
         @JavascriptInterface public void onSocketOpen(String host) { store.socketOpen(host); activity.runOnUiThread(activity::refreshStatus); }
-        @JavascriptInterface public void onSocketClose(String value) { String[] p = value.split("\\\\|", 2); if (p.length == 2) store.socketClose(p[0], p[1]); activity.runOnUiThread(activity::refreshStatus); }
-        @JavascriptInterface public void onSocketError(String value) { String[] p = value.split("\\\\|", 2); if (p.length == 2) store.addMeta("socket_error", p[0] + ":" + p[1]); }
+        @JavascriptInterface public void onSocketClose(String value) { String[] p = value.split("\\|", 2); if (p.length == 2) store.socketClose(p[0], p[1]); activity.runOnUiThread(activity::refreshStatus); }
+        @JavascriptInterface public void onSocketError(String value) { String[] p = value.split("\\|", 2); if (p.length == 2) store.addMeta("socket_error", p[0] + ":" + p[1]); }
         @JavascriptInterface public void onBinaryError(String value) { store.addMeta("binary_error", value); }
         @JavascriptInterface public void onTextFrame(String value) { int at = value.indexOf('|'); if (at > 0) store.acceptText(value.substring(at + 1)); activity.runOnUiThread(activity::refreshStatus); }
         @JavascriptInterface public void onBinaryFrame(String value) { int at = value.indexOf('|'); if (at > 0) store.acceptBinary(value.substring(at + 1)); }
