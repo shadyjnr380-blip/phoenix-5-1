@@ -103,3 +103,17 @@ The research model report records macro feature names, strict-PIT mode, archive 
 ### Training archive admission checks
 
 The research CLI refuses a fundamental training run unless all three pair-specific files are present. For each currency in the pair it requires at least 30 historical release observations, at least two policy-rate observations spanning 180 days with availability timestamps, and at least 10 calendar snapshots with observed-at timestamps. These are minimum admission checks, not proof of sufficient statistical power; the final report must still disclose actual per-period coverage and unseen-data sample sizes.
+
+
+## Optional Algovex archive acquisition
+
+`phoenix3/algovex_import.py` can acquire normalized first-print releases, observed calendar events and central-bank decision histories from Algovex. It uses `ALGOVEX_API_KEY` from the environment only; the key is never written to files or logs. The importer rejects non-PIT release rows, requires a provider first-seen timestamp for actuals, records a canonical SHA-256 hash for each raw provider row, and writes the three pair-specific CSV archives expected by `train_duka.py`.
+
+Example after placing the API key in the local environment or an approved CI secret:
+
+```bash
+python -m phoenix3.algovex_import --pairs EURUSD GBPUSD --start 2025-01-01 --end 2027-01-01 --output macro_archive
+python -m phoenix3.train_duka --pairs EURUSD GBPUSD --days 730 --macro-dir macro_archive
+```
+
+The provider's live API currently advertises a free tier with 90 days of history and 25 requests/day; Basic advertises one year, Pro two years, and Pro + Data full history/bulk export. The free tier is useful for integration testing but does not satisfy the 180-day policy-rate history plus two-year research target. No paid subscription is authorized or assumed. Provider responses must be inspected and all archive-admission checks must pass before training; an importer run alone is not a model-performance result.
