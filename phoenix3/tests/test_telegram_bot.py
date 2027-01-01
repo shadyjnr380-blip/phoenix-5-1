@@ -19,6 +19,9 @@ class FakeCollector:
     def load_m1(self, pair):
         return self.frame
 
+    def load_m15(self, pair):
+        return self.frame
+
 
 class FakeTelegramClient:
     def __init__(self):
@@ -317,3 +320,23 @@ def test_verified_outcomes_trigger_and_persist_adaptive_weight_proposal(tmp_path
     proposal = __import__("json").loads(row[1])
     assert proposal["adapted"] is True
     assert proposal["weights"]["good"] > proposal["weights"]["bad"]
+
+def test_availability_status_explains_missing_model_and_data(tmp_path, monkeypatch):
+    bot = make_bot(tmp_path)
+    monkeypatch.setattr("phoenix3.telegram_bot.PAIRS", ("EURUSD",))
+    message = bot.availability_status_text()
+    assert "PREDICTION STATUS" in message
+    assert "model report not found" in message
+    assert "BUY/SELL forecast" in message
+
+
+def test_start_registers_chat_and_reports_processing_status(tmp_path, monkeypatch):
+    bot = make_bot(tmp_path)
+    monkeypatch.setattr("phoenix3.telegram_bot.PAIRS", ("EURUSD",))
+    client = FakeTelegramClient()
+    asyncio.run(bot.handle_update(client, {
+        "message": {"chat": {"id": 123}, "text": "/start"}
+    }))
+    assert bot.state("owner_chat_id") == "123"
+    assert any("activated" in message.lower() for message in client.messages)
+    assert any("model report not found" in message for message in client.messages)
