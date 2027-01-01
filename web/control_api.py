@@ -174,6 +174,26 @@ _state: dict[str, Any] = {
     "telegram_delivery_verified": False,
 }
 
+def require_read_access(
+    authorization: str | None = Header(default=None),
+    x_phoenix_telegram_key: str | None = Header(default=None),
+) -> None:
+    control_key = os.getenv("ENGINE30_CONTROL_TOKEN", "")
+    telegram_key = os.getenv("PHOENIX_TELEGRAM_CLIENT_TOKEN", "")
+    if not telegram_key and control_key:
+        telegram_key = hmac.new(
+            control_key.encode("utf-8"),
+            b"phoenix3-telegram-client-v1",
+            hashlib.sha256,
+        ).hexdigest()
+    bearer = authorization.removeprefix("Bearer ").strip() if authorization else ""
+    if control_key and bearer and hmac.compare_digest(bearer, control_key):
+        return
+    if telegram_key and x_phoenix_telegram_key and hmac.compare_digest(x_phoenix_telegram_key, telegram_key):
+        return
+    raise HTTPException(status_code=401, detail="Read access key is missing or invalid.")
+
+
 def _utc() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -338,7 +358,7 @@ def _telegram_status() -> dict[str, str]:
     return {"status": "CONNECTED", "detail": f"Telegram @{row['bot_username']} heartbeat fresh ({int(age)} seconds old)."}
 
 @app.get("/api/status")
-def status(_: None = Depends(require_control_token)):
+def status(_: None = Depends(require_read_access)):
     feed = _feed_status()
     with _lock:
         signals = dict(_state["signals"])
@@ -445,7 +465,7 @@ def dashboard():
     return FileResponse(WEB / "index.html")
 
 @app.get("/api/predictions")
-def predictions(_: None = Depends(require_control_token)):
+def predictions(_: None = Depends(require_read_access)):
     with _db() as con:
         rows = con.execute("SELECT * FROM predictions ORDER BY created_at DESC LIMIT 100").fetchall()
     return {"items": [dict(row) for row in rows]}
@@ -489,7 +509,7 @@ def analyze_day(_: None = Depends(require_control_token)):
 
 
 @app.post("/api/telegram/heartbeat")
-async def telegram_heartbeat(request: Request, _: None = Depends(require_control_token)):
+async def telegram_heartbeat(request: Request, _: None = Depends(require_read_access)):
     try:
         payload = await request.json()
     except Exception:
