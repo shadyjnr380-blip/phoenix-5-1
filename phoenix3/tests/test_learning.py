@@ -148,3 +148,28 @@ def test_promotion_gate_rejects_under_60_percent(tmp_path):
     decision=promotion_decision(champion,challenger)
     assert not decision["promote"]
     assert "below 60%" in decision["reason"]
+
+def test_adaptive_weight_proposal_uses_only_verified_member_snapshots(tmp_path):
+    store = LearningStore(tmp_path / "adaptive.sqlite")
+    from datetime import datetime, timedelta, timezone
+    start = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    for i, outcome in enumerate([1, -1, 1, -1]):
+        candle = start + timedelta(minutes=15*i)
+        good = [0.05, 0.05, 0.90] if outcome == 1 else [0.90, 0.05, 0.05]
+        bad = [0.90, 0.05, 0.05] if outcome == 1 else [0.05, 0.05, 0.90]
+        fid = store.record_forecast(
+            pair="EURUSD", feed_id="feed", candle_time=candle.isoformat(),
+            expiry_time=(candle + timedelta(minutes=16)).isoformat(),
+            probabilities=[0.1, 0.1, 0.8], signal="BUY", model_version="v1",
+            features={"ensemble_member_probabilities":{"good":good,"bad":bad}},
+        )
+        assert store.resolve_forecast(
+            fid, outcome, verification_source="feed",
+            entry_time=(candle + timedelta(minutes=1)).isoformat(),
+            expiry_time=(candle + timedelta(minutes=16)).isoformat(),
+            entry_price=1.1, exit_price=1.101 if outcome == 1 else 1.099,
+        )
+    proposal = store.adaptive_weight_proposal("EURUSD", min_outcomes=4)
+    assert proposal["adapted"]
+    assert proposal["verified_forecasts_used"] == 4
+    assert proposal["weights"]["good"] > proposal["weights"]["bad"]
