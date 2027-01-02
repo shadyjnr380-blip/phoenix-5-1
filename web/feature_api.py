@@ -104,17 +104,29 @@ def run_diagnostics(_:None=Depends(require_control_token)):
 
 
 @router.get("/api/market/candles")
-def market_candles(timeframe_s: int = 900, limit: int = 80, _: None = Depends(require_read_access)):
+def market_candles(timeframe_s: int = 900, limit: int = 80,
+                   symbol: str = "EURUSD_otc", market_mode: str = "DEMO",
+                   _: None = Depends(require_read_access)):
+    import re
     allowed = (60, 300, 900, 3600, 14400, 86400)
+    symbol = str(symbol).upper()
+    market_mode = str(market_mode).upper()
     if timeframe_s not in allowed:
         raise HTTPException(status_code=422, detail="Unsupported chart timeframe.")
+    if not re.fullmatch(r"[A-Z0-9]{3,16}(?:_[A-Z0-9]{2,12})?", symbol):
+        raise HTTPException(status_code=422, detail="Invalid market symbol.")
+    if market_mode not in {"DEMO", "LIVE"}:
+        raise HTTPException(status_code=422, detail="Market mode must be DEMO or LIVE.")
     limit = max(1, min(int(limit), 200))
     source_tf = timeframe_s if timeframe_s in (60, 900) else 60
     source_limit = min(limit * max(1, timeframe_s // source_tf), 100000)
     with _db() as con:
         rows = con.execute(
-            "SELECT timestamp_s,open,high,low,close,received_at,source FROM otc_history_candles WHERE symbol='EURUSD_otc' AND timeframe_s=? ORDER BY timestamp_s DESC LIMIT ?",
-            (source_tf, source_limit),
+            """SELECT timestamp_s,open,high,low,close,received_at,source
+               FROM market_history_candles
+               WHERE symbol=? AND market_mode=? AND timeframe_s=?
+               ORDER BY timestamp_s DESC LIMIT ?""",
+            (symbol, market_mode, source_tf, source_limit),
         ).fetchall()
     candles = [dict(row) for row in reversed(rows)]
     if source_tf != timeframe_s:
@@ -132,6 +144,8 @@ def market_candles(timeframe_s: int = 900, limit: int = 80, _: None = Depends(re
         candles = list(grouped.values())[-limit:]
     else:
         candles = candles[-limit:]
-    return {"symbol":"EURUSD_otc","timeframe_s":timeframe_s,"items":candles,"count":len(candles),
-            "source":"Pocket Option EUR/USD OTC" if candles else None,
-            "detail":"Verified Pocket Option OTC candle history." if candles else "No verified OTC candle history has reached the cloud relay."}
+    return {"symbol":symbol,"market_mode":market_mode,"timeframe_s":timeframe_s,
+            "items":candles,"count":len(candles),
+            "source":"Pocket Option " + market_mode if candles else None,
+            "detail":"Verified symbol- and mode-partitioned Pocket Option candle history." if candles
+                     else "No verified candle history for this symbol and account mode has reached the cloud relay."}
