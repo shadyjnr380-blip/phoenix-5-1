@@ -334,6 +334,20 @@ def _train_historical_research_model(symbol: str, frame: pd.DataFrame) -> dict[s
             "directional_coverage_pct": float(100.0 * np.mean(predicted != 0)),
         }
 
+    def evaluate_predictions(part_y, predicted):
+        """Score a simple benchmark on exactly the same locked rows as the model."""
+        predicted = np.asarray(predicted, dtype=int)
+        actual = part_y.to_numpy(dtype=int)
+        correct = int(np.sum(predicted == actual))
+        return {
+            "rows": int(len(actual)),
+            "accuracy_pct": float(100.0 * accuracy_score(actual, predicted)),
+            "accuracy_95pct_wilson_interval_pct": wilson_interval_pct(correct, len(actual)),
+            "balanced_accuracy_pct": float(100.0 * balanced_accuracy_score(actual, predicted)),
+            "macro_f1_pct": float(100.0 * f1_score(actual, predicted, labels=classes, average="macro", zero_division=0)),
+            "directional_coverage_pct": float(100.0 * np.mean(predicted != 0)),
+        }
+
     candidates = {
         "logistic_regression": make_pipeline(
             SimpleImputer(strategy="median"),
@@ -367,6 +381,29 @@ def _train_historical_research_model(symbol: str, frame: pd.DataFrame) -> dict[s
     combined_y = pd.concat([train_y, validation_y])
     selected_model.fit(combined_x, combined_y)
 
+    # Compare against transparent, non-ML baselines on the identical locked test.
+    # The majority class is learned only from train+validation; momentum uses
+    # the just-completed candle and never reads the next candle's outcome.
+    majority_class = int(combined_y.value_counts().idxmax())
+    majority_predictions = np.full(len(test_y), majority_class, dtype=int)
+    test_returns = log_return.reindex(test_x.index)
+    test_bands = neutral_band.reindex(test_x.index)
+    momentum_predictions = np.select(
+        [test_returns > test_bands, test_returns < -test_bands],
+        [1, -1],
+        default=0,
+    ).astype(int)
+    locked_test_baselines = {
+        "majority_class_from_train_validation": {
+            "predicted_class": majority_class,
+            **evaluate_predictions(test_y, majority_predictions),
+        },
+        "previous_bar_momentum": {
+            "rule": "Predict next-bar direction from the just-completed bar return using the same trailing volatility neutral band.",
+            **evaluate_predictions(test_y, momentum_predictions),
+        },
+    }
+
     MODEL_DIR.mkdir(parents=True, exist_ok=True)
     artifact = MODEL_DIR / f"{symbol}_historical_research.joblib"
     temporary = artifact.with_suffix(".joblib.tmp")
@@ -382,6 +419,7 @@ def _train_historical_research_model(symbol: str, frame: pd.DataFrame) -> dict[s
         "train_rows": int(len(combined_x)),
         "validation": validation_results[selected_name],
         "locked_chronological_test": evaluate(selected_model, test_x, test_y),
+        "locked_test_baselines": locked_test_baselines,
         "train_end": train_x.index[-1].isoformat(),
         "validation_end": validation_x.index[-1].isoformat(),
         "test_start": test_x.index[0].isoformat(),
