@@ -125,25 +125,20 @@ def _month_end(value: date) -> date:
     return _month_after(value) - timedelta(days=1)
 
 
-def _load_provider():
+def _load_provider(symbol: str):
     try:
         module = importlib.import_module("dukascopy_python")
         instruments = importlib.import_module("dukascopy_python.instruments")
-        instrument = getattr(instruments, INSTRUMENTS[_active_symbol])
+        instrument = getattr(instruments, INSTRUMENTS[symbol])
         return module, instrument
-    except (ImportError, AttributeError) as exc:
+    except (ImportError, AttributeError, KeyError) as exc:
         raise RuntimeError(
-            f"Dukascopy provider or instrument mapping unavailable for {_active_symbol}"
+            f"Dukascopy provider or instrument mapping unavailable for {symbol}"
         ) from exc
 
 
-_active_symbol = "EURUSD"
-
-
 def _fetch_month(symbol: str, start: date, end: date) -> pd.DataFrame:
-    global _active_symbol
-    _active_symbol = symbol
-    duka, instrument = _load_provider()
+    duka, instrument = _load_provider(symbol)
     candles = duka.fetch_candles(
         instrument=instrument,
         interval=15,
@@ -342,20 +337,33 @@ def _worker_loop():
             start = date.fromisoformat(state["next_start"])
             today = datetime.now(timezone.utc).date()
             # Avoid asking the provider for the still-forming current day.
-            end_exclusive = min(_month_after(start), today)
-            if start >= end_exclusive:
-                # This symbol is caught up. Refresh a recent completed month
-                # every day so the archive does not become permanently stale.
+            if start >= today:
+                last_success = state["last_success_at"]
+                try:
+                    refreshed_recently = (
+                        last_success is not None
+                        and (datetime.now(timezone.utc) - datetime.fromisoformat(last_success)).total_seconds() < 86400
+                    )
+                except ValueError:
+                    refreshed_recently = False
+                if refreshed_recently:
+                    _stop.wait(REQUEST_PAUSE_SECONDS)
+                    continue
+                # Once fully caught up, refresh a rolling 35-day window once
+                # per day to capture late provider corrections/new completed bars.
                 start = max(START_DATE, today - timedelta(days=35))
-                start = date(start.year, start.month, 1)
+                end_exclusive = today
+                next_cursor = today
+            else:
                 end_exclusive = min(_month_after(start), today)
+                next_cursor = end_exclusive
             if start >= end_exclusive:
                 _stop.wait(REQUEST_PAUSE_SECONDS)
                 continue
             frame = _fetch_month(symbol, start, end_exclusive)
             if frame.empty:
                 raise RuntimeError(f"No completed M15 bars returned for {symbol} {start} to {end_exclusive}")
-            next_start = end_exclusive
+            next_start = next_cursor
             inserted = _store_month(symbol, frame, next_start)
             report = _research_symbol(symbol)
             with _lock:
