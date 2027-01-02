@@ -614,6 +614,13 @@ def _adapter(name: str):
         return None
 
 def _feed_status() -> dict[str, str]:
+    with _db() as con:
+        try:
+            selected = con.execute("SELECT market_mode,symbol FROM market_feed_heartbeats ORDER BY last_seen_at DESC LIMIT 1").fetchone()
+        except sqlite3.OperationalError:
+            selected = None
+    if selected is not None:
+        return _market_feed_status(selected["market_mode"], selected["symbol"])
     now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
     with _db() as con:
         heartbeat = con.execute(
