@@ -463,9 +463,29 @@ public class MainActivity extends Activity {
             while (events.size() > 40) events.removeFirst();
         }
         synchronized void addMeta(String type, String value) { add(type, one("value", value)); }
-        synchronized void socketConnecting(String value) { if ("demo-api-eu.po.market".equals(value)) { host = value; websocketSeen = true; websocketConnected = false; authenticated = false; addMeta("socket_connecting", value); } else { addMeta("other_socket_host", value); } }
-        synchronized void socketOpen(String value) { host = value; websocketSeen = true; websocketConnected = true; authenticated = false; addMeta("socket_open", value); }
-        synchronized void socketClose(String socketHost, String code) { if ("demo-api-eu.po.market".equals(socketHost)) { websocketConnected = false; authenticated = false; } addMeta("socket_close", socketHost + ":" + code); }
+        private boolean isPocketOptionHost(String value) {
+            if (value == null) return false;
+            String h = value.toLowerCase(java.util.Locale.US);
+            return h.equals("po.market") || h.endsWith(".po.market")
+                || h.equals("pocketoption.com") || h.endsWith(".pocketoption.com");
+        }
+        synchronized void socketConnecting(String value) {
+            if (isPocketOptionHost(value)) {
+                host = value; websocketSeen = true; websocketConnected = false; authenticated = false;
+                addMeta("socket_connecting", value);
+            } else addMeta("other_socket_host", value);
+        }
+        synchronized void socketOpen(String value) {
+            if (!isPocketOptionHost(value)) { addMeta("rejected_socket_open", value); return; }
+            host = value; websocketSeen = true; websocketConnected = true; authenticated = false;
+            addMeta("socket_open", value);
+        }
+        synchronized void socketClose(String socketHost, String code) {
+            if (isPocketOptionHost(socketHost) && socketHost.equals(host)) {
+                websocketConnected = false; authenticated = false;
+            }
+            addMeta("socket_close", socketHost + ":" + code);
+        }
 
         private JSONObject extractTick(Object node, int depth) {
             if (node == null || depth > 9) return null;
@@ -521,13 +541,6 @@ public class MainActivity extends Activity {
                     latest.put("receivedAt", System.currentTimeMillis());
                     latest.put("source", "Pocket Option DEMO WebSocket");
                     parsedPriceTickCount++;
-                    if (!authenticated && websocketConnected && "demo-api-eu.po.market".equals(host)) {
-                        authenticated = true;
-                        JSONObject proof = new JSONObject();
-                        proof.put("method", "verified_demo_market_stream");
-                        proof.put("symbol", "EURUSD_otc");
-                        add("auth_confirmed", proof);
-                    }
                     add("price_tick", latest);
                 }
             } catch (JSONException ignored) {}
