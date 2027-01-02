@@ -925,18 +925,44 @@ private fun LuxuryButton(label: String, onClick: () -> Unit, modifier: Modifier 
     accent: Color = Gold, enabled: Boolean = true, compact: Boolean = false) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
+    val scope = rememberCoroutineScope()
+    var tapLoading by remember { mutableStateOf(false) }
+    val spin = rememberInfiniteTransition(label = "button-loading").animateFloat(
+        initialValue = 0f, targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(650), RepeatMode.Restart),
+        label = "button-spinner"
+    ).value
     val h = if (compact) 40.dp else 54.dp
-    Column(modifier.height(h + 5.dp).shadow(if (pressed) 3.dp else 10.dp, RoundedCornerShape(15.dp))) {
+    Column(modifier.height(h + 5.dp).shadow(if (pressed || tapLoading) 3.dp else 10.dp, RoundedCornerShape(15.dp))) {
         Box(Modifier.fillMaxWidth().height(h + 4.dp).clip(RoundedCornerShape(15.dp)).background(Color(0xFF17110A))) {
-            Box(Modifier.fillMaxWidth().height(h).offset(y = if (pressed) 3.dp else 0.dp).clip(RoundedCornerShape(14.dp))
+            Box(Modifier.fillMaxWidth().height(h).offset(y = if (pressed || tapLoading) 3.dp else 0.dp).clip(RoundedCornerShape(14.dp))
                 .background(Brush.verticalGradient(listOf(accent.copy(alpha = if (enabled) 1f else .4f), accent.copy(alpha = if (enabled) .82f else .3f), accent.copy(alpha = if (enabled) .58f else .2f))))
                 .border(1.dp, Color.White.copy(alpha = .35f), RoundedCornerShape(14.dp))
-                .clickable(enabled = enabled, interactionSource = interaction, indication = null, onClick = onClick)
+                .clickable(enabled = enabled && !tapLoading, interactionSource = interaction, indication = null) {
+                    tapLoading = true
+                    onClick()
+                    scope.launch {
+                        delay(900)
+                        tapLoading = false
+                    }
+                }
                 .padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-                    if (icon != null) { Text(icon, color = Color(0xFFFFF5D9), fontSize = if (compact) 11.sp else 14.sp, fontWeight = FontWeight.Black); Spacer(Modifier.width(7.dp)) }
-                    Text(label, color = Color(0xFF140F08), fontSize = if (compact) 8.sp else 9.sp, fontWeight = FontWeight.Black,
-                        letterSpacing = if (compact) .5.sp else 1.sp, textAlign = TextAlign.Center)
+                    if (tapLoading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(if (compact) 12.dp else 15.dp),
+                            color = Color(0xFF140F08),
+                            trackColor = Color(0xFF140F08).copy(alpha = .18f),
+                            strokeWidth = 2.dp
+                        )
+                        Spacer(Modifier.width(7.dp))
+                        Text("PLEASE WAIT", color = Color(0xFF140F08), fontSize = if (compact) 8.sp else 9.sp,
+                            fontWeight = FontWeight.Black, letterSpacing = .7.sp)
+                    } else {
+                        if (icon != null) { Text(icon, color = Color(0xFFFFF5D9), fontSize = if (compact) 11.sp else 14.sp, fontWeight = FontWeight.Black); Spacer(Modifier.width(7.dp)) }
+                        Text(label, color = Color(0xFF140F08), fontSize = if (compact) 8.sp else 9.sp, fontWeight = FontWeight.Black,
+                            letterSpacing = if (compact) .5.sp else 1.sp, textAlign = TextAlign.Center)
+                    }
                 }
             }
         }
