@@ -88,6 +88,11 @@ def diagnostics(_:None=Depends(require_read_access)):
         tick=con.execute("SELECT COUNT(*) total,MAX(received_at) latest FROM otc_ticks").fetchone()
         candles=con.execute("SELECT COUNT(*) total,MAX(received_at) latest FROM otc_history_candles").fetchone()
         bridge=con.execute("SELECT reported_at,hook_supported,hook_installed,websocket_seen,websocket_connected,authenticated,diagnostic_detail FROM otc_bridge_diagnostic WHERE id=1").fetchone()
+        market_feeds=[dict(x) for x in con.execute("""SELECT h.market_mode,h.authenticated,h.websocket_connected,
+            h.websocket_host,h.last_seen_at,COUNT(t.id) AS tick_count,MAX(t.timestamp_ms) AS latest_tick_ms
+            FROM market_feed_heartbeat h LEFT JOIN market_ticks t ON t.market_mode=h.market_mode
+            GROUP BY h.market_mode,h.authenticated,h.websocket_connected,h.websocket_host,h.last_seen_at
+            ORDER BY h.market_mode""").fetchall()]
     def safe(name,fallback):
         fn=_adapter(name)
         try: return fn() if fn else fallback
@@ -95,8 +100,9 @@ def diagnostics(_:None=Depends(require_read_access)):
     signals=safe("phoenix3.pocket_option_runtime:signal_status",{"status":"UNAVAILABLE","detail":"Signal runtime unavailable."})
     model=safe("phoenix3.pocket_option_runtime:model_status",{"status":"UNAVAILABLE","detail":"OTC champion unavailable."})
     training=safe("phoenix3.pocket_option_runtime:training_status",{"status":"UNAVAILABLE","detail":"Training runtime unavailable."})
-    components=[{"name":"Unified Gateway","status":"ONLINE","detail":"Authenticated API process responded."},{"name":"Journal Database","status":"HEALTHY" if db_info=="ok" else "ERROR","detail":str(db_info)},{"name":"Pocket Option OTC Feed","status":feed['status'],"detail":feed['detail']},{"name":"Pocket Bridge","status":"REPORTED" if bridge else "NO REPORT","detail":(bridge['diagnostic_detail'] or "Bridge has not reported diagnostics.") if bridge else "No bridge diagnostic received."},{"name":"Prediction Brain","status":signals.get('status','UNKNOWN'),"detail":signals.get('detail','No signal detail.')},{"name":"OTC Champion Model","status":model.get('status','UNKNOWN'),"detail":model.get('detail','No model detail.')},{"name":"Learning Engine","status":training.get('status','UNKNOWN'),"detail":training.get('detail','No training detail.')},{"name":"Telegram","status":telegram['status'],"detail":telegram['detail']}]
-    return {"checked_at":_utc(),"mode":"ISOLATED DEVELOPMENT / PAPER ONLY","components":components,"storage":{"prediction_records":int(journal['total'] or 0),"latest_prediction":journal['latest'],"otc_ticks":int(tick['total'] or 0),"latest_tick_received":tick['latest'],"otc_candles":int(candles['total'] or 0),"latest_candle_received":candles['latest']}}
+    market_feed_status="CONNECTED" if any(x["authenticated"] and x["websocket_connected"] for x in market_feeds) else "NOT CONNECTED"
+    components=[{"name":"Unified Gateway","status":"ONLINE","detail":"Authenticated API process responded."},{"name":"Journal Database","status":"HEALTHY" if db_info=="ok" else "ERROR","detail":str(db_info)},{"name":"Pocket Option OTC Feed","status":feed['status'],"detail":feed['detail']},{"name":"Pocket Option DEMO/LIVE Market Relay","status":market_feed_status,"detail":str(market_feeds) if market_feeds else "No symbol- and mode-partitioned feed has reached the gateway."},{"name":"Pocket Bridge","status":"REPORTED" if bridge else "NO REPORT","detail":(bridge['diagnostic_detail'] or "Bridge has not reported diagnostics.") if bridge else "No legacy OTC diagnostic received."},{"name":"Prediction Brain","status":signals.get('status','UNKNOWN'),"detail":signals.get('detail','No signal detail.')},{"name":"OTC Champion Model","status":model.get('status','UNKNOWN'),"detail":model.get('detail','No model detail.')},{"name":"Learning Engine","status":training.get('status','UNKNOWN'),"detail":training.get('detail','No training detail.')},{"name":"Telegram","status":telegram['status'],"detail":telegram['detail']}]
+    return {"checked_at":_utc(),"mode":"ISOLATED DEVELOPMENT / PAPER ONLY","components":components,"storage":{"prediction_records":int(journal['total'] or 0),"latest_prediction":journal['latest'],"otc_ticks":int(tick['total'] or 0),"latest_tick_received":tick['latest'],"otc_candles":int(candles['total'] or 0),"latest_candle_received":candles['latest'],"market_feeds":market_feeds}}
 
 @router.post("/api/diagnostics/check")
 def run_diagnostics(_:None=Depends(require_control_token)):
