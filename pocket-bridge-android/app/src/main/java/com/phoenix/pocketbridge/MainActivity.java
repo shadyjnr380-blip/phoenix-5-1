@@ -313,8 +313,21 @@ public class MainActivity extends Activity {
                 int accepted = response.optInt("accepted", 0);
                 int acceptedHistory = response.optInt("accepted_history", 0);
                 String mode = response.optString("market_mode", health.optString("marketMode"));
-                postRelayStatus("Cloud relay: " + mode + " connected · ticks " + accepted
-                    + " · candles " + acceptedHistory + " · authenticated");
+                JSONArray feedStatuses = response.optJSONArray("feeds");
+                StringBuilder connectedFeeds = new StringBuilder();
+                if (feedStatuses != null) {
+                    for (int i=0; i<feedStatuses.length(); i++) {
+                        JSONObject feed = feedStatuses.optJSONObject(i);
+                        if (feed != null && "CONNECTED".equals(feed.optString("status"))) {
+                            if (connectedFeeds.length() > 0) connectedFeeds.append(", ");
+                            connectedFeeds.append(feed.optString("symbol")).append(" ").append(mode);
+                        }
+                    }
+                }
+                String relayMessage = connectedFeeds.length() > 0
+                    ? "Cloud relay: " + connectedFeeds + " · accepted ticks " + accepted + " · candles " + acceptedHistory
+                    : "Cloud API reached; no fresh accepted market ticks yet · " + mode;
+                postRelayStatus(relayMessage);
             } else if (code == 401) {
                 postRelayStatus("Cloud relay key rejected. Reconnect with your dashboard key.");
             } else {
