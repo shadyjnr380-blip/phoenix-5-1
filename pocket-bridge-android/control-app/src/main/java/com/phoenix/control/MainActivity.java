@@ -6,7 +6,6 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.content.*;
-import android.net.*;
 import android.view.*;
 import android.widget.*;
 import org.json.*;
@@ -21,121 +20,201 @@ public final class MainActivity extends Activity {
   private final ExecutorService io=Executors.newSingleThreadExecutor();
   private final Handler handler=new Handler(Looper.getMainLooper());
   private String token="";
-  private LinearLayout root, content, nav;
-  private TextView feedValue, brainValue, telegramValue, signalsValue, engineValue, liveText, lastUpdated;
-  private TextView telegramSwitch;
-  private boolean telegramEnabled=false, busy=false;
-  private Runnable poller;
+  private LinearLayout root,content,nav;
+  private TextView feedV,brainV,signalsV,tgV,activityV,updatedV,modelV,trainingV,botV,noticeV;
+  private boolean busy=false;
   private int page=0;
-  private final int BG=Color.rgb(4,10,23), PANEL=Color.rgb(8,22,43), GREEN=Color.rgb(35,255,91), RED=Color.rgb(255,55,73), BLUE=Color.rgb(0,174,255), GOLD=Color.rgb(255,194,42), MUTED=Color.rgb(157,180,207);
+  private String lastFeed="",lastTraining="";
+  private Runnable poller;
+  private final int BG=Color.rgb(4,8,18), PANEL=Color.rgb(12,20,36), PANEL2=Color.rgb(17,29,49),
+    GREEN=Color.rgb(39,230,113), RED=Color.rgb(255,75,87), BLUE=Color.rgb(73,166,255),
+    GOLD=Color.rgb(246,190,75), MUTED=Color.rgb(145,163,188), WHITE=Color.rgb(240,245,252);
 
   @Override public void onCreate(Bundle b){
     super.onCreate(b);
     token=getSharedPreferences(PREFS,0).getString("control_token","");
     getWindow().setStatusBarColor(BG); getWindow().setNavigationBarColor(BG);
     getWindow().getDecorView().setSystemUiVisibility(0);
-    root=new LinearLayout(this); root.setOrientation(1); root.setBackgroundColor(BG);
-    ScrollView scroll=new ScrollView(this); content=new LinearLayout(this); content.setOrientation(1); content.setPadding(16,8,16,18);
-    scroll.addView(content); root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
-    nav=new LinearLayout(this); nav.setPadding(8,7,8,8); nav.setBackgroundColor(Color.rgb(3,8,18)); root.addView(nav);
+    root=new LinearLayout(this);root.setOrientation(1);root.setBackgroundColor(BG);
+    ScrollView sc=new ScrollView(this);sc.setFillViewport(true);
+    content=new LinearLayout(this);content.setOrientation(1);content.setPadding(18,10,18,22);
+    sc.addView(content);root.addView(sc,new LinearLayout.LayoutParams(-1,0,1));
+    nav=new LinearLayout(this);nav.setPadding(9,8,9,9);nav.setBackgroundColor(Color.rgb(7,12,23));root.addView(nav);
     setContentView(root);
-    if(token.isEmpty()) promptToken(); else { showPage(0); startPolling(); }
+    if(Build.VERSION.SDK_INT>=33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS")!=android.content.pm.PackageManager.PERMISSION_GRANTED)
+      requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},41);
+    if(token.isEmpty())promptToken();else{showPage(0);startPolling();}
   }
 
-  private GradientDrawable shape(int color,int stroke,int radius){
-    GradientDrawable d=new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{color,Color.rgb(3,9,20)});
-    d.setCornerRadius(radius); d.setStroke(1,stroke); return d;
+  private GradientDrawable bg(int color,int stroke,int radius){
+    GradientDrawable d=new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{color,Color.rgb(7,13,25)});
+    d.setCornerRadius(dp(radius));d.setStroke(dp(1),stroke);return d;
   }
-  private TextView label(String s,int size,int color,boolean bold){
-    TextView t=new TextView(this); t.setText(s); t.setTextSize(size); t.setTextColor(color);
-    if(bold)t.setTypeface(Typeface.DEFAULT,Typeface.BOLD); return t;
+  private int dp(float x){return (int)(x*getResources().getDisplayMetrics().density+0.5f);}
+  private TextView txt(String s,int size,int color,boolean bold){
+    TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(color);
+    if(bold)t.setTypeface(Typeface.DEFAULT,Typeface.BOLD);return t;
   }
-  private TextView pill(String s,int color){
-    TextView t=label(s,13,color,true); t.setGravity(Gravity.CENTER); t.setPadding(13,10,13,10);
-    t.setBackground(shape(Color.rgb(7,28,39),color,28)); return t;
+  private TextView chip(String s,int color){
+    TextView t=txt(s,10,color,true);t.setGravity(Gravity.CENTER);t.setPadding(dp(11),dp(8),dp(11),dp(8));
+    t.setBackground(bg(Color.rgb(12,28,39),color,24));return t;
   }
   private LinearLayout panel(){
-    LinearLayout p=new LinearLayout(this); p.setOrientation(1); p.setPadding(15,13,15,13);
-    p.setBackground(shape(PANEL,Color.rgb(27,92,137),17));
-    LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2); lp.setMargins(0,8,0,8); p.setLayoutParams(lp); return p;
+    LinearLayout p=new LinearLayout(this);p.setOrientation(1);p.setPadding(dp(16),dp(15),dp(16),dp(15));
+    p.setBackground(bg(PANEL,Color.rgb(34,57,83),18));
+    LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.setMargins(0,dp(7),0,dp(7));p.setLayoutParams(lp);return p;
   }
   private void add(LinearLayout p,View v){p.addView(v,new LinearLayout.LayoutParams(-1,-2));}
-  private void gap(LinearLayout p,int h){ View v=new View(this); p.addView(v,new LinearLayout.LayoutParams(1,h)); }
+  private void gap(LinearLayout p,int h){View v=new View(this);p.addView(v,new LinearLayout.LayoutParams(1,dp(h)));}
   private void promptToken(){
-    EditText e=new EditText(this); e.setSingleLine(true); e.setHint("Existing private PHOENIX access key"); e.setInputType(129);
-    new AlertDialog.Builder(this).setTitle("Secure connection").setMessage("Enter your existing backend control key. It is stored only on this phone.")
-      .setView(e).setPositiveButton("Connect",(d,w)->{String x=e.getText().toString().trim();if(x.length()<24){promptToken();return;}token=x;getSharedPreferences(PREFS,0).edit().putString("control_token",x).apply();showPage(0);startPolling();})
-      .setNegativeButton("Later",(d,w)->showPage(0)).show();
+    EditText e=new EditText(this);e.setSingleLine(true);e.setHint("Existing private access key");e.setInputType(129);
+    new AlertDialog.Builder(this).setTitle("Secure NEXUS connection")
+      .setMessage("Enter your existing PHOENIX control access key. It is stored only on this phone.")
+      .setView(e).setPositiveButton("CONNECT",(d,w)->{String x=e.getText().toString().trim();if(x.length()<24){promptToken();return;}
+        token=x;getSharedPreferences(PREFS,0).edit().putString("control_token",x).apply();showPage(0);startPolling();})
+      .setNegativeButton("LATER",(d,w)->showPage(0)).show();
   }
-
   private void showPage(int which){
-    page=which; content.removeAllViews(); nav.removeAllViews();
-    LinearLayout top=new LinearLayout(this); top.setGravity(Gravity.CENTER_VERTICAL); top.setOrientation(0);
-    TextView brand=label("PHOENIX INTELLIGENCE",17,Color.WHITE,true); top.addView(brand,new LinearLayout.LayoutParams(0,-2,1));
-    add(top,pill("● FOREX WEEK",GREEN)); content.addView(top); gap(content,12);
-    TextView sub=label(which==0?"LIVE OPERATIONS DASHBOARD":which==1?"PERFORMANCE & PREDICTIONS":"CONTROL SETTINGS",11,BLUE,true); add(content,sub); gap(content,5);
-    if(which==0) dashboard(); else if(which==1) analytics(); else settings();
-    String[] names={"⌂\nDashboard","▥\nAnalytics","⚙\nSettings","×\nExit"};
-    for(int i=0;i<4;i++){final int k=i; TextView t=label(names[i],12,i==which?GOLD:Color.WHITE,true);t.setGravity(Gravity.CENTER);t.setPadding(4,11,4,11);t.setBackground(shape(i==which?Color.rgb(42,29,8):PANEL,i==which?GOLD:Color.rgb(30,75,112),12));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(3,0,3,0);nav.addView(t,lp);t.setOnClickListener(v->{if(k==3)finish();else showPage(k);});}
+    page=which;content.removeAllViews();nav.removeAllViews();
+    LinearLayout top=new LinearLayout(this);top.setGravity(Gravity.CENTER_VERTICAL);
+    LinearLayout brand=new LinearLayout(this);brand.setOrientation(1);
+    add(brand,txt("NEXUS",20,WHITE,true));add(brand,txt("PHOENIX INTELLIGENCE",9,GOLD,true));
+    top.addView(brand,new LinearLayout.LayoutParams(0,-2,1));
+    TextView bell=chip("♢  ALERTS",GOLD);top.addView(bell);bell.setOnClickListener(v->showInbox());
+    TextView menu=chip("☰",WHITE);LinearLayout.LayoutParams mp=new LinearLayout.LayoutParams(-2,-2);mp.setMargins(dp(7),0,0,0);top.addView(menu,mp);menu.setOnClickListener(v->showDrawer());
+    content.addView(top);gap(content,16);
+    TextView eyebrow=txt(which==0?"MARKET OVERVIEW  /  FOREX WEEK":which==1?"ONEBRAIN  /  LEARNING INTELLIGENCE":which==2?"PREDICTIONS  /  VERIFIED OUTCOMES":"BOT  /  SMART DELIVERY",10,BLUE,true);add(content,eyebrow);gap(content,7);
+    if(which==0)dashboard();else if(which==1)brainPage();else if(which==2)predictionsPage();else botPage();
+    String[] names={"⌂\nHome","◈\nOneBrain","▤\nPredictions","◎\nBot"};
+    for(int i=0;i<4;i++){final int k=i;TextView t=txt(names[i],11,i==which?GOLD:MUTED,true);t.setGravity(Gravity.CENTER);
+      t.setPadding(dp(2),dp(8),dp(2),dp(5));t.setBackground(bg(i==which?Color.rgb(35,29,22):Color.rgb(7,12,23),i==which?GOLD:Color.rgb(25,38,56),13));
+      LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(dp(3),0,dp(3),0);nav.addView(t,lp);t.setOnClickListener(v->showPage(k));}
   }
-
+  private void hero(){
+    LinearLayout h=panel();h.setPadding(dp(17),dp(17),dp(17),dp(17));
+    LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);
+    TextView title=txt("MARKET LIVE STATUS",13,WHITE,true);row.addView(title,new LinearLayout.LayoutParams(0,-2,1));row.addView(chip("●  FOREX WEEK",GREEN));add(h,row);
+    gap(h,10);add(h,txt("EUR / USD  OTC",23,WHITE,true));gap(h,3);
+    add(h,txt("DEMO MARKET FEED  ·  LIVE ENGINE MONITOR",10,MUTED,true));gap(h,12);
+    LinearLayout line=new LinearLayout(this);line.setGravity(Gravity.CENTER_VERTICAL);
+    feedV=txt("CHECKING FEED…",12,BLUE,true);line.addView(feedV,new LinearLayout.LayoutParams(0,-2,1));
+    line.addView(chip("M15  •  M1",GOLD));add(h,line);content.addView(h);
+  }
+  private LinearLayout metric(String title,String value,int color){
+    LinearLayout p=panel();add(p,txt(title,9,MUTED,true));gap(p,5);TextView v=txt(value,15,color,true);add(p,v);
+    p.setMinimumHeight(dp(76));return p;
+  }
   private void dashboard(){
-    LinearLayout live=panel(); LinearLayout head=new LinearLayout(this); head.setGravity(Gravity.CENTER_VERTICAL);
-    add(head,label("MARKET LIVE STATUS",14,Color.WHITE,true)); head.addView(pill("● LIVE",GREEN)); add(live,head);
-    add(live,label("FOREX WEEK  ·  CONNECTION & ENGINE MONITOR",10,MUTED,true));
-    content.addView(live);
-    LinearLayout grid=new LinearLayout(this); grid.setOrientation(0);
-    LinearLayout a=mini("BRAIN STATUS", "CHECKING", BLUE), b=mini("TELEGRAM BOT","CHECKING",BLUE);
-    LinearLayout c=mini("SIGNALS","CHECKING",BLUE), d=mini("SYSTEM HEALTH","CHECKING",BLUE);
-    grid.addView(a,new LinearLayout.LayoutParams(0,-2,1)); grid.addView(b,new LinearLayout.LayoutParams(0,-2,1));
-    content.addView(grid); LinearLayout grid2=new LinearLayout(this);grid2.setOrientation(0);
-    grid2.addView(c,new LinearLayout.LayoutParams(0,-2,1));grid2.addView(d,new LinearLayout.LayoutParams(0,-2,1));content.addView(grid2);
-    brainValue=(TextView)a.getChildAt(1);telegramValue=(TextView)b.getChildAt(1);signalsValue=(TextView)c.getChildAt(1);feedValue=(TextView)d.getChildAt(1);
-    LinearLayout engine=panel(); add(engine,label("AI PREDICTION ENGINE",15,Color.WHITE,true));
-    engineValue=label("Connecting to canonical brain…",16,BLUE,true); add(engine,engineValue);
-    add(engine,label("No fabricated readings. Status is sourced from the live backend.",11,MUTED,false));content.addView(engine);
-    LinearLayout activity=panel();add(activity,label("LIVE ACTIVITY",14,Color.WHITE,true));
-    liveText=label("Waiting for verified backend activity…",12,MUTED,false);add(activity,liveText);
-    lastUpdated=label("Last checked: —",10,MUTED,false);add(activity,lastUpdated);content.addView(activity);
-    LinearLayout bot=panel();add(bot,label("TELEGRAM DELIVERY",14,Color.WHITE,true));
-    telegramSwitch=label("Checking delivery setting…",13,GOLD,true);add(bot,telegramSwitch);
-    TextView toggle=pill("TOGGLE TELEGRAM DELIVERY",GOLD);add(bot,toggle);toggle.setOnClickListener(v->setTelegram(!telegramEnabled));content.addView(bot);
-    TextView hist=pill("OPEN PREDICTION HISTORY  →",BLUE);add(content,hist);hist.setOnClickListener(v->showPage(1));
+    hero();
+    LinearLayout r1=new LinearLayout(this);r1.setOrientation(0);
+    LinearLayout a=metric("ONEBRAIN","SYNCING",BLUE),b=metric("SIGNAL ENGINE","SYNCING",BLUE);
+    r1.addView(a,new LinearLayout.LayoutParams(0,-2,1));LinearLayout.LayoutParams rb=new LinearLayout.LayoutParams(0,-2,1);rb.setMargins(dp(7),0,0,0);r1.addView(b,rb);content.addView(r1);
+    brainV=(TextView)a.getChildAt(2);signalsV=(TextView)b.getChildAt(2);
+    LinearLayout r2=new LinearLayout(this);r2.setOrientation(0);
+    LinearLayout c=metric("TELEGRAM BOT","SYNCING",BLUE),d=metric("MARKET FEED","SYNCING",BLUE);
+    r2.addView(c,new LinearLayout.LayoutParams(0,-2,1));LinearLayout.LayoutParams rd=new LinearLayout.LayoutParams(0,-2,1);rd.setMargins(dp(7),0,0,0);r2.addView(d,rd);content.addView(r2);
+    tgV=(TextView)c.getChildAt(2);feedV=(TextView)d.getChildAt(2);
+    LinearLayout m=panel();add(m,txt("BRAIN PERFORMANCE",13,WHITE,true));gap(m,9);
+    modelV=txt("Model status is being verified…",12,BLUE,true);add(m,modelV);
+    trainingV=txt("Training status is being verified…",11,MUTED,false);gap(m,7);add(m,trainingV);content.addView(m);
+    LinearLayout act=panel();add(act,txt("LIVE ACTIVITY",13,WHITE,true));gap(act,7);
+    activityV=txt("Waiting for live backend events…",12,MUTED,false);add(act,activityV);
+    updatedV=txt("Last refresh: —",10,MUTED,false);gap(act,9);add(act,updatedV);content.addView(act);
+    LinearLayout msg=panel();add(msg,txt("IMPORTANT MESSAGES",13,WHITE,true));gap(msg,5);
+    add(msg,txt("Discovery alerts will appear here when the brain publishes verified technique or combination findings. No discovery feed is currently exposed by the backend.",11,MUTED,false));
+    TextView open=chip("OPEN MESSAGE CENTRE  →",GOLD);gap(msg,10);add(msg,open);open.setOnClickListener(v->showInbox());content.addView(msg);
   }
-  private LinearLayout mini(String title,String value,int color){
-    LinearLayout p=panel(); TextView h=label(title,10,MUTED,true);add(p,h);TextView v=label(value,16,color,true);add(p,v);return p;
+  private void brainPage(){
+    LinearLayout p=panel();add(p,txt("ONEBRAIN",20,WHITE,true));gap(p,4);
+    add(p,txt("Learning • techniques • combinations • performance",11,MUTED,false));gap(p,13);
+    modelV=txt("Champion model: checking…",13,BLUE,true);add(p,modelV);gap(p,8);
+    trainingV=txt("Candidate research: checking…",12,MUTED,false);add(p,trainingV);content.addView(p);
+    LinearLayout q=panel();add(q,txt("RESEARCH & VALIDATION",13,WHITE,true));gap(q,7);
+    add(q,txt("New techniques should be promoted only after unseen-data validation. A promising candidate is not automatically the active strategy.",11,MUTED,false));content.addView(q);
+    LinearLayout z=panel();add(z,txt("LIVE LEARNING ACTIVITY",13,WHITE,true));gap(z,7);
+    activityV=txt("Waiting for canonical learning-worker status…",12,MUTED,false);add(z,activityV);content.addView(z);
+    add(content,chip("REFRESH BRAIN STATUS",BLUE)).setOnClickListener(v->refreshLive());
   }
-  private void analytics(){
-    LinearLayout p=panel();add(p,label("PREDICTION JOURNAL",16,Color.WHITE,true));
-    TextView rows=label("Loading canonical prediction history…",13,MUTED,false);add(p,rows);content.addView(p);
+  private void predictionsPage(){
+    LinearLayout p=panel();add(p,txt("PREDICTION JOURNAL",17,WHITE,true));gap(p,4);
+    add(p,txt("History and outcomes from the canonical prediction service. Pending forecasts are not counted as wins.",11,MUTED,false));gap(p,10);
+    TextView rows=txt("Loading prediction history…",12,MUTED,false);add(p,rows);content.addView(p);
     if(token.isEmpty()){rows.setText("Connect your backend access key in Settings.");return;}
-    io.execute(()->{try{JSONObject r=request("/api/predictions","GET",null);JSONArray arr=r.optJSONArray("items");StringBuilder s=new StringBuilder();if(arr==null||arr.length()==0)s.append("No predictions recorded.");else for(int i=0;i<arr.length();i++){JSONObject x=arr.getJSONObject(i);s.append(x.optString("symbol","—")).append("  ·  ").append(x.optString("direction","—")).append("\n").append("Outcome: ").append(x.optString("outcome","PENDING")).append("\n").append(x.optString("created_at","")).append("\n\n");}String out=s.toString();runOnUiThread(()->rows.setText(out));}catch(Exception e){runOnUiThread(()->rows.setText("History unavailable: "+e.getMessage()));}});
+    io.execute(()->{try{JSONObject j=request("/api/predictions","GET",null);JSONArray arr=j.optJSONArray("items");StringBuilder out=new StringBuilder();
+      if(arr==null||arr.length()==0)out.append("No predictions recorded yet.");
+      else for(int i=0;i<arr.length();i++){JSONObject x=arr.getJSONObject(i);String dir=x.optString("direction","—").toUpperCase();out.append(x.optString("symbol","—")).append("   •   ").append(dir).append("\n")
+        .append("Outcome: ").append(x.optString("outcome","PENDING")).append("    ").append(x.optString("created_at","")).append("\n")
+        .append("────────────────────────\n");}
+      String s=out.toString();runOnUiThread(()->rows.setText(s));
+    }catch(Exception e){runOnUiThread(()->rows.setText("History unavailable: "+e.getMessage()));}});
   }
-  private void settings(){
-    LinearLayout p=panel();add(p,label("SECURITY & CONNECTION",15,Color.WHITE,true));
-    add(p,label("Backend: "+API,11,MUTED,false));TextView key=pill("CHANGE ACCESS KEY",GOLD);add(p,key);key.setOnClickListener(v->promptToken());
-    TextView refresh=pill("REFRESH LIVE STATUS",GREEN);add(p,refresh);refresh.setOnClickListener(v->refreshLive());
-    add(p,label("This app observes the Prediction Brain. It does not start, stop, or modify brain training.",12,MUTED,false));content.addView(p);
+  private void botPage(){
+    LinearLayout p=panel();add(p,txt("TELEGRAM SMART DELIVERY",17,WHITE,true));gap(p,5);
+    add(p,txt("Monitor the connected bot and delivery preference. This screen is read-only: it does not start or stop the Prediction Brain.",11,MUTED,false));gap(p,12);
+    botV=txt("Telegram status: checking…",13,BLUE,true);add(p,botV);content.addView(p);
+    LinearLayout q=panel();add(q,txt("DELIVERY CONTROL",13,WHITE,true));gap(q,7);
+    add(q,txt("The current backend endpoint couples its prediction switch to the brain signal worker. To protect the brain, NEXUS will not toggle that endpoint as if it controlled Telegram delivery alone.",11,MUTED,false));content.addView(q);
+    add(content,chip("REFRESH BOT STATUS",BLUE)).setOnClickListener(v->refreshLive());
   }
-
+  private void showInbox(){
+    new AlertDialog.Builder(this).setTitle("IMPORTANT MESSAGES")
+      .setMessage("The backend currently exposes no technique-discovery or important-message inbox endpoint. NEXUS will not invent technique discoveries. This panel will show verified findings once the brain publishes them.")
+      .setPositiveButton("OK",null).show();
+  }
+  private void showDrawer(){
+    final String[] opts={"LIVE ACTIVITY","SYSTEM SETTINGS","SECURITY / ACCESS KEY","REFRESH STATUS","IMPORTANT MESSAGES"};
+    new AlertDialog.Builder(this).setTitle("NEXUS CONTROL CENTRE").setItems(opts,(d,w)->{
+      if(w==0)showLiveActivity();else if(w==1)showSettings();else if(w==2)promptToken();else if(w==3)refreshLive();else showInbox();
+    }).show();
+  }
+  private void showLiveActivity(){
+    String s=activityV==null?"No live activity loaded.":activityV.getText().toString();
+    new AlertDialog.Builder(this).setTitle("LIVE SYSTEM ACTIVITY").setMessage(s).setPositiveButton("CLOSE",null).show();
+  }
+  private void showSettings(){
+    new AlertDialog.Builder(this).setTitle("SYSTEM SETTINGS")
+      .setMessage("Backend: "+API+"\n\nEnvironment: Development / demo monitoring\nAccess: Private bearer key stored on this device\nTrading: No real-money execution controls\n\nNEXUS monitors the canonical brain; it does not alter model training.")
+      .setPositiveButton("CLOSE",null).setNeutralButton("CHANGE KEY",(d,w)->promptToken()).show();
+  }
   private JSONObject request(String path,String method,JSONObject body)throws Exception{
     HttpURLConnection c=(HttpURLConnection)new URL(API+path).openConnection();c.setRequestMethod(method);c.setConnectTimeout(8000);c.setReadTimeout(10000);
     c.setRequestProperty("Authorization","Bearer "+token);c.setRequestProperty("Accept","application/json");
     if(body!=null){c.setDoOutput(true);c.setRequestProperty("Content-Type","application/json");try(OutputStream o=c.getOutputStream()){o.write(body.toString().getBytes(StandardCharsets.UTF_8));}}
-    int code=c.getResponseCode();InputStream in=code>=200&&code<300?c.getInputStream():c.getErrorStream();ByteArrayOutputStream out=new ByteArrayOutputStream();byte[] buf=new byte[2048];int n;while((n=in.read(buf))>0)out.write(buf,0,n);c.disconnect();JSONObject j=new JSONObject(out.toString("UTF-8"));if(code<200||code>=300)throw new Exception(j.optString("detail","HTTP "+code));return j;
+    int code=c.getResponseCode();InputStream in=code>=200&&code<300?c.getInputStream():c.getErrorStream();
+    ByteArrayOutputStream out=new ByteArrayOutputStream();byte[] buf=new byte[2048];int n;while((n=in.read(buf))>0)out.write(buf,0,n);c.disconnect();
+    JSONObject j=new JSONObject(out.toString("UTF-8"));if(code<200||code>=300)throw new Exception(j.optString("detail","HTTP "+code));return j;
   }
-  private String field(JSONObject o,String key){if(o==null)return "UNKNOWN";Object x=o.opt(key);return x==null||x==JSONObject.NULL?"UNKNOWN":String.valueOf(x);}
-  private void startPolling(){if(poller!=null)handler.removeCallbacks(poller);poller=()->{refreshLive();handler.postDelayed(poller,7000);};handler.post(poller);}
+  private String field(JSONObject o,String k){if(o==null)return "UNAVAILABLE";Object v=o.opt(k);return v==null||v==JSONObject.NULL?"UNKNOWN":String.valueOf(v);}
+  private void startPolling(){if(poller!=null)handler.removeCallbacks(poller);poller=()->{refreshLive();handler.postDelayed(poller,10000);};handler.post(poller);}
+  private void notifyStatus(String title,String message){
+    try{String channel="nexus_system_alerts";NotificationManager nm=(NotificationManager)getSystemService(NOTIFICATION_SERVICE);
+      if(Build.VERSION.SDK_INT>=26)nm.createNotificationChannel(new NotificationChannel(channel,"NEXUS system alerts",NotificationManager.IMPORTANCE_DEFAULT));
+      Notification.Builder b=Build.VERSION.SDK_INT>=26?new Notification.Builder(this,channel):new Notification.Builder(this);
+      b.setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle(title).setContentText(message).setAutoCancel(true);
+      nm.notify((int)System.currentTimeMillis(),b.build());
+    }catch(Exception ignored){}
+  }
   private void refreshLive(){
     if(token.isEmpty()||busy)return;busy=true;
-    io.execute(()->{try{JSONObject s=request("/api/status","GET",null);JSONObject n=request("/api/telegram/notifications","GET",null);JSONObject feed=s.optJSONObject("feed"),sig=s.optJSONObject("signals"),train=s.optJSONObject("training"),tg=s.optJSONObject("telegram");boolean enabled=n.optBoolean("predictions_enabled",false);
-      String f=field(feed,"status"),sg=field(sig,"status"),tr=field(train,"status"),t=field(tg,"status");
-      runOnUiThread(()->{telegramEnabled=enabled;if(brainValue!=null)brainValue.setText(tr);if(telegramValue!=null)telegramValue.setText(t);if(signalsValue!=null)signalsValue.setText(sg);if(feedValue!=null)feedValue.setText(f);if(engineValue!=null)engineValue.setText("Brain: "+tr+"\nMarket feed: "+f+"\nSignal service: "+sg);if(telegramSwitch!=null)telegramSwitch.setText("Telegram prediction delivery: "+(enabled?"ON":"OFF")+"  ·  bot: "+t);if(liveText!=null)liveText.setText("Feed: "+f+"\nLearning: "+tr+"\nSignals: "+sg+"\nTelegram: "+t);if(lastUpdated!=null)lastUpdated.setText("Last checked: "+java.text.DateFormat.getTimeInstance().format(new java.util.Date()));busy=false;});
-    }catch(Exception e){runOnUiThread(()->{if(engineValue!=null)engineValue.setText("BACKEND UNAVAILABLE\n"+e.getMessage());if(liveText!=null)liveText.setText("Live status unavailable. No status has been assumed.");busy=false;});}});
-  }
-  private void setTelegram(boolean value){
-    if(token.isEmpty())return;if(busy)return;busy=true;
-    io.execute(()->{try{request("/api/telegram/notifications","POST",new JSONObject().put("enabled",value));JSONObject verify=request("/api/telegram/notifications","GET",null);boolean actual=verify.optBoolean("predictions_enabled",false);if(actual!=value)throw new Exception("Server did not confirm setting");runOnUiThread(()->{telegramEnabled=actual;busy=false;refreshLive();});}catch(Exception e){runOnUiThread(()->{busy=false;if(telegramSwitch!=null)telegramSwitch.setText("SETTING NOT CONFIRMED: "+e.getMessage());});}});
+    io.execute(()->{try{JSONObject s=request("/api/status","GET",null);JSONObject n=request("/api/telegram/notifications","GET",null);
+      JSONObject f=s.optJSONObject("feed"),sig=s.optJSONObject("signals"),tr=s.optJSONObject("training"),tg=s.optJSONObject("telegram"),model=s.optJSONObject("model");
+      String fs=field(f,"status"),ss=field(sig,"status"),ts=field(tr,"status"),tgs=field(tg,"status"),ms=field(model,"status");
+      String detail=field(s,"activity");
+      if(!lastFeed.isEmpty()&&!lastFeed.equals(fs)&&!fs.equals("CONNECTED"))notifyStatus("NEXUS market feed alert",fs+" — "+field(f,"detail"));
+      if(!lastTraining.isEmpty()&&!lastTraining.equals(ts))notifyStatus("NEXUS learning update","Training status: "+ts);
+      lastFeed=fs;lastTraining=ts;
+      final boolean enabled=n.optBoolean("predictions_enabled",false);
+      runOnUiThread(()->{
+        if(feedV!=null)feedV.setText(fs);if(brainV!=null)brainV.setText(ts);if(signalsV!=null)signalsV.setText(ss);if(tgV!=null)tgV.setText(tgs);
+        if(modelV!=null)modelV.setText("Champion model: "+ms+"\n"+field(model,"detail"));
+        if(trainingV!=null)trainingV.setText("Training: "+ts+"\n"+field(tr,"detail"));
+        if(botV!=null)botV.setText("Telegram: "+tgs+"\nPrediction delivery preference: "+(enabled?"ON":"OFF")+"\n"+field(tg,"detail"));
+        if(activityV!=null)activityV.setText("Feed: "+fs+"\nSignals: "+ss+"\nLearning: "+ts+"\nTelegram: "+tgs+"\n"+detail);
+        if(updatedV!=null)updatedV.setText("Last verified refresh: "+java.text.DateFormat.getTimeInstance().format(new java.util.Date()));
+        busy=false;
+      });
+    }catch(Exception e){runOnUiThread(()->{String err="Live backend status unavailable: "+e.getMessage();
+      if(activityV!=null)activityV.setText(err);if(modelV!=null)modelV.setText("STATUS UNAVAILABLE");if(updatedV!=null)updatedV.setText("Refresh failed — no live status assumed.");busy=false;});}});
   }
   @Override protected void onDestroy(){handler.removeCallbacksAndMessages(null);io.shutdownNow();super.onDestroy();}
 }
