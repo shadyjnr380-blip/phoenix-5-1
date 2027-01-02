@@ -37,6 +37,8 @@ public final class MainActivity extends Activity {
   private LinearLayout root,content,nav;
   private TextView feedV,heroV,brainV,signalsV,tgV,activityV,updatedV,modelV,trainingV,botV,noticeV;
   private boolean busy=false;
+  private Switch deliverySwitch;
+  private boolean updatingDeliverySwitch=false;
   private int page=0;
   private String lastFeed="",lastTraining="",lastLearningFingerprint="";
   private TextView importantPreviewV;
@@ -363,11 +365,29 @@ public final class MainActivity extends Activity {
   }
   private void botPage(){
     LinearLayout p=panel();add(p,txt("TELEGRAM SMART DELIVERY",17,WHITE,true));gap(p,5);
-    add(p,txt("Monitor the connected bot and delivery preference. This screen is read-only: it does not start or stop the Prediction Brain.",11,MUTED,false));gap(p,12);
+    add(p,txt("Control Telegram signal delivery independently. OneBrain monitoring, historical research, learning and journaling continue when Telegram is OFF.",11,MUTED,false));gap(p,12);
     botV=txt("Telegram status: checking…",13,BLUE,true);add(p,botV);content.addView(p);
-    LinearLayout q=panel();add(q,txt("DELIVERY CONTROL",13,WHITE,true));gap(q,7);
-    add(q,txt("The current backend endpoint couples its prediction switch to the brain signal worker. To protect the brain, NEXUS will not toggle that endpoint as if it controlled Telegram delivery alone.",11,MUTED,false));content.addView(q);
+    LinearLayout q=panel();add(q,txt("TELEGRAM SIGNALS",13,WHITE,true));gap(q,7);
+    deliverySwitch=new Switch(this);deliverySwitch.setText("TELEGRAM SIGNALS ON / OFF");deliverySwitch.setTextColor(WHITE);
+    deliverySwitch.setTextSize(13);deliverySwitch.setPadding(0,dp(8),0,dp(8));deliverySwitch.setEnabled(false);
+    q.addView(deliverySwitch,new LinearLayout.LayoutParams(-1,-2));
+    deliverySwitch.setOnCheckedChangeListener((button,checked)->{if(!updatingDeliverySwitch)setTelegramDelivery(checked);});
+    add(q,txt("OFF pauses Telegram signal messages only. It does not stop OneBrain, the learning worker, market monitoring or the prediction journal.",10,MUTED,false));
+    content.addView(q);
     TextView refresh=chip("REFRESH BOT STATUS",BLUE);add(content,refresh);refresh.setOnClickListener(v->refreshLive());
+  }
+  private void setTelegramDelivery(boolean enabled){
+    if(token.isEmpty())return;
+    deliverySwitch.setEnabled(false);
+    io.execute(()->{
+      try{
+        JSONObject body=new JSONObject();body.put("enabled",enabled);
+        JSONObject result=request("/api/telegram/notifications","POST",body);
+        runOnUiThread(()->{if(deliverySwitch!=null){updatingDeliverySwitch=true;deliverySwitch.setChecked(result.optBoolean("predictions_enabled",enabled));updatingDeliverySwitch=false;deliverySwitch.setEnabled(true);}
+          Toast.makeText(this,result.optString("message","Telegram delivery preference updated."),Toast.LENGTH_LONG).show();refreshLive();});
+      }catch(Exception e){runOnUiThread(()->{if(deliverySwitch!=null){updatingDeliverySwitch=true;deliverySwitch.setChecked(!enabled);updatingDeliverySwitch=false;deliverySwitch.setEnabled(true);}
+        Toast.makeText(this,"Telegram setting was not changed: "+e.getMessage(),Toast.LENGTH_LONG).show();});}
+    });
   }
   private void showInbox(){
     if(token.isEmpty()){
@@ -478,7 +498,8 @@ public final class MainActivity extends Activity {
         if(feedV!=null)feedV.setText(fs);if(heroV!=null)heroV.setText(fs+"  •  DEMO FEED");if(brainV!=null)brainV.setText(ts);if(signalsV!=null)signalsV.setText(ss);if(tgV!=null)tgV.setText(tgs);
         if(modelV!=null)modelV.setText("Champion model: "+ms+"\n"+field(model,"detail"));
         if(trainingV!=null)trainingV.setText("Training: "+ts+"\n"+field(tr,"detail"));
-        if(botV!=null)botV.setText("Telegram: "+tgs+"\nPrediction delivery preference: "+(enabled?"ON":"OFF")+"\n"+field(tg,"detail"));
+        if(botV!=null)botV.setText("Telegram: "+tgs+"\nSignal delivery: "+(enabled?"ON":"OFF")+"\n"+field(tg,"detail"));
+        if(deliverySwitch!=null){updatingDeliverySwitch=true;deliverySwitch.setChecked(enabled);deliverySwitch.setEnabled(true);updatingDeliverySwitch=false;}
         if(activityV!=null)activityV.setText("Feed: "+fs+"\nSignals: "+ss+"\nLearning: "+ts+"\nTelegram: "+tgs+"\n"+detail);
         if(updatedV!=null)updatedV.setText("Last verified refresh: "+java.text.DateFormat.getTimeInstance().format(new java.util.Date()));
         busy=false;
