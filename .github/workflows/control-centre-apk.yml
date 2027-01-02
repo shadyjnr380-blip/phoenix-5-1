@@ -1,7 +1,7 @@
 name: Build PHOENIX Intelligence Control Centre APK
 on:
   push:
-    branches: [control-centre-live-dashboard]
+    branches: [control-centre-live-dashboard, nexus-ultimate-premium]
     paths:
       - 'pocket-bridge-android/**'
       - '.github/workflows/control-centre-apk.yml'
