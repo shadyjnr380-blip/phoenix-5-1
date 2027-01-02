@@ -38,7 +38,9 @@ public final class MainActivity extends Activity {
   private TextView feedV,heroV,brainV,signalsV,tgV,activityV,updatedV,modelV,trainingV,botV,noticeV;
   private boolean busy=false;
   private int page=0;
-  private String lastFeed="",lastTraining="";
+  private String lastFeed="",lastTraining="",lastLearningFingerprint="";
+  private TextView importantPreviewV;
+  private long lastLearningCheck=0;
   private Runnable poller;
   private final int BG=Color.rgb(4,8,18), PANEL=Color.rgb(12,20,36), PANEL2=Color.rgb(17,29,49),
     GREEN=Color.rgb(39,230,113), RED=Color.rgb(255,75,87), BLUE=Color.rgb(73,166,255),
@@ -210,7 +212,7 @@ public final class MainActivity extends Activity {
     TextView performanceV=txt("Loading recorded outcomes…",11,MUTED,false);add(perf,performanceV);
     content.addView(perf);loadPerformanceSnapshot(performanceV);
     LinearLayout msg=panel();add(msg,txt("IMPORTANT MESSAGES",13,WHITE,true));gap(msg,5);
-    TextView preview=txt("Checking the latest verified learning report…",11,MUTED,false);add(msg,preview);
+    TextView preview=txt("Checking the latest verified learning report…",11,MUTED,false);importantPreviewV=preview;add(msg,preview);
     loadImportantMessagePreview(preview);
     TextView open=chip("OPEN MESSAGE CENTRE  →",GOLD);gap(msg,10);add(msg,open);open.setOnClickListener(v->showInbox());content.addView(msg);
   }
@@ -275,6 +277,10 @@ public final class MainActivity extends Activity {
           }
           preview=b.toString();
         }
+        String fingerprint=preview;
+        if(!lastLearningFingerprint.isEmpty()&&!lastLearningFingerprint.equals(fingerprint))
+          notifyStatus("NEXUS learning report updated",preview.length()>120?preview.substring(0,120):preview);
+        lastLearningFingerprint=fingerprint;
       }catch(Exception e){preview="Latest learning report unavailable: "+e.getMessage();}
       final String value=preview;
       runOnUiThread(()->{if(target.getParent()!=null)target.setText(value);});
@@ -432,7 +438,14 @@ public final class MainActivity extends Activity {
   private void startPolling(){
     if(token.isEmpty())return;
     if(poller!=null)handler.removeCallbacks(poller);
-    poller=()->{if(!isFinishing()&&!isDestroyed()){refreshLive();handler.postDelayed(poller,10000);}};
+    poller=()->{if(!isFinishing()&&!isDestroyed()){
+      refreshLive();
+      long now=android.os.SystemClock.uptimeMillis();
+      if(page==0&&importantPreviewV!=null&&now-lastLearningCheck>=60000L){
+        lastLearningCheck=now;loadImportantMessagePreview(importantPreviewV);
+      }
+      handler.postDelayed(poller,10000);
+    }};
     handler.post(poller);
   }
   @Override protected void onPause(){
