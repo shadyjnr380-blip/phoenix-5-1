@@ -971,48 +971,58 @@ private fun IconButtonLuxury(glyph: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun BullBearBackdrop(scene: Int) {
-    val pulse = rememberInfiniteTransition(label = "ambient-glow").animateFloat(initialValue = .035f, targetValue = .10f, animationSpec = infiniteRepeatable(tween(4200), RepeatMode.Reverse), label = "ambient-pulse").value
-    val palettes = listOf(
-        listOf(Color(0xFF153D3A), Color(0xFF17243B), Color(0xFF4A203A)),
-        listOf(Color(0xFF14304B), Color(0xFF111B32), Color(0xFF542744)),
-        listOf(Color(0xFF203A28), Color(0xFF101B2D), Color(0xFF4A2442)),
-        listOf(Color(0xFF162B48), Color(0xFF171C31), Color(0xFF56294A)),
-        listOf(Color(0xFF26354C), Color(0xFF0D1729), Color(0xFF4B2A43))
-    )
-    Box(Modifier.fillMaxSize().background(Brush.linearGradient(palettes[scene % 5], start = Offset.Zero, end = Offset(1100f, 1700f)))) {
+private fun BullBearBackdrop() {
+    Box(Modifier.fillMaxSize().background(Brush.linearGradient(
+        listOf(Color(0xFF102B35), Color(0xFF071326), Color(0xFF321B30)),
+        start = Offset.Zero, end = Offset(1100f, 1700f)
+    ))) {
         Canvas(Modifier.fillMaxSize()) {
-            repeat(9) { i -> val y = size.height * i / 8f; drawLine(Color.White.copy(alpha = .035f), Offset(0f, y), Offset(size.width, y), 1.dp.toPx()) }
-            val accent = listOf(Green, Color(0xFF65C9FF), Gold, Color(0xFF9B83FF), Green)[scene % 5]
-            drawCircle(SoftPink.copy(alpha = pulse), size.minDimension * .48f, Offset(size.width * .5f, size.height * .24f), style = androidx.compose.ui.graphics.drawscope.Stroke(1.4.dp.toPx()))
+            repeat(9) { i ->
+                val y = size.height * i / 8f
+                drawLine(Color.White.copy(alpha = .025f), Offset(0f, y), Offset(size.width, y), 1.dp.toPx())
+            }
             for (i in 0..20) {
-                val x = size.width * (i + 1) / 22f; val h = size.height * (.025f + ((i * 7 + scene * 3) % 8) * .009f)
-                val up = (i + scene) % 3 != 0; val c = if (up) Green.copy(alpha = .2f) else Red.copy(alpha = .2f)
-                val base = size.height * (.24f + ((i + scene) % 5) * .012f)
-                drawLine(c, Offset(x, base - h * 1.4f), Offset(x, base + h * 1.4f), 1.1.dp.toPx())
-                drawRect(c, Offset(x - 2.dp.toPx(), base - h * .55f), Size(4.dp.toPx(), h * 1.1f))
+                val x = size.width * (i + 1) / 22f
+                val candleHeight = size.height * (.025f + ((i * 7) % 8) * .009f)
+                val candleColor = if (i % 3 != 0) Green.copy(alpha = .16f) else Red.copy(alpha = .16f)
+                val base = size.height * (.24f + (i % 5) * .012f)
+                drawLine(candleColor, Offset(x, base - candleHeight * 1.4f), Offset(x, base + candleHeight * 1.4f), 1.1.dp.toPx())
+                drawRect(candleColor, Offset(x - 2.dp.toPx(), base - candleHeight * .55f), Size(4.dp.toPx(), candleHeight * 1.1f))
             }
-            if (scene == 3) {
-                for (i in 0..6) {
-                    val x = size.width * (.12f + i * .12f)
-                    val y = size.height * (.30f + (i % 2) * .035f)
-                    drawLine(Gold.copy(alpha = .20f), Offset(x, y - size.height*.09f), Offset(x, y + size.height*.09f), 2.dp.toPx())
-                    drawLine(Gold.copy(alpha = .28f), Offset(x - 8.dp.toPx(), y), Offset(x + 8.dp.toPx(), y), 5.dp.toPx())
-                }
-            }
-            if (scene == 4) {
-                val trend = androidx.compose.ui.graphics.Path().apply {
-                    moveTo(size.width*.05f,size.height*.37f)
-                    cubicTo(size.width*.28f,size.height*.42f,size.width*.42f,size.height*.23f,size.width*.58f,size.height*.28f)
-                    cubicTo(size.width*.72f,size.height*.32f,size.width*.84f,size.height*.13f,size.width*.96f,size.height*.18f)
-                }
-                drawPath(trend, Green.copy(alpha=.14f), style=androidx.compose.ui.graphics.drawscope.Stroke(3.dp.toPx()))
-            }
-            drawRect(Brush.verticalGradient(listOf(Color.Transparent, Night.copy(alpha = .55f), Night)), Offset.Zero, size)
+            drawLine(Gold.copy(alpha = .14f), Offset(size.width * .5f, size.height * .08f), Offset(size.width * .5f, size.height * .72f), 1.dp.toPx())
+            drawRect(Brush.verticalGradient(listOf(Color.Transparent, Night.copy(alpha = .62f), Night)), Offset.Zero, size)
         }
-        if (scene == 0 || scene == 1) {
-            AnimalPortrait(isBull = true, accent = Green.copy(alpha = .22f), modifier = Modifier.align(Alignment.BottomStart).padding(start = 7.dp, bottom = 55.dp).size(138.dp))
-            AnimalPortrait(isBull = false, accent = Red.copy(alpha = .20f), modifier = Modifier.align(Alignment.BottomEnd).padding(end = 7.dp, bottom = 55.dp).size(138.dp))
+        AnimalPortrait(true, Green.copy(alpha = .22f), Modifier.align(Alignment.BottomStart).padding(start = 7.dp, bottom = 55.dp).size(138.dp))
+        AnimalPortrait(false, Red.copy(alpha = .20f), Modifier.align(Alignment.BottomEnd).padding(end = 7.dp, bottom = 55.dp).size(138.dp))
+        AmbientSmoke()
+    }
+}
+
+@Composable
+private fun AmbientSmoke() {
+    val transition = rememberInfiniteTransition(label = "slow-ambient-smoke")
+    val drift by transition.animateFloat(
+        initialValue = 0f, targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(18000, easing = androidx.compose.animation.core.LinearEasing), RepeatMode.Reverse),
+        label = "smoke-drift"
+    )
+    Canvas(Modifier.fillMaxSize()) {
+        val w = size.width
+        val h = size.height
+        for (i in 0..7) {
+            val phase = i / 8f
+            val x = w * (.08f + (i % 4) * .27f) + kotlin.math.sin((drift + phase) * 6.28318f).toFloat() * w * .025f
+            val y = h * (.48f + (i / 4) * .23f) - drift * h * .035f
+            val radius = size.minDimension * (.10f + (i % 3) * .035f)
+            val tint = if (i % 2 == 0) Color(0xFF9CC7D2) else Color(0xFFC6A6CE)
+            drawCircle(
+                brush = Brush.radialGradient(
+                    listOf(tint.copy(alpha = .055f), tint.copy(alpha = .018f), Color.Transparent),
+                    center = Offset(x, y), radius = radius
+                ),
+                radius = radius,
+                center = Offset(x, y)
+            )
         }
     }
 }
