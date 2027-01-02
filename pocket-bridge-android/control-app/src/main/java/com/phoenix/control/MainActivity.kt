@@ -506,7 +506,7 @@ private fun HomeScreen(state: PhoenixState, timeframe: Int, error: String, modif
         item {
             Column {
                 Text("WELCOME BACK,", color = SoftPink, fontSize = 9.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
-                Text("CARLVIN", color = White, fontSize = 30.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp)
+                Text("CALVIN", color = White, fontSize = 30.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp)
             }
         }
         item { HeroPanel() }
