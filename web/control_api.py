@@ -10,6 +10,7 @@ import os
 import sqlite3
 import hmac
 import hashlib
+import json
 import logging
 import threading
 from datetime import datetime, timezone
@@ -184,6 +185,19 @@ def _init_db():
             )
         """)
         con.execute("CREATE INDEX IF NOT EXISTS idx_market_feed_heartbeats_seen ON market_feed_heartbeats(last_seen_at)")
+
+        con.execute("""
+            CREATE TABLE IF NOT EXISTS market_bridge_diagnostics (
+                market_mode TEXT NOT NULL,
+                symbol TEXT NOT NULL,
+                timeframe_s INTEGER NOT NULL DEFAULT 0,
+                reported_at TEXT NOT NULL,
+                websocket_host TEXT NOT NULL DEFAULT '',
+                payload_json TEXT NOT NULL,
+                PRIMARY KEY(market_mode,symbol)
+            )
+        """)
+        con.execute("CREATE INDEX IF NOT EXISTS idx_market_bridge_diagnostics_reported ON market_bridge_diagnostics(reported_at)")
         con.execute("""
             CREATE TABLE IF NOT EXISTS market_feed_selection (
                 id INTEGER PRIMARY KEY CHECK(id=1),
@@ -291,6 +305,85 @@ def require_control_token(authorization: str | None = Header(default=None)) -> N
         raise HTTPException(status_code=503, detail="Control API is locked: set ENGINE30_CONTROL_TOKEN in the deployment environment.")
     if authorization != f"Bearer {expected}":
         raise HTTPException(status_code=401, detail="Dashboard access token is missing or invalid.")
+
+
+@app.post("/api/feed/bridge-diagnostic")
+async def ingest_bridge_diagnostic(request: Request, x_feed_key: str | None = Header(default=None)):
+    """Store safe Pocket Bridge telemetry; this endpoint never marks a market feed connected."""
+    expected = os.getenv("ENGINE30_FEED_INGEST_TOKEN", "")
+    if not expected:
+        control_key = os.getenv("ENGINE30_CONTROL_TOKEN", "")
+        if control_key:
+            expected = hmac.new(control_key.encode("utf-8"), b"phoenix3-feed-ingest-v1", hashlib.sha256).hexdigest()
+    if not expected or not x_feed_key or not hmac.compare_digest(x_feed_key, expected):
+        raise HTTPException(status_code=401, detail="Feed relay key is missing or invalid.")
+    try:
+        payload = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Bridge diagnostic must be valid JSON.")
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=400, detail="Bridge diagnostic must be an object.")
+    import re
+    host = str(payload.get("websocketHost", ""))[:160].lower()
+    if host and not re.fullmatch(r"(?:demo-)?api-[a-z0-9-]+\\.po\\.market", host):
+        raise HTTPException(status_code=422, detail="WebSocket host is not an approved Pocket Option market host.")
+    inferred_mode = ("DEMO" if host.startswith("demo-") else "LIVE") if host else "UNKNOWN"
+    mode = str(payload.get("marketMode", "UNKNOWN")).upper()
+    if mode != inferred_mode:
+        raise HTTPException(status_code=422, detail="Reported account mode does not match the observed Pocket Option socket host.")
+    symbol = str(payload.get("latestSymbol", "")).upper()
+    if not re.fullmatch(r"[A-Z]{6}(?:_OTC)?", symbol):
+        symbol = "UNKNOWN"
+    try:
+        timeframe = int(payload.get("selectedTimeframeSeconds", 0) or 0)
+        if timeframe not in {0,60,300,900,1800,3600,14400,86400}:
+            timeframe = 0
+    except (TypeError, ValueError):
+        timeframe = 0
+    safe = {}
+    bool_fields = ("hookSupported","hookInstalled","websocketSeen","websocketConnected","authenticated")
+    int_fields = ("streamEventCount","textFrameCount","binaryFrameCount","lastFrameAt",
+                  "parsedPriceTickCount","rejectedStreamCount","outboundFrameCount")
+    str_fields = ("lastParserEvent","lastParserNamespace","lastOutboundEvent","lastStreamShape")
+    for key in bool_fields:
+        safe[key] = payload.get(key) is True
+    for key in int_fields:
+        try:
+            safe[key] = max(0, min(int(payload.get(key, 0) or 0), 9223372036854775807))
+        except (TypeError, ValueError, OverflowError):
+            safe[key] = 0
+    for key in str_fields:
+        safe[key] = str(payload.get(key, ""))[:240]
+    # Intentionally omit all raw frames, cookies, authorization headers and account data.
+    reported_at = _utc()
+    with _db() as con:
+        con.execute("""INSERT INTO market_bridge_diagnostics
+            (market_mode,symbol,timeframe_s,reported_at,websocket_host,payload_json)
+            VALUES(?,?,?,?,?,?) ON CONFLICT(market_mode,symbol) DO UPDATE SET
+            timeframe_s=excluded.timeframe_s,reported_at=excluded.reported_at,
+            websocket_host=excluded.websocket_host,payload_json=excluded.payload_json""",
+            (mode,symbol,timeframe,reported_at,host,json.dumps(safe,separators=(",",":"))))
+    return {"ok": True, "diagnostic_received": True, "market_mode": mode,
+            "symbol": symbol, "reported_at": reported_at, "feed_state_unchanged": True}
+
+
+@app.get("/api/market/bridge-diagnostics")
+def get_bridge_diagnostics(_: None = Depends(require_read_access)):
+    with _db() as con:
+        rows = con.execute("""SELECT market_mode,symbol,timeframe_s,reported_at,
+            websocket_host,payload_json FROM market_bridge_diagnostics
+            ORDER BY reported_at DESC LIMIT 20""").fetchall()
+    items = []
+    for row in rows:
+        try:
+            payload = json.loads(row["payload_json"])
+        except Exception:
+            payload = {}
+        items.append({"market_mode":row["market_mode"],"symbol":row["symbol"],
+            "timeframe_s":row["timeframe_s"],"reported_at":row["reported_at"],
+            "websocket_host":row["websocket_host"],"diagnostics":payload})
+    return {"items":items,"count":len(items)}
+
 
 @app.post("/api/feed/diagnostic")
 async def ingest_feed_diagnostic(request: Request, x_feed_key: str | None = Header(default=None)):
