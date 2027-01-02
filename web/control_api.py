@@ -185,6 +185,16 @@ def _init_db():
         """)
         con.execute("CREATE INDEX IF NOT EXISTS idx_market_feed_heartbeats_seen ON market_feed_heartbeats(last_seen_at)")
         con.execute("""
+            CREATE TABLE IF NOT EXISTS market_feed_selection (
+                id INTEGER PRIMARY KEY CHECK(id=1),
+                market_mode TEXT NOT NULL CHECK(market_mode IN ('DEMO','LIVE')),
+                symbol TEXT NOT NULL,
+                timeframe_s INTEGER NOT NULL,
+                websocket_host TEXT NOT NULL,
+                reported_at TEXT NOT NULL
+            )
+        """)
+        con.execute("""
             CREATE TABLE IF NOT EXISTS telegram_heartbeat (
                 id INTEGER PRIMARY KEY CHECK(id=1),
                 bot_username TEXT NOT NULL,
