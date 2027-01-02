@@ -110,7 +110,7 @@ def test_market_ingest_keeps_demo_live_partitions_and_legacy_otc_runtime(monkeyp
         ).fetchone()[0]
         assert legacy == 1
     assert [(row["symbol"], row["market_mode"]) for row in partitions] == [
-        ("EURUSD_otc", "DEMO"), ("GBPUSD", "LIVE")
+        ("EURUSD_OTC", "DEMO"), ("GBPUSD", "LIVE")
     ]
 
     mismatch = client.post("/api/feed/market-ingest", headers=headers, json={
