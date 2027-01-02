@@ -57,21 +57,6 @@ def set_telegram_delivery(setting:DeliverySetting, _:None=Depends(require_contro
         con.execute("INSERT INTO telegram_delivery_settings(id,predictions_enabled,updated_at) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET predictions_enabled=excluded.predictions_enabled,updated_at=excluded.updated_at",(1 if setting.enabled else 0,_utc()))
     return {"ok":True,"enabled":setting.enabled,"telegram":_telegram_status(),"message":"Telegram delivery preference saved; OneBrain was not changed."}
 
-@router.get("/api/market/candles")
-def market_candles(timeframe: int = 900, limit: int = 80, _: None = Depends(require_read_access)):
-    if timeframe not in (60, 900) or not 1 <= limit <= 300:
-        raise HTTPException(status_code=422, detail="Timeframe must be 60 or 900 seconds; limit must be 1..300.")
-    with _db() as con:
-        rows = con.execute("""SELECT timestamp_s,open,high,low,close FROM otc_history_candles
-            WHERE symbol='EURUSD_otc' AND timeframe_s=? ORDER BY timestamp_s DESC LIMIT ?""",
-            (timeframe, limit)).fetchall()
-        tick = con.execute("SELECT timestamp_ms,price FROM otc_ticks WHERE symbol='EURUSD_otc' ORDER BY timestamp_ms DESC LIMIT 1").fetchone()
-    return {"symbol":"EURUSD_otc","timeframe_seconds":timeframe,
-            "candles":[dict(row) for row in reversed(rows)],
-            "latest_tick":dict(tick) if tick else None,
-            "source":"Pocket Option EUR/USD OTC"}
-
-
 @router.get("/api/diagnostics")
 def diagnostics(_:None=Depends(require_read_access)):
     feed, telegram = _feed_status(), _telegram_status()
