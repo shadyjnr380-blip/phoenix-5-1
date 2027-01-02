@@ -674,10 +674,11 @@ def resume_background_services():
     # background responsibilities. The external archive is descriptive only;
     # it never feeds OTC settlement or authorizes live signals.
     start_training_job()
-    try:
-        from .external_history_archive import start_worker
-        start_worker()
-    except Exception:
-        log.exception("External historical research worker could not start")
+    if not os.environ.get("PHOENIX_EXTERNAL_HISTORY_URL"):
+        try:
+            from .external_history_archive import start_worker
+            start_worker()
+        except Exception:
+            log.exception("Local external historical research worker could not start")
     if _state_get("signals_enabled", "0") == "1" and _has_champion():
         start_signal_loop()
