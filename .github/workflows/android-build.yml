@@ -2,7 +2,7 @@ name: Android APK build
 on:
   workflow_dispatch:
   push:
-    branches: [ main, standalone-phoenix-3-pro, phoenix-intelligence-3-pro-android ]
+    branches: [ main, standalone-phoenix-3-pro, phoenix-intelligence-3-pro-android, HR ]
 permissions:
   contents: read
 jobs:
@@ -16,11 +16,15 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: android-actions/setup-android@v3
+        with:
+          packages: ''
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
       - name: Install Android SDK platform
-        run: yes | sdkmanager --licenses >/dev/null && sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+        run: |
+          yes | sdkmanager --licenses >/dev/null
+          sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'platform-tools'
       - name: Compile debug APK
         run: gradle --no-daemon :app:assembleDebug
       - name: Upload APK
