@@ -697,7 +697,7 @@ private fun SettingsScreen(state: PhoenixState, modifier: Modifier, onRefresh: (
             Text(state.engineDetail, color = Muted, fontSize = 9.sp)
         }
         LuxuryButton("REFRESH STATUS", onRefresh, Modifier.fillMaxWidth().height(49.dp))
-        OutlinedButton(onClick = onDisconnect, modifier = Modifier.fillMaxWidth().height(49.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Red.copy(alpha = .7f)), colors = ButtonDefaults.outlinedButtonColors(contentColor = Red), shape = RoundedCornerShape(13.dp)) { Text("SECURE DISCONNECT", fontWeight = FontWeight.Bold) }
+        LuxuryButton("SECURE DISCONNECT", onDisconnect, Modifier.fillMaxWidth().height(49.dp), danger = true)
         Text("PHOENIX INTELLIGENCE 3.0 PRO  ·  POWERED BY VIN", color = Muted, fontSize = 8.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
     }
 }
@@ -916,12 +916,14 @@ private fun NotificationsScreen(state: PhoenixState, modifier: Modifier, onToggl
 }
 
 @Composable
-private fun LuxuryButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun LuxuryButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, danger: Boolean = false) {
+    val fill = if (danger) Brush.verticalGradient(listOf(Color(0xFFFF8795), Color(0xFFC33E55), Color(0xFF6E1F33)))
+        else Brush.verticalGradient(listOf(Color(0xFFFFE7A5), Color(0xFFE4B45B), Color(0xFF9E6B2D)))
     Surface(modifier = modifier.shadow(7.dp, RoundedCornerShape(13.dp)).clickable(onClick = onClick),
-        shape = RoundedCornerShape(13.dp), color = Gold,
-        border = androidx.compose.foundation.BorderStroke(1.dp, GoldLight), shadowElevation = 7.dp) {
-        Box(Modifier.background(Brush.verticalGradient(listOf(Color(0xFFFFE7A5), Color(0xFFE4B45B), Color(0xFF9E6B2D)))).padding(vertical = 15.dp, horizontal = 17.dp), contentAlignment = Alignment.Center) {
-            Text(label, color = Night, fontSize = 10.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp)
+        shape = RoundedCornerShape(13.dp), color = if (danger) Red else Gold,
+        border = androidx.compose.foundation.BorderStroke(1.dp, if (danger) Red.copy(alpha=.9f) else GoldLight), shadowElevation = 7.dp) {
+        Box(Modifier.background(fill).padding(vertical = 15.dp, horizontal = 17.dp), contentAlignment = Alignment.Center) {
+            Text(label, color = if (danger) White else Night, fontSize = 10.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp)
         }
     }
 }
