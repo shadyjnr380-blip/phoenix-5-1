@@ -5,6 +5,10 @@ on:
     paths:
       - 'web/**'
       - '.github/workflows/phoenix-dev-api-tests.yml'
+  pull_request:
+    paths:
+      - 'web/**'
+      - '.github/workflows/phoenix-dev-api-tests.yml'
   workflow_dispatch:
 permissions:
   contents: read
