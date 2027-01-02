@@ -1,7 +1,7 @@
 (() => {
   if (window.__phoenixPocketBridgeInstalled) return;
   const NativeWebSocket = window.WebSocket;
-  const ALLOWED = 'demo-api-eu.po.market';
+  const isPocketHost = host => host === 'po.market' || host.endsWith('.po.market') || host === 'pocketoption.com' || host.endsWith('.pocketoption.com');
   const notify = (method, value) => {
     try {
       const bridge = window.PhoenixPocketBridge;
@@ -30,7 +30,7 @@
       const parsed = new URL(String(url), location.href);
       const host = parsed.hostname.toLowerCase();
       notify('onSocketConnecting', host);
-      if (host === ALLOWED) {
+      if (isPocketHost(host)) {
         observedSockets.add(socket);
         socket.addEventListener('open', () => notify('onSocketOpen', host));
         // Preserve WebSocket message order even when Blob conversion is asynchronous.
