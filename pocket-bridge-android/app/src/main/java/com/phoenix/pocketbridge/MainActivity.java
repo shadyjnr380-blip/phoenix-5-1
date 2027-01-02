@@ -251,6 +251,15 @@ public class MainActivity extends Activity {
         if (feedKey == null || feedKey.isEmpty()) return;
         JSONObject health = relayStore.health();
         String host = health.optString("websocketHost", "");
+        String selectedSymbol = health.optString("latestSymbol", "").toUpperCase(java.util.Locale.US);
+        int selectedPeriod = health.optInt("selectedTimeframeSeconds", 0);
+        if (!selectedSymbol.matches("[A-Z]{6}(_OTC)?")
+                || (selectedPeriod != 60 && selectedPeriod != 300 && selectedPeriod != 900
+                    && selectedPeriod != 1800 && selectedPeriod != 3600 && selectedPeriod != 14400
+                    && selectedPeriod != 86400)) {
+            postRelayStatus("Cloud relay waiting for verified pair and candle timeframe selection");
+            return;
+        }
         if (!health.optBoolean("authenticated") || !health.optBoolean("websocketConnected")
                 || !host.matches("(?i)(demo-)?api-[a-z0-9-]+\\.po\\.market")) {
             String detail = !health.optBoolean("hookInstalled") ? "WebSocket hook not installed"
