@@ -623,7 +623,14 @@ def market_feed_status(_: None = Depends(require_read_access)):
         except sqlite3.OperationalError:
             rows=[]
     feeds=[_market_feed_status(row["market_mode"],row["symbol"]) for row in rows]
-    return {"feeds":feeds,"forecasting_status":"Predictions require a validated model matching exact account mode, pair and timeframe."}
+    with _db() as con:
+        try:
+            selected=con.execute("SELECT market_mode,symbol FROM market_feed_selection WHERE id=1").fetchone()
+        except sqlite3.OperationalError:
+            selected=None
+    selected_status=_market_feed_status(selected["market_mode"],selected["symbol"]) if selected else None
+    return {"selected_feed":selected_status,"feeds":feeds,
+            "forecasting_status":"Predictions require a validated model matching exact account mode, pair and timeframe."}
 
 
 def _adapter(name: str):
