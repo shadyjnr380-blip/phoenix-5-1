@@ -113,12 +113,18 @@ public final class MainActivity extends Activity {
     LinearLayout top=new LinearLayout(this);top.setGravity(Gravity.CENTER_VERTICAL);
     LinearLayout brand=new LinearLayout(this);brand.setOrientation(1);
     add(brand,txt("NEXUS",23,WHITE,true));add(brand,txt("PHOENIX  /  INTELLIGENCE",9,GOLD,true));
+    add(brand,txt("POWERED BY VIN",8,MUTED,true));
     top.addView(brand,new LinearLayout.LayoutParams(0,-2,1));
     TextView bell=chip("◉  ALERTS",GOLD);top.addView(bell);bell.setOnClickListener(v->showInbox());
     TextView menu=chip("⋮",WHITE);LinearLayout.LayoutParams mp=new LinearLayout.LayoutParams(-2,-2);mp.setMargins(dp(7),0,0,0);top.addView(menu,mp);menu.setOnClickListener(v->showDrawer());
     content.addView(top);gap(content,16);
     TextView eyebrow=txt(which==0?"MARKET INTELLIGENCE     •     LIVE MONITOR":which==1?"ONEBRAIN     •     LEARNING INTELLIGENCE":which==2?"PREDICTION JOURNAL     •     VERIFIED OUTCOMES":"TELEGRAM     •     SMART DELIVERY",10,BLUE,true);add(content,eyebrow);gap(content,7);
     if(which==0)dashboard();else if(which==1)brainPage();else if(which==2)predictionsPage();else botPage();
+    gap(content,8);
+    TextView signature=txt("POWERED BY VIN   •   PHOENIX INTELLIGENCE",9,GOLD,true);
+    signature.setGravity(Gravity.CENTER);
+    signature.setLetterSpacing(0.12f);
+    content.addView(signature,new LinearLayout.LayoutParams(-1,dp(28)));
     String[] names={"⌂\nHome","◈\nOneBrain","▤\nPredictions","◎\nBot"};
     for(int i=0;i<4;i++){final int k=i;TextView t=txt(names[i],11,i==which?GOLD:MUTED,true);t.setGravity(Gravity.CENTER);
       t.setPadding(dp(2),dp(8),dp(2),dp(5));t.setBackground(bg(i==which?Color.rgb(35,29,22):Color.rgb(7,12,23),i==which?GOLD:Color.rgb(25,38,56),13));
