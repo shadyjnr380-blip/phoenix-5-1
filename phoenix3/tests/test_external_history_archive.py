@@ -1,4 +1,5 @@
-from datetime import date
+from datetime import date, datetime, timezone
+from types import SimpleNamespace
 import pandas as pd
 
 from phoenix3 import external_history_archive as archive
@@ -7,6 +8,33 @@ from phoenix3 import external_history_archive as archive
 def test_month_boundaries():
     assert archive._month_after(date(2026, 12, 1)) == date(2027, 1, 1)
     assert archive._month_end(date(2026, 2, 1)) == date(2026, 2, 28)
+
+
+
+def test_fetch_month_uses_exact_utc_range_and_discards_boundary_bars(monkeypatch):
+    class FakeDukascopy:
+        class TimeUnit:
+            MINUTE = "minute"
+        class OfferSide:
+            BID = "bid"
+        @staticmethod
+        def fetch_candles(**kwargs):
+            assert kwargs["interval"] == 15
+            assert kwargs["time_unit"] == "minute"
+            assert kwargs["offer_side"] == "bid"
+            assert kwargs["version"] == 1
+            return [
+                SimpleNamespace(timestamp=datetime(2025, 12, 31, 23, 45, tzinfo=timezone.utc),
+                    open=1.0, high=1.1, low=0.9, close=1.0, volume=1),
+                SimpleNamespace(timestamp=datetime(2026, 1, 1, 0, 0, tzinfo=timezone.utc),
+                    open=1.0, high=1.1, low=0.9, close=1.0, volume=1),
+                SimpleNamespace(timestamp=datetime(2026, 2, 1, 0, 0, tzinfo=timezone.utc),
+                    open=1.0, high=1.1, low=0.9, close=1.0, volume=1),
+            ]
+    monkeypatch.setattr(archive, "_load_provider", lambda symbol: (FakeDukascopy, "EUR-USD"))
+    frame = archive._fetch_month("EURUSD", date(2026, 1, 1), date(2026, 2, 1))
+    assert len(frame) == 1
+    assert frame.index[0] == pd.Timestamp("2026-01-01T00:00:00Z")
 
 
 def test_archive_store_is_feed_and_symbol_isolated(tmp_path, monkeypatch):
@@ -51,3 +79,5 @@ def test_research_report_is_explicitly_external_and_descriptive(tmp_path, monkey
     assert report["price_basis"] == "BID"
     assert "not Pocket Option OTC" in report["limitations"][0]
     assert report["pattern_counts"]["doji"] >= 0
+    assert report["next_m15_bar_conditional_study"]["doji"]["observations"] >= 0
+    assert report["next_m15_bar_conditional_study"]["label"].startswith("Next M15 Dukascopy BID")
