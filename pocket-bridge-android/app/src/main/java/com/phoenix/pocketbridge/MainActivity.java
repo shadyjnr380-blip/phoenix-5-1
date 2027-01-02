@@ -84,7 +84,7 @@ public class MainActivity extends Activity {
         root.addView(title);
 
         status = new TextView(this);
-        status.setText("Open Pocket Option DEMO and sign in normally.");
+        status.setText("Open Pocket Option and sign in normally (DEMO or LIVE).");
         status.setTextColor(Color.rgb(180, 200, 225));
         status.setTextSize(12);
         status.setPadding(16, 4, 16, 4);
@@ -126,7 +126,7 @@ public class MainActivity extends Activity {
         web.setWebChromeClient(new WebChromeClient());
         web.setWebViewClient(new WebViewClient() {
             @Override public void onPageFinished(WebView view, String url) {
-                status.setText("Pocket Option loaded. Sign in to DEMO and open EUR/USD OTC.");
+                status.setText("Pocket Option loaded. Sign in normally and open any supported market.");
                 try {
                     String hook = readAsset("bridge-hook.js");
                     view.evaluateJavascript(hook, ignored -> {});
@@ -250,40 +250,14 @@ public class MainActivity extends Activity {
         String feedKey = preferences.getString("feed_key", "");
         if (feedKey == null || feedKey.isEmpty()) return;
         JSONObject health = store.health();
-        try {
-            JSONObject diagnostic = new JSONObject(health.toString());
-            diagnostic.put("symbol", "EURUSD_otc");
-            diagnostic.put("diagnosticDetail", "frames=" + health.optInt("textFrameCount") + "/" + health.optInt("binaryFrameCount")
-                + "; namespace=" + health.optString("lastParserNamespace", "/")
-                + "; parser_event=" + health.optString("lastParserEvent", "none"));
-            HttpURLConnection diag = (HttpURLConnection) new URL(CLOUD_API + "/api/feed/diagnostic").openConnection();
-            diag.setRequestMethod("POST");
-            diag.setConnectTimeout(5000);
-            diag.setReadTimeout(5000);
-            diag.setDoOutput(true);
-            diag.setRequestProperty("Content-Type", "application/json");
-            diag.setRequestProperty("X-Feed-Key", feedKey);
-            byte[] diagBody = diagnostic.toString().getBytes(StandardCharsets.UTF_8);
-            diag.setFixedLengthStreamingMode(diagBody.length);
-            try (OutputStream out = diag.getOutputStream()) { out.write(diagBody); }
-            int diagCode = diag.getResponseCode();
-            diag.disconnect();
-            if (diagCode != 200) {
-                runOnUiThread(() -> cloudStatus.setText("Cloud diagnostics relay HTTP " + diagCode));
-                return;
-            }
-        } catch (Exception diagnosticError) {
-            runOnUiThread(() -> cloudStatus.setText("Cloud diagnostics retrying · " + diagnosticError.getClass().getSimpleName()));
-            return;
-        }
+        String host = health.optString("websocketHost", "");
         if (!health.optBoolean("authenticated") || !health.optBoolean("websocketConnected")
-                || !"demo-api-eu.po.market".equals(health.optString("websocketHost"))) {
+                || !host.matches("(?i)(demo-)?api-[a-z0-9-]+\\.po\\.market")) {
             String detail = !health.optBoolean("hookInstalled") ? "WebSocket hook not installed"
                 : !health.optBoolean("websocketSeen") ? "Waiting for Pocket Option market socket"
-                : !health.optBoolean("websocketConnected") ? "Pocket Option socket is not open"
-                : !("demo-api-eu.po.market".equals(health.optString("websocketHost"))) ? "Unexpected Pocket Option socket host: " + health.optString("websocketHost")
+                : !health.optBoolean("websocketConnected") ? "Pocket Option market socket disconnected"
                 : "Waiting for Pocket Option success-auth confirmation";
-            runOnUiThread(() -> cloudStatus.setText("Cloud relay: " + detail + " · diagnostics sent"));
+            runOnUiThread(() -> cloudStatus.setText("Cloud relay: " + detail));
             return;
         }
         JSONArray events = store.events(lastRelayedId);
@@ -294,28 +268,26 @@ public class MainActivity extends Activity {
             for (int i = 0; i < events.length(); i++) {
                 JSONObject event = events.getJSONObject(i);
                 maxId = Math.max(maxId, event.optLong("id", maxId));
+                JSONObject data = event.optJSONObject("data");
+                if (data == null) continue;
                 if ("price_tick".equals(event.optString("type"))) {
-                    JSONObject data = event.optJSONObject("data");
-                    if (data == null || !"EURUSD_otc".equalsIgnoreCase(data.optString("symbol"))) continue;
                     JSONObject tick = new JSONObject();
+                    tick.put("symbol", data.optString("symbol"));
                     tick.put("timestamp", data.optDouble("timestamp"));
                     tick.put("price", data.optDouble("price"));
                     ticks.put(tick);
-                } else if ("history_candles".equals(event.optString("type"))) {
-                    JSONObject data = event.optJSONObject("data");
-                    if (data != null && "EURUSD_otc".equals(data.optString("symbol")) && history.length() < 2) history.put(data);
+                } else if ("history_candles".equals(event.optString("type")) && history.length() < 8) {
+                    history.put(data);
                 }
             }
             JSONObject payload = new JSONObject();
-            payload.put("symbol", "EURUSD_otc");
-            payload.put("source", "Pocket Option EUR/USD OTC");
-            payload.put("websocket_host", health.optString("websocketHost"));
-            payload.put("authenticated", health.optBoolean("authenticated"));
-            payload.put("websocket_connected", health.optBoolean("websocketConnected"));
+            payload.put("market_mode", health.optString("marketMode", "UNKNOWN"));
+            payload.put("websocket_host", host);
+            payload.put("authenticated", true);
+            payload.put("websocket_connected", true);
             payload.put("ticks", ticks);
-        payload.put("history", history);
-
-            HttpURLConnection connection = (HttpURLConnection) new URL(CLOUD_API + "/api/feed/ingest").openConnection();
+            payload.put("history", history);
+            HttpURLConnection connection = (HttpURLConnection) new URL(CLOUD_API + "/api/feed/market-ingest").openConnection();
             connection.setRequestMethod("POST");
             connection.setConnectTimeout(8000);
             connection.setReadTimeout(8000);
@@ -337,12 +309,13 @@ public class MainActivity extends Activity {
                 lastRelayedId = maxId;
                 int accepted = response.optInt("accepted", 0);
                 int acceptedHistory = response.optInt("accepted_history", 0);
-                runOnUiThread(() -> cloudStatus.setText("Cloud relay: connected · ticks " + accepted
-                    + " · historical candles " + acceptedHistory + " · authenticated"));
+                String mode = response.optString("market_mode", health.optString("marketMode"));
+                runOnUiThread(() -> cloudStatus.setText("Cloud relay: " + mode + " connected · ticks " + accepted
+                    + " · candles " + acceptedHistory + " · authenticated"));
             } else if (code == 401) {
-                runOnUiThread(() -> cloudStatus.setText("Cloud relay key rejected. Tap Connect cloud to re-enter your key."));
+                runOnUiThread(() -> cloudStatus.setText("Cloud relay key rejected. Reconnect with your dashboard key."));
             } else {
-                runOnUiThread(() -> cloudStatus.setText("Cloud relay HTTP " + code + " · waiting/retrying"));
+                runOnUiThread(() -> cloudStatus.setText("Cloud relay HTTP " + code + " · feed not accepted"));
             }
             connection.disconnect();
         } catch (Exception e) {
@@ -463,9 +436,12 @@ public class MainActivity extends Activity {
             while (events.size() > 40) events.removeFirst();
         }
         synchronized void addMeta(String type, String value) { add(type, one("value", value)); }
-        synchronized void socketConnecting(String value) { if ("demo-api-eu.po.market".equals(value)) { host = value; websocketSeen = true; websocketConnected = false; authenticated = false; addMeta("socket_connecting", value); } else { addMeta("other_socket_host", value); } }
-        synchronized void socketOpen(String value) { host = value; websocketSeen = true; websocketConnected = true; authenticated = false; addMeta("socket_open", value); }
-        synchronized void socketClose(String socketHost, String code) { if ("demo-api-eu.po.market".equals(socketHost)) { websocketConnected = false; authenticated = false; } addMeta("socket_close", socketHost + ":" + code); }
+        synchronized void socketConnecting(String value) { if (isMarketHost(value)) { host = value; websocketSeen = true; websocketConnected = false; authenticated = false; addMeta("socket_connecting", value); } else { addMeta("other_socket_host", value); } }
+        synchronized void socketOpen(String value) { if (isMarketHost(value)) { host = value; websocketSeen = true; websocketConnected = true; authenticated = false; addMeta("socket_open", value); } }
+        synchronized void socketClose(String socketHost, String code) { if (isMarketHost(socketHost) && socketHost.equals(host)) { websocketConnected = false; authenticated = false; } addMeta("socket_close", socketHost + ":" + code); }
+        private boolean isMarketHost(String value) { return value != null && value.matches("(?i)(demo-)?api-[a-z0-9-]+\\.po\\.market"); }
+        private boolean isValidSymbol(String value) { return value != null && value.matches("(?i)[A-Z0-9]{3,16}(_[A-Z0-9]{2,12})?"); }
+        synchronized String marketMode() { return host.startsWith("demo-") ? "DEMO" : "LIVE"; }
 
         private JSONObject extractTick(Object node, int depth) {
             if (node == null || depth > 9) return null;
@@ -475,10 +451,10 @@ public class MainActivity extends Activity {
                     String symbol = a.optString(0, "");
                     double ts = a.optDouble(1, 0);
                     double price = a.optDouble(2, Double.NaN);
-                    if ("EURUSD_otc".equalsIgnoreCase(symbol) && ts > 0
+                    if (isValidSymbol(symbol) && ts > 0
                             && !Double.isNaN(price) && !Double.isInfinite(price) && price > 0) {
                         JSONObject tick = new JSONObject();
-                        try { tick.put("symbol", "EURUSD_otc").put("timestamp", ts).put("price", price); }
+                        try { tick.put("symbol", symbol.toUpperCase(java.util.Locale.US)).put("timestamp", ts).put("price", price); }
                         catch (JSONException ignored) { return null; }
                         return tick;
                     }
@@ -492,10 +468,10 @@ public class MainActivity extends Activity {
                 String symbol = o.optString("symbol", o.optString("asset", ""));
                 double ts = o.optDouble("timestamp", o.optDouble("time", o.optDouble("ts", 0)));
                 double price = o.optDouble("price", o.optDouble("rate", Double.NaN));
-                if ("EURUSD_otc".equalsIgnoreCase(symbol) && ts > 0
+                if (isValidSymbol(symbol) && ts > 0
                         && !Double.isNaN(price) && !Double.isInfinite(price) && price > 0) {
                     JSONObject tick = new JSONObject();
-                    try { tick.put("symbol", "EURUSD_otc").put("timestamp", ts).put("price", price); }
+                    try { tick.put("symbol", symbol.toUpperCase(java.util.Locale.US)).put("timestamp", ts).put("price", price); }
                     catch (JSONException ignored) { return null; }
                     return tick;
                 }
@@ -515,26 +491,20 @@ public class MainActivity extends Activity {
                 if (timestamp > 1e15) timestamp /= 1000.0;
                 if (timestamp > 0 && !Double.isNaN(price) && !Double.isInfinite(price) && price > 0) {
                     latest = new JSONObject();
-                    latest.put("symbol", "EURUSD_otc");
+                    latest.put("symbol", tick.optString("symbol", ""));
                     latest.put("timestamp", timestamp);
                     latest.put("price", price);
                     latest.put("receivedAt", System.currentTimeMillis());
-                    latest.put("source", "Pocket Option DEMO WebSocket");
+                    latest.put("marketMode", marketMode());
+                    latest.put("source", "Pocket Option " + marketMode() + " WebSocket");
                     parsedPriceTickCount++;
-                    if (!authenticated && websocketConnected && "demo-api-eu.po.market".equals(host)) {
-                        authenticated = true;
-                        JSONObject proof = new JSONObject();
-                        proof.put("method", "verified_demo_market_stream");
-                        proof.put("symbol", "EURUSD_otc");
-                        add("auth_confirmed", proof);
-                    }
                     add("price_tick", latest);
                 }
             } catch (JSONException ignored) {}
         }
 
         private void addHistory(JSONObject data) {
-            if (data == null || !"EURUSD_otc".equalsIgnoreCase(data.optString("asset"))) return;
+            if (data == null || !isValidSymbol(data.optString("asset"))) return;
             int period = data.optInt("period", 0);
             JSONArray raw = data.optJSONArray("candles");
             if (raw == null) raw = data.optJSONArray("history");
@@ -563,7 +533,7 @@ public class MainActivity extends Activity {
             if (candles.length() > 0) {
                 JSONObject history = new JSONObject();
                 try {
-                    history.put("symbol", "EURUSD_otc").put("period", period).put("candles", candles);
+                    history.put("symbol", data.optString("asset").toUpperCase(java.util.Locale.US)).put("period", period).put("candles", candles);
                     add("history_candles", history);
                 } catch (JSONException ignored) {}
             }
@@ -651,7 +621,7 @@ public class MainActivity extends Activity {
                 j.put("ok", true).put("app", "PHOENIX 3.0 PRO • POCKET BRIDGE")
                  .put("hookSupported", hookSupported).put("hookInstalled", hookInstalled)
                  .put("websocketSeen", websocketSeen).put("websocketConnected", websocketConnected)
-                 .put("websocketHost", host).put("authenticated", authenticated)
+                 .put("websocketHost", host).put("marketMode", marketMode()).put("authenticated", authenticated)
                  .put("streamEventCount", streamEventCount).put("textFrameCount", textFrameCount)
                  .put("binaryFrameCount", binaryFrameCount).put("lastFrameAt", lastFrameAt)
                  .put("lastParserEvent", lastParserEvent).put("lastParserNamespace", lastParserNamespace)
