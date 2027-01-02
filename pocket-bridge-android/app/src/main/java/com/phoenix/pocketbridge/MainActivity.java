@@ -419,8 +419,8 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void onSocketError(String value) { String[] p = value.split("\\|", 2); if (p.length == 2) store.addMeta("socket_error", p[0] + ":" + p[1]); }
         @JavascriptInterface public void onBinaryError(String value) { store.addMeta("binary_error", value); }
         @JavascriptInterface public void onSocketSend(String value) { store.outboundSummary(value); }
-        @JavascriptInterface public void onTextFrame(String value) { int at = value.indexOf('|'); if (at > 0) store.acceptText(value.substring(at + 1)); activity.runOnUiThread(activity::refreshStatus); }
-        @JavascriptInterface public void onBinaryFrame(String value) { int at = value.indexOf('|'); if (at > 0) store.acceptBinary(value.substring(at + 1)); }
+        @JavascriptInterface public void onTextFrame(String value) { int at = value.indexOf('|'); if (at > 0) store.acceptText(value.substring(0, at), value.substring(at + 1)); activity.runOnUiThread(activity::refreshStatus); }
+        @JavascriptInterface public void onBinaryFrame(String value) { int at = value.indexOf('|'); if (at > 0) store.acceptBinary(value.substring(0, at), value.substring(at + 1)); }
     }
 
     static class Store {
@@ -631,7 +631,8 @@ public class MainActivity extends Activity {
             }
         }
 
-        synchronized void acceptText(String frame) {
+        synchronized void acceptText(String socketHost, String frame) {
+            if (!isPocketOptionHost(socketHost) || !socketHost.equalsIgnoreCase(host) || !websocketConnected) return;
             lastFrameAt = System.currentTimeMillis(); textFrameCount++;
             if (frame == null || frame.length() > 250000) return;
             try {
@@ -672,7 +673,8 @@ public class MainActivity extends Activity {
             }
         }
 
-        synchronized void acceptBinary(String base64) {
+        synchronized void acceptBinary(String socketHost, String base64) {
+            if (!isPocketOptionHost(socketHost) || !socketHost.equalsIgnoreCase(host) || !websocketConnected) return;
             lastFrameAt = System.currentTimeMillis(); binaryFrameCount++;
             if (base64 == null || base64.isEmpty()) return;
             String eventName = pendingBinaryEvent;
