@@ -474,11 +474,14 @@ async def ingest_market_feed(request: Request, x_feed_key: str | None = Header(d
         raise HTTPException(status_code=422, detail="Market mode does not match the authenticated Pocket Option socket host.")
     if payload.get("authenticated") is not True or payload.get("websocket_connected") is not True:
         raise HTTPException(status_code=409, detail="A success-authenticated connected Pocket Option market socket is required.")
+    raw_timeframe = payload.get("timeframe_s")
     try:
-        selected_period = int(payload.get("timeframe_s", 0))
+        selected_period = int(raw_timeframe) if raw_timeframe is not None else 0
     except (TypeError, ValueError):
-        selected_period = 0
+        raise HTTPException(status_code=422, detail="The selected candle timeframe is invalid.")
     allowed_periods = {60,300,900,1800,3600,14400,86400}
+    if raw_timeframe is not None and selected_period not in allowed_periods:
+        raise HTTPException(status_code=422, detail="The selected candle timeframe is not verified.")
     history_batches, ticks = payload.get("history", []), payload.get("ticks")
     selected_symbol = str(payload.get("selected_symbol", "")).upper()
     if not re.fullmatch(r"[A-Z]{6}(?:_OTC)?", selected_symbol):
