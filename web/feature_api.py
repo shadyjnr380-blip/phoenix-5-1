@@ -43,6 +43,7 @@ def learning_report(_: None = Depends(require_read_access)):
         "minimum_m15_bars_for_training": training.get("minimum_m15_bars_for_training"),
         "last_training_at": training.get("last_training_at"),
         "last_archive_review": training.get("last_archive_review"),
+        "archive_review": training.get("archive_review"),
         "last_candidate_report": training.get("last_candidate_report"),
         "model": model,
         "performance": {
