@@ -308,6 +308,7 @@ public class MainActivity extends Activity {
                     JSONObject data = event.optJSONObject("data");
                     if (data == null || !selectedSymbol.equalsIgnoreCase(data.optString("symbol"))) continue;
                     JSONObject tick = new JSONObject();
+                    tick.put("symbol", selectedSymbol);
                     tick.put("timestamp", data.optDouble("timestamp"));
                     tick.put("price", data.optDouble("price"));
                     ticks.put(tick);
@@ -350,7 +351,7 @@ public class MainActivity extends Activity {
                 int accepted = response.optInt("accepted", 0);
                 int acceptedHistory = response.optInt("accepted_history", 0);
                 boolean cloudAccepted = response.optBoolean("ok") && response.optJSONObject("feed") != null
-                        && accepted > 0 || acceptedHistory > 0;
+                        && (accepted > 0 || acceptedHistory > 0);
                 String result = cloudAccepted ? "Cloud relay: accepted " + selectedSymbol + " " + accountMode
                     + " · ticks " + accepted + " · candles " + acceptedHistory
                     : "Cloud relay: connected to API, waiting for fresh accepted market data";
