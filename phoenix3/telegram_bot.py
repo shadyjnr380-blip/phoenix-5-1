@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import hashlib
+import hmac
 import math
 import os
 import sqlite3
@@ -44,7 +46,15 @@ class PhoenixTelegramBot:
         # Telegram is a delivery client only: it reads the canonical PHOENIX 3.0 PRO journal.
         # No local model or alternate market-data feed is used as a fallback.
         self.canonical_api = os.environ.get("PHOENIX_CANONICAL_API_URL", "").strip().rstrip("/")
-        self.canonical_token = os.environ.get("PHOENIX_CANONICAL_API_TOKEN", os.environ.get("ENGINE30_CONTROL_TOKEN", "")).strip()
+        self.canonical_token = os.environ.get("PHOENIX_CANONICAL_API_TOKEN", "").strip()
+        if not self.canonical_token:
+            control_token = os.environ.get("ENGINE30_CONTROL_TOKEN", "").strip()
+            if control_token:
+                self.canonical_token = hmac.new(
+                    control_token.encode("utf-8"),
+                    b"phoenix3-telegram-client-v1",
+                    hashlib.sha256,
+                ).hexdigest()
         self.db_path = Path(os.environ.get("PHOENIX_DB_PATH", "/data/phoenix_biquote.sqlite3"))
         with self.connect() as db:
             db.execute("""CREATE TABLE IF NOT EXISTS phoenix3_telegram_state (
