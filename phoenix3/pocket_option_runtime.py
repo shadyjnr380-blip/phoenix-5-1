@@ -644,10 +644,15 @@ def analyze_daily_results(rows):
 
 
 def resume_background_services():
-    """Always resume the self-training worker; signal delivery remains separately gated."""
-    # Learning is a permanent background responsibility of the canonical brain.
-    # When authenticated OTC data is absent, the worker pauses and retains its
-    # verified history; it resumes automatically when fresh data returns.
+    """Resume independent research workers; signal delivery remains separately gated."""
+    # OTC-specific learning and public FX historical research are independent
+    # background responsibilities. The external archive is descriptive only;
+    # it never feeds OTC settlement or authorizes live signals.
     start_training_job()
+    try:
+        from .external_history_archive import start_worker
+        start_worker()
+    except Exception:
+        log.exception("External historical research worker could not start")
     if _state_get("signals_enabled", "0") == "1" and _has_champion():
         start_signal_loop()
