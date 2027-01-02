@@ -163,7 +163,6 @@ private fun PhoenixApp(
     var loading by remember { mutableStateOf(false) }
     var actionBusy by remember { mutableStateOf(false) }
     var actionError by remember { mutableStateOf("") }
-    var scene by remember { mutableIntStateOf(0) }
     var timeframe by remember { mutableIntStateOf(900) }
     var appSplash by remember { mutableStateOf(true) }
     var loginError by remember { mutableStateOf("") }
@@ -275,13 +274,6 @@ private fun PhoenixApp(
     }
 
     LaunchedEffect(Unit) {
-        while (true) {
-            delay(10000)
-            scene = (scene + 1) % 5
-        }
-    }
-
-    LaunchedEffect(Unit) {
         if (token.isNotBlank()) {
             loading = true
             if (!refreshAll(token)) {
@@ -300,7 +292,7 @@ private fun PhoenixApp(
     }
 
     Box(Modifier.fillMaxSize()) {
-        Crossfade(targetState = scene, animationSpec = tween(850), label = "five-bull-bear-scenes") { BullBearBackdrop(it) }
+        BullBearBackdrop()
         Box(Modifier.fillMaxSize().background(Color(0xB8040914)))
         if (appSplash) {
             StartupSplash()
@@ -1060,10 +1052,6 @@ private object ForexPortraitCache {
 
 @Composable
 fun AnimalPortrait(isBull: Boolean, accent: Color, modifier: Modifier = Modifier) {
-    val pulse = rememberInfiniteTransition(label = if (isBull) "bull-breath" else "bear-breath").animateFloat(
-        initialValue = .985f, targetValue = 1.015f,
-        animationSpec = infiniteRepeatable(tween(3200), RepeatMode.Reverse), label = "portrait-pulse"
-    ).value
     // Keep one shared in-memory copy and a private on-device copy. Navigation no longer
     // clears the portraits; after the first successful download they also survive relaunches.
     val context = LocalContext.current.applicationContext
@@ -1093,7 +1081,6 @@ fun AnimalPortrait(isBull: Boolean, accent: Color, modifier: Modifier = Modifier
     }
     Box(
         modifier
-            .graphicsLayer { scaleX = pulse; scaleY = pulse }
             .clip(RoundedCornerShape(14.dp))
             .background(Brush.linearGradient(listOf(accent.copy(alpha = .28f), Navy, Night)))
             .border(1.dp, accent.copy(alpha = .72f), RoundedCornerShape(14.dp))
