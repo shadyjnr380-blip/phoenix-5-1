@@ -143,3 +143,68 @@ def test_history_m1_candles_are_loaded_without_fabricating_ticks(tmp_path, monke
     assert len(m1) >= 30
     assert len(m15) >= 2
     assert m1.iloc[0]["open"] == rows[0][3]
+
+
+
+def test_m15_archive_remains_available_without_m1_execution_history(tmp_path, monkeypatch):
+    db_path = make_db(tmp_path, monkeypatch)
+    start = pd.Timestamp.now(tz="UTC").floor("15min").to_pydatetime() - timedelta(minutes=150)
+    rows = []
+    for bar in range(10):
+        ts = start + timedelta(minutes=15 * bar)
+        price = 1.05 + bar * 0.0001
+        rows.append(("EURUSD_otc", 900, int(ts.timestamp()), price, price + 0.0002,
+                     price - 0.0002, price + 0.0001, ts.isoformat(),
+                     "Pocket Option EUR/USD OTC", "demo-api-eu.po.market"))
+    with sqlite3.connect(db_path) as db:
+        db.executemany(
+            """INSERT INTO otc_history_candles
+            (symbol,timeframe_s,timestamp_s,open,high,low,close,received_at,source,websocket_host)
+            VALUES(?,?,?,?,?,?,?,?,?,?)""",
+            rows,
+        )
+    m1, m15 = runtime.load_verified_candles()
+    assert m1.empty
+    assert len(m15) == 10
+    assert m15.index.tz is not None
+
+
+def test_archive_market_review_runs_without_live_feed_or_m1(tmp_path, monkeypatch):
+    make_db(tmp_path, monkeypatch)
+    monkeypatch.setattr(runtime, "REVIEW_DIR", tmp_path / "reviews")
+    index = pd.date_range(
+        end=pd.Timestamp.now(tz="UTC").floor("15min"),
+        periods=240, freq="15min", tz="UTC"
+    )
+    close = pd.Series([1.05 + (i % 18) * 0.00001 for i in range(len(index))], index=index)
+    m15 = pd.DataFrame({
+        "open": close.shift(1).fillna(close.iloc[0]),
+        "high": close + 0.0001,
+        "low": close - 0.0001,
+        "close": close,
+    }, index=index)
+    m1 = pd.DataFrame(columns=["open", "high", "low", "close"],
+                      index=pd.DatetimeIndex([], tz="UTC"))
+    report = runtime._write_archive_market_review(
+        m15, m1, {"status": "STALE / OFFLINE"}
+    )
+    assert report["status"] == "ARCHIVE_PATTERN_REVIEW"
+    assert report["feed_status"] == "STALE / OFFLINE"
+    assert report["m15_bars"] == 240
+    assert report["execution_validation"].startswith("UNAVAILABLE")
+    assert report["live_prediction_allowed"] is False
+    assert (tmp_path / "reviews" / "latest_archive_market_review.json").is_file()
+
+
+def test_training_readiness_is_not_gated_by_live_feed(tmp_path, monkeypatch):
+    make_db(tmp_path, monkeypatch)
+    monkeypatch.setattr(runtime, "MIN_M15_BARS", 2)
+    monkeypatch.setattr(runtime, "_has_locked_month_history", lambda frame: True)
+    index = pd.date_range("2026-01-01", periods=40, freq="15min", tz="UTC")
+    m15 = pd.DataFrame({"open": 1.05, "high": 1.06, "low": 1.04, "close": 1.055}, index=index)
+    m1_index = pd.date_range("2026-01-01", periods=40, freq="min", tz="UTC")
+    m1 = pd.DataFrame({"open": 1.05, "high": 1.06, "low": 1.04, "close": 1.055}, index=m1_index)
+    assert runtime.feed_status()["status"] == "NOT CONNECTED"
+    assert len(m15) >= runtime.MIN_M15_BARS
+    assert len(m1) >= runtime.MIN_M15_BARS * 15
+    assert runtime._has_locked_month_history(m15) is True
