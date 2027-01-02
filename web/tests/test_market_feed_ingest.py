@@ -60,7 +60,7 @@ def test_market_ingest_rejects_unverified_mode_and_timeframe(tmp_path, monkeypat
 
 
 def test_selection_updates_before_new_market_ticks_arrive(tmp_path, monkeypatch):
-    client=setup_client(tmp_path,monkeypatch)
+    api,client=setup_client(tmp_path,monkeypatch)
     response=client.post("/api/feed/market-ingest",headers={"X-Feed-Key":"test-market-feed-key"},json={
         "market_mode":"LIVE","selected_symbol":"GBPJPY","websocket_host":"api-eu.po.market",
         "timeframe_s":300,"authenticated":True,"websocket_connected":True,"ticks":[],"history":[],
