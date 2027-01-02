@@ -595,23 +595,25 @@ async def ingest_market_feed(request: Request, x_feed_key: str | None = Header(d
 def _market_feed_status(mode: str, symbol: str) -> dict[str, Any]:
     now_ms=int(datetime.now(timezone.utc).timestamp()*1000)
     with _db() as con:
-        row=con.execute("""SELECT h.*,(SELECT MAX(timestamp_ms) FROM market_ticks t
-            WHERE t.market_mode=h.market_mode AND t.symbol=h.symbol) AS latest_ms
+        row=con.execute("""SELECT h.*,
+            (SELECT MAX(timestamp_ms) FROM market_ticks t WHERE t.market_mode=h.market_mode AND t.symbol=h.symbol) AS latest_ms,
+            (SELECT COUNT(*) FROM market_ticks t WHERE t.market_mode=h.market_mode AND t.symbol=h.symbol) AS tick_count,
+            (SELECT COUNT(*) FROM market_history_candles c WHERE c.market_mode=h.market_mode AND c.symbol=h.symbol) AS candle_count
             FROM market_feed_heartbeats h WHERE h.market_mode=? AND h.symbol=?""",(mode,symbol)).fetchone()
     if row is None or row["latest_ms"] is None:
-        return {"status":"NOT CONNECTED","market_mode":mode,"symbol":symbol,"timeframe_s":0,
+        return {"status":"NOT CONNECTED","market_mode":mode,"symbol":symbol,"timeframe_s":0,"tick_count":0,"candle_count":0,
                 "detail":f"No accepted {mode} {symbol} ticks have reached the cloud."}
     age=now_ms-int(row["latest_ms"])
     try:
         heartbeat_age=(datetime.now(timezone.utc)-datetime.fromisoformat(row["last_seen_at"])).total_seconds()*1000
     except (TypeError,ValueError):
         return {"status":"STALE / OFFLINE","market_mode":mode,"symbol":symbol,
-                "timeframe_s":int(row["timeframe_s"]),"detail":"Feed heartbeat timestamp is invalid."}
+                "timeframe_s":int(row["timeframe_s"]),"tick_count":int(row["tick_count"]),"candle_count":int(row["candle_count"]),"detail":"Feed heartbeat timestamp is invalid."}
     if not row["authenticated"] or not row["websocket_connected"] or age < -5000 or age > 20000 or heartbeat_age>30000:
         return {"status":"STALE / OFFLINE","market_mode":mode,"symbol":symbol,
-                "timeframe_s":int(row["timeframe_s"]),"detail":f"{mode} {symbol} feed is stale or unauthenticated ({age} ms)."}
+                "timeframe_s":int(row["timeframe_s"]),"tick_count":int(row["tick_count"]),"candle_count":int(row["candle_count"]),"detail":f"{mode} {symbol} feed is stale or unauthenticated ({age} ms)."}
     return {"status":"CONNECTED","market_mode":mode,"symbol":symbol,
-            "timeframe_s":int(row["timeframe_s"]),
+            "timeframe_s":int(row["timeframe_s"]),"tick_count":int(row["tick_count"]),"candle_count":int(row["candle_count"]),
             "detail":f"Verified {mode} {symbol} feed accepted; latest tick {age} ms old."}
 
 
