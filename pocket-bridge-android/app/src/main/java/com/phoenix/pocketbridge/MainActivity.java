@@ -267,9 +267,28 @@ public class MainActivity extends Activity {
             diag.setFixedLengthStreamingMode(diagBody.length);
             try (OutputStream out = diag.getOutputStream()) { out.write(diagBody); }
             int diagCode = diag.getResponseCode();
+            String diagText = "";
+            java.io.InputStream diagStream = (diagCode >= 200 && diagCode < 300)
+                ? diag.getInputStream() : diag.getErrorStream();
+            if (diagStream != null) {
+                try (BufferedReader reader = new BufferedReader(new InputStreamReader(diagStream, StandardCharsets.UTF_8))) {
+                    StringBuilder response = new StringBuilder();
+                    String line;
+                    while ((line = reader.readLine()) != null) response.append(line);
+                    diagText = response.toString();
+                }
+            }
             diag.disconnect();
             if (diagCode != 200) {
-                runOnUiThread(() -> cloudStatus.setText("Cloud diagnostics relay HTTP " + diagCode));
+                String detail = "HTTP " + diagCode;
+                try {
+                    String serverDetail = new JSONObject(diagText).optString("detail");
+                    if (!serverDetail.isEmpty()) detail = serverDetail;
+                } catch (Exception ignored) {
+                    if (!diagText.isEmpty()) detail = diagText.substring(0, Math.min(120, diagText.length()));
+                }
+                final String diagnosticFailure = detail;
+                runOnUiThread(() -> cloudStatus.setText("Cloud diagnostics rejected · " + diagnosticFailure));
                 return;
             }
         } catch (Exception diagnosticError) {
