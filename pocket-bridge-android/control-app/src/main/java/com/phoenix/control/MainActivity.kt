@@ -293,7 +293,9 @@ private fun PhoenixApp(
 
     Box(Modifier.fillMaxSize()) {
         BullBearBackdrop()
-        Box(Modifier.fillMaxSize().background(Color(0xB8040914)))
+        Box(Modifier.fillMaxSize().background(Color(0x94040914)))
+        // Smoke is above the dimming veil so it remains visible on the real screens.
+        AmbientSmoke()
         if (appSplash) {
             StartupSplash()
         } else if (token.isBlank()) {
