@@ -15,4 +15,6 @@ jobs:
       - run: pip install -r phoenix3/requirements.txt pytest
       - run: pip install --no-deps -e .
       - run: python -m compileall -q web
+      - run: pip install -r web/requirements.txt httpx
+      - run: python -m pytest -q web/tests
       - run: python -m pytest -q phoenix3/tests
