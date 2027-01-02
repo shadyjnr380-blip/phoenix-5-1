@@ -482,7 +482,7 @@ def status(_: None = Depends(require_read_access)):
         "controls": {
             "start_signals": bool(feed_ready and signal_adapter and model["status"] == "READY" and _telegram_status()["status"] == "CONNECTED" and signals["status"] != "RUNNING"),
             "stop_signals": bool(stop_signal_adapter and signals["status"] == "RUNNING"),
-            "start_training": bool(feed_ready and train_adapter and training["status"] not in ("RUNNING", "QUEUED", "TRAINING", "COLLECTING OTC DATA", "PAUSED")),
+            "start_training": bool(train_adapter and training["status"] not in ("RUNNING", "QUEUED", "TRAINING", "TRAINING FROM LIVE/ARCHIVED DATA", "TRAINING FROM STORED HISTORICAL DATA", "COLLECTING HISTORICAL OTC DATA", "ARCHIVE REVIEW ONLY", "PAUSED")),
             "stop_training": bool(stop_train_adapter and training["status"] in ("RUNNING", "QUEUED", "TRAINING", "COLLECTING OTC DATA", "PAUSED", "RETRYING")),
         },
     }
@@ -523,8 +523,6 @@ def stop_signals(_: None = Depends(require_control_token)):
 @app.post("/api/training/start")
 def start_training(_: None = Depends(require_control_token)):
     feed = _feed_status()
-    if feed["status"] != "CONNECTED":
-        raise HTTPException(status_code=503, detail="Training not started: verified Pocket Option OTC data is unavailable.")
     start = _adapter("phoenix3.pocket_option_runtime:start_training_job")
     if start is None:
         raise HTTPException(status_code=503, detail="Training not started: the OTC-only candidate training and evaluation pipeline is not installed. Existing non-OTC training will not be used.")
@@ -533,7 +531,7 @@ def start_training(_: None = Depends(require_control_token)):
         with _lock:
             _state["training"] = {"status": "QUEUED", "detail": "OTC candidate training requested.", "candidate": str(job or "Queued")}
             _state["activity"] = f"OTC training requested at {_utc()}."
-        return {"ok": True, "message": "OTC training job queued."}
+        return {"ok": True, "message": "OTC learning worker queued; it will use verified stored OTC history when the live feed is unavailable."}
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Training start failed: {exc}")
 
