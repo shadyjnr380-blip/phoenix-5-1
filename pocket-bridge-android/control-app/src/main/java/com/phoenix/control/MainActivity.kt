@@ -996,7 +996,6 @@ private fun BullBearBackdrop() {
         }
         AnimalPortrait(true, Green.copy(alpha = .22f), Modifier.align(Alignment.BottomStart).padding(start = 7.dp, bottom = 55.dp).size(138.dp))
         AnimalPortrait(false, Red.copy(alpha = .20f), Modifier.align(Alignment.BottomEnd).padding(end = 7.dp, bottom = 55.dp).size(138.dp))
-        AmbientSmoke()
     }
 }
 
@@ -1005,7 +1004,7 @@ private fun AmbientSmoke() {
     val transition = rememberInfiniteTransition(label = "slow-ambient-smoke")
     val drift by transition.animateFloat(
         initialValue = 0f, targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(18000, easing = androidx.compose.animation.core.LinearEasing), RepeatMode.Reverse),
+        animationSpec = infiniteRepeatable(tween(24000, easing = androidx.compose.animation.core.LinearEasing), RepeatMode.Reverse),
         label = "smoke-drift"
     )
     Canvas(Modifier.fillMaxSize()) {
@@ -1019,7 +1018,7 @@ private fun AmbientSmoke() {
             val tint = if (i % 2 == 0) Color(0xFF9CC7D2) else Color(0xFFC6A6CE)
             drawCircle(
                 brush = Brush.radialGradient(
-                    listOf(tint.copy(alpha = .055f), tint.copy(alpha = .018f), Color.Transparent),
+                    listOf(tint.copy(alpha = .095f), tint.copy(alpha = .032f), Color.Transparent),
                     center = Offset(x, y), radius = radius
                 ),
                 radius = radius,
