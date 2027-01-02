@@ -368,12 +368,29 @@ public class MainActivity extends Activity {
         return button;
     }
 
+    private String timeframeLabel(int seconds) {
+        switch (seconds) {
+            case 60: return "M1";
+            case 300: return "M5";
+            case 900: return "M15";
+            case 1800: return "M30";
+            case 3600: return "H1";
+            case 14400: return "H4";
+            case 86400: return "D1";
+            default: return "detecting";
+        }
+    }
+
     private void refreshStatus() {
         if (status == null || store == null) return;
         JSONObject h = store.health();
+        String pair = h.optString("latestSymbol", "pair detecting");
+        String mode = h.optString("marketMode", "UNKNOWN");
+        String timeframe = timeframeLabel(h.optInt("selectedTimeframeSeconds", 0));
         status.setText("WebSocket: " + (h.optBoolean("websocketSeen") ? "SEEN" : "waiting")
             + " · Auth: " + (h.optBoolean("authenticated") ? "confirmed" : "not confirmed")
-            + " · market stream events: " + h.optInt("streamEventCount"));
+            + " · " + mode + " " + pair + " · Candle " + timeframe
+            + " · stream events: " + h.optInt("streamEventCount"));
     }
 
     @Override public void onBackPressed() {
