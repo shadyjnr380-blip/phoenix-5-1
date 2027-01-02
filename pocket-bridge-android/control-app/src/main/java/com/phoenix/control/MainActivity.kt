@@ -361,7 +361,7 @@ private fun PhoenixApp(
                         } },
                         onDelete = { id -> scope.launch {
                             actionBusy = true; actionError = ""
-                            try { apiSend(path = "/api/notifications/" + id, token = token, method = "DELETE", payload = null); refreshAll(token) }
+                            try { apiSend("/api/notifications/" + id, token, "DELETE", null); refreshAll(token) }
                             catch (e: Exception) { actionError = e.message ?: "Could not delete message" }
                             actionBusy = false
                         } })
