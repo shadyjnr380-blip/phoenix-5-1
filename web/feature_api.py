@@ -134,6 +134,13 @@ def market_candles(timeframe_s: int = 900, limit: int = 80,
                ORDER BY timestamp_s DESC LIMIT ?""",
             (symbol, market_mode, source_tf, source_limit),
         ).fetchall()
+        if not rows and symbol == "EURUSD_OTC" and market_mode == "DEMO":
+            rows = con.execute(
+                """SELECT timestamp_s,open,high,low,close,received_at,source
+                   FROM otc_history_candles WHERE symbol='EURUSD_otc' AND timeframe_s=?
+                   ORDER BY timestamp_s DESC LIMIT ?""",
+                (source_tf, source_limit),
+            ).fetchall()
     candles = [dict(row) for row in reversed(rows)]
     if source_tf != timeframe_s:
         grouped = {}
