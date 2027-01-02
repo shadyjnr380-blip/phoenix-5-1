@@ -25,7 +25,7 @@ def test_demo_and_live_pairs_are_stored_in_separate_partitions(tmp_path, monkeyp
     ]
     for mode,symbol,host,period,price in feeds:
         response=client.post("/api/feed/market-ingest",headers=headers,json={
-            "market_mode":mode,"websocket_host":host,"timeframe_s":period,
+            "market_mode":mode,"selected_symbol":symbol,"websocket_host":host,"timeframe_s":period,
             "authenticated":True,"websocket_connected":True,
             "ticks":[{"symbol":symbol,"timestamp":now_ms,"price":price}],"history":[],
         })
@@ -43,7 +43,7 @@ def test_market_ingest_rejects_unverified_mode_and_timeframe(tmp_path, monkeypat
     client=setup_client(tmp_path,monkeypatch)
     now_ms=int(time.time()*1000)
     headers={"X-Feed-Key":"test-market-feed-key"}
-    base={"market_mode":"LIVE","websocket_host":"demo-api-eu.po.market","timeframe_s":300,
+    base={"market_mode":"LIVE","selected_symbol":"EURUSD","websocket_host":"demo-api-eu.po.market","timeframe_s":300,
           "authenticated":True,"websocket_connected":True,
           "ticks":[{"symbol":"EURUSD","timestamp":now_ms,"price":1.05}],"history":[]}
     response=client.post("/api/feed/market-ingest",headers=headers,json=base)
@@ -52,3 +52,18 @@ def test_market_ingest_rejects_unverified_mode_and_timeframe(tmp_path, monkeypat
     base["timeframe_s"]=17
     response=client.post("/api/feed/market-ingest",headers=headers,json=base)
     assert response.status_code==422
+
+
+def test_selection_updates_before_new_market_ticks_arrive(tmp_path, monkeypatch):
+    client=setup_client(tmp_path,monkeypatch)
+    response=client.post("/api/feed/market-ingest",headers={"X-Feed-Key":"test-market-feed-key"},json={
+        "market_mode":"LIVE","selected_symbol":"GBPJPY","websocket_host":"api-eu.po.market",
+        "timeframe_s":300,"authenticated":True,"websocket_connected":True,"ticks":[],"history":[],
+    })
+    assert response.status_code==200
+    assert response.json()["selected_feed"]["status"]=="NOT CONNECTED"
+    with sqlite3.connect(control_api.DB_PATH) as db:
+        row=db.execute("SELECT market_mode,symbol,timeframe_s FROM market_feed_selection WHERE id=1").fetchone()
+        heartbeat=db.execute("SELECT COUNT(*) FROM market_feed_heartbeats").fetchone()[0]
+    assert row==("LIVE","GBPJPY",300)
+    assert heartbeat==0
