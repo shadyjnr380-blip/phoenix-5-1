@@ -146,7 +146,7 @@ def _fetch_month(symbol: str, start: date, end: date) -> pd.DataFrame:
         offer_side=duka.OfferSide.BID,
         start=datetime(start.year, start.month, start.day, tzinfo=timezone.utc),
         end=datetime(end.year, end.month, end.day, tzinfo=timezone.utc),
-        version=2,
+        version=1,
     )
     records = []
     for candle in candles:
