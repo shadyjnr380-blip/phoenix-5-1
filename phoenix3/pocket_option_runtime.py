@@ -75,27 +75,43 @@ def _state_set(key, value):
         )
 
 
-def feed_status():
-    now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+def feed_status(account_mode="DEMO", symbol="EURUSD_OTC"):
+    mode, market = str(account_mode).upper(), str(symbol).upper()
+    if mode not in {"DEMO","LIVE"} or not __import__("re").fullmatch(r"[A-Z]{6}(_OTC)?", market):
+        return {"status":"REJECTED","detail":"Invalid market feed selector."}
+    now_ms = int(datetime.now(timezone.utc).timestamp()*1000)
     with _db() as con:
-        heartbeat = con.execute(
-            "SELECT authenticated,websocket_connected,websocket_host,last_seen_at FROM otc_feed_heartbeat WHERE id=1"
-        ).fetchone()
-        latest = con.execute("SELECT MAX(timestamp_ms) AS latest_ms FROM otc_ticks WHERE symbol='EURUSD_otc'").fetchone()
+        try:
+            heartbeat=con.execute("SELECT * FROM market_feed_heartbeats WHERE market_mode=? AND symbol=?",(mode,market)).fetchone()
+            latest=con.execute("SELECT MAX(timestamp_ms) AS latest_ms FROM market_ticks WHERE market_mode=? AND symbol=?",(mode,market)).fetchone()
+            if heartbeat is not None and latest is not None and latest["latest_ms"] is not None:
+                age=now_ms-int(latest["latest_ms"])
+                heartbeat_age=now_ms-int(datetime.fromisoformat(heartbeat["last_seen_at"]).timestamp()*1000)
+                host=str(heartbeat["websocket_host"]).lower()
+                if not __import__("re").fullmatch(r"(?:demo-)?api-[a-z0-9-]+\.po\.market",host):
+                    return {"status":"REJECTED","detail":"Unexpected Pocket Option market host."}
+                if not heartbeat["authenticated"] or not heartbeat["websocket_connected"] or age < -5000 or age > 20000 or heartbeat_age>30000:
+                    return {"status":"STALE / OFFLINE","detail":f"{mode} {market} feed is stale or unauthenticated ({age} ms)."}
+                return {"status":"CONNECTED","market_mode":mode,"symbol":market,
+                        "timeframe_s":int(heartbeat["timeframe_s"]),
+                        "detail":f"Verified Pocket Option {mode} {market} feed fresh ({age} ms old)."}
+        except sqlite3.OperationalError:
+            pass
+        if mode!="DEMO" or market!="EURUSD_OTC":
+            return {"status":"NOT CONNECTED","detail":f"No verified {mode} {market} feed has reached the cloud."}
+        heartbeat=con.execute("SELECT authenticated,websocket_connected,websocket_host,last_seen_at FROM otc_feed_heartbeat WHERE id=1").fetchone()
+        latest=con.execute("SELECT MAX(timestamp_ms) AS latest_ms FROM otc_ticks WHERE symbol='EURUSD_otc'").fetchone()
     if heartbeat is None or latest is None or latest["latest_ms"] is None:
-        return {"status": "NOT CONNECTED", "detail": "No authenticated Pocket Option EUR/USD OTC feed has reached the cloud."}
-    tick_age = now_ms - int(latest["latest_ms"])
-    try:
-        heartbeat_age = now_ms - int(datetime.fromisoformat(heartbeat["last_seen_at"]).timestamp() * 1000)
-    except (TypeError, ValueError):
-        return {"status": "STALE / OFFLINE", "detail": "Feed heartbeat timestamp is invalid."}
-    if not heartbeat["authenticated"] or not heartbeat["websocket_connected"]:
-        return {"status": "STALE / OFFLINE", "detail": "Pocket Option DEMO session is not authenticated and connected."}
-    if heartbeat["websocket_host"] != "demo-api-eu.po.market":
-        return {"status": "REJECTED", "detail": "Unexpected Pocket Option WebSocket host."}
-    if tick_age < -5000 or tick_age > 20000 or heartbeat_age > 30000:
-        return {"status": "STALE / OFFLINE", "detail": f"Latest OTC tick age {tick_age} ms; fresh ticks are required."}
-    return {"status": "CONNECTED", "detail": f"Pocket Option EUR/USD OTC DEMO feed fresh ({tick_age} ms old)."}
+        return {"status":"NOT CONNECTED","detail":f"No authenticated {mode} {market} feed has reached the cloud."}
+    age=now_ms-int(latest["latest_ms"])
+    try: heartbeat_age=now_ms-int(datetime.fromisoformat(heartbeat["last_seen_at"]).timestamp()*1000)
+    except (TypeError,ValueError): return {"status":"STALE / OFFLINE","detail":"Feed heartbeat timestamp is invalid."}
+    if not __import__("re").fullmatch(r"(?:demo-)?api-[a-z0-9-]+\.po\.market",str(heartbeat["websocket_host"]).lower()):
+        return {"status":"REJECTED","detail":"Unexpected Pocket Option market host."}
+    if not heartbeat["authenticated"] or not heartbeat["websocket_connected"] or age < -5000 or age>20000 or heartbeat_age>30000:
+        return {"status":"STALE / OFFLINE","detail":f"{mode} {market} feed is stale or unauthenticated."}
+    return {"status":"CONNECTED","market_mode":mode,"symbol":market,"timeframe_s":900,
+            "detail":f"Pocket Option {mode} {market} feed fresh ({age} ms old)."}
 
 
 def load_verified_candles():
