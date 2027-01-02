@@ -3,6 +3,8 @@
     <application
         android:allowBackup="false"
         android:label="PHOENIX INTELLIGENCE 3.0 PRO"
+        android:icon="@mipmap/ic_phoenix_launcher"
+        android:roundIcon="@mipmap/ic_phoenix_launcher"
         android:usesCleartextTraffic="false"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <activity android:name=".MainActivity" android:exported="true">
