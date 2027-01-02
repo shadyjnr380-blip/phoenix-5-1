@@ -402,7 +402,7 @@ def _worker_loop():
             _record_error(symbol, exc)
             with _lock:
                 _runtime.update(status="RETRYING", detail=f"Historical archive request failed for {symbol}; saved data remains intact.")
-            log.warning("External history archive failed symbol=%s error=%s", symbol, type(exc).__name__)
+            log.warning("External history archive failed symbol=%s error=%s detail=%s", symbol, type(exc).__name__, str(exc)[:300])
             _stop.wait(RETRY_SECONDS)
             continue
         _stop.wait(REQUEST_PAUSE_SECONDS)
