@@ -219,13 +219,26 @@ def training_status():
         _state_get("last_candidate_report", "{}") or "{}"
     )
     try:
-        from .external_history_archive import archive_status, latest_reports
-        status["external_market_archive"] = archive_status()
-        status["external_market_research"] = latest_reports()
+        import httpx
+        archive_url = os.environ.get("PHOENIX_EXTERNAL_HISTORY_URL", "").rstrip("/")
+        archive_token = os.environ.get("PHOENIX_ARCHIVE_API_TOKEN", "")
+        if archive_url:
+            headers = {"Authorization": f"Bearer {archive_token}"} if archive_token else {}
+            with httpx.Client(timeout=5.0) as client:
+                archive_response = client.get(archive_url + "/api/archive/status", headers=headers)
+                archive_response.raise_for_status()
+                research_response = client.get(archive_url + "/api/archive/research", headers=headers)
+                research_response.raise_for_status()
+            status["external_market_archive"] = archive_response.json()
+            status["external_market_research"] = research_response.json()
+        else:
+            from .external_history_archive import archive_status, latest_reports
+            status["external_market_archive"] = archive_status()
+            status["external_market_research"] = latest_reports()
     except Exception as exc:
         status["external_market_archive"] = {
-            "status": "UNAVAILABLE",
-            "detail": f"External historical archive status unavailable ({type(exc).__name__}).",
+            "status": "REMOTE_UNAVAILABLE",
+            "detail": f"External historical research archive is not reachable ({type(exc).__name__}); OTC learning remains separate.",
             "live_signal_allowed": False,
             "execution_validation_allowed": False,
         }
