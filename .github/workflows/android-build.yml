@@ -2,7 +2,7 @@ name: Android APK build
 on:
   workflow_dispatch:
   push:
-    branches: [ main, standalone-phoenix-3-pro ]
+    branches: [ main, standalone-phoenix-3-pro, phoenix-intelligence-3-pro-android ]
 permissions:
   contents: read
 jobs:
