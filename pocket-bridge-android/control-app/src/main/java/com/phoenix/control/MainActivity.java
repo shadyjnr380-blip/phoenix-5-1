@@ -404,7 +404,7 @@ public final class MainActivity extends Activity {
   }
   private void showSettings(){
     new AlertDialog.Builder(this).setTitle("SYSTEM SETTINGS")
-      .setMessage("Backend: "+API+"\n\nEnvironment: Development / demo monitoring\nAccess: Private bearer key stored on this device\nTrading: No real-money execution controls\n\nNEXUS monitors the canonical brain; it does not alter model training.")
+      .setMessage("Backend: "+API+"\n\nEnvironment: Development / demo monitoring\nAccess: Encrypted bearer key protected by Android Keystore\nTrading: No real-money execution controls\n\nNEXUS monitors the canonical brain; it does not alter model training.")
       .setPositiveButton("CLOSE",null).setNeutralButton("CHANGE KEY",(d,w)->promptToken()).show();
   }
   private JSONObject request(String path,String method,JSONObject body)throws Exception{
