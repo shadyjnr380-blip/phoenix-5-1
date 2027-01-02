@@ -445,6 +445,18 @@ def _telegram_status() -> dict[str, str]:
         return {"status": "STALE", "detail": f"Last Telegram heartbeat was {int(age)} seconds ago."}
     return {"status": "CONNECTED", "detail": f"Telegram @{row['bot_username']} heartbeat fresh ({int(age)} seconds old)."}
 
+@app.get("/api/learning/report")
+def learning_report(_: None = Depends(require_read_access)):
+    adapter = _adapter("phoenix3.pocket_option_runtime:learning_report")
+    if adapter is None:
+        return {"available": False, "status": "UNAVAILABLE",
+                "detail": "Canonical learning report adapter is unavailable."}
+    try:
+        return adapter()
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"Learning report unavailable: {type(exc).__name__}.")
+
+
 @app.get("/api/status")
 def status(_: None = Depends(require_read_access)):
     feed = _feed_status()
