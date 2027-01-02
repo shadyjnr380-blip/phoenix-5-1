@@ -1028,21 +1028,20 @@ private fun learningDisplayLabel(status: String, detail: String): String {
 @Composable
 fun AnimalPortrait(isBull: Boolean, accent: Color, modifier: Modifier = Modifier) {
     val pulse = rememberInfiniteTransition(label = if (isBull) "bull-breath" else "bear-breath").animateFloat(
-        initialValue = .975f, targetValue = 1.025f,
-        animationSpec = infiniteRepeatable(tween(2600), RepeatMode.Reverse), label = "portrait-pulse"
+        initialValue = .985f, targetValue = 1.015f,
+        animationSpec = infiniteRepeatable(tween(3200), RepeatMode.Reverse), label = "portrait-pulse"
     ).value
-    val imageUrl = if (isBull)
-        "https://upload.wikimedia.org/wikipedia/commons/c/c1/BULL_ANIMAL.jpg"
-    else
-        "https://upload.wikimedia.org/wikipedia/commons/0/01/Brownbear_closeup_Tongass_JSK_007_%2852503088979%29.jpg"
-    var photo by remember(isBull) { mutableStateOf<Bitmap?>(null) }
-    LaunchedEffect(isBull) {
+    // StockCake AI artwork: red bear on the left, emerald bull on the right.
+    // Crop each half independently so the two market symbols remain correctly coloured.
+    val imageUrl = "https://images.stockcake.com/public/c/b/6/cb6472dc-9b1f-454f-b76d-476e4806a694_large/digital-trading-arena-stockcake.jpg"
+    var photo by remember { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(Unit) {
         photo = withContext(Dispatchers.IO) {
             runCatching {
                 val connection = URL(imageUrl).openConnection().apply {
-                    connectTimeout = 7000
-                    readTimeout = 9000
-                    setRequestProperty("User-Agent", "PHOENIX-INTELLIGENCE-3-PRO/3.3")
+                    connectTimeout = 10000
+                    readTimeout = 12000
+                    setRequestProperty("User-Agent", "PHOENIX-INTELLIGENCE-3-PRO/3.4")
                 }
                 connection.getInputStream().use { BitmapFactory.decodeStream(it) }
             }.getOrNull()
@@ -1052,20 +1051,25 @@ fun AnimalPortrait(isBull: Boolean, accent: Color, modifier: Modifier = Modifier
         modifier
             .graphicsLayer { scaleX = pulse; scaleY = pulse }
             .clip(RoundedCornerShape(14.dp))
-            .background(Brush.linearGradient(listOf(accent.copy(alpha = .24f), Navy, Night)))
-            .border(1.dp, accent.copy(alpha = .62f), RoundedCornerShape(14.dp))
+            .background(Brush.linearGradient(listOf(accent.copy(alpha = .28f), Navy, Night)))
+            .border(1.dp, accent.copy(alpha = .72f), RoundedCornerShape(14.dp))
     ) {
         val loaded = photo
         if (loaded != null) {
             Image(
                 bitmap = loaded.asImageBitmap(),
-                contentDescription = if (isBull) "Bull market animal photograph" else "Bear market animal photograph",
+                contentDescription = if (isBull) "Cinematic emerald Forex bull with candlestick chart" else "Cinematic crimson Forex bear with candlestick chart",
                 contentScale = ContentScale.Crop,
+                alignment = if (isBull) Alignment.CenterEnd else Alignment.CenterStart,
                 modifier = Modifier.fillMaxSize()
             )
-            Box(Modifier.fillMaxSize().background(accent.copy(alpha = .24f)))
+            Box(Modifier.fillMaxSize().background(accent.copy(alpha = .12f)))
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
-                listOf(Color.Transparent, Night.copy(alpha = .12f), Night.copy(alpha = .66f))
+                listOf(Color.Black.copy(alpha = .04f), Color.Transparent, Night.copy(alpha = .72f))
+            )))
+            Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(
+                if (isBull) listOf(Color.Transparent, Green.copy(alpha = .08f))
+                else listOf(Red.copy(alpha = .08f), Color.Transparent)
             )))
         } else {
             Canvas(Modifier.fillMaxSize()) {
