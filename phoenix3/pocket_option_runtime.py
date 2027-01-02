@@ -263,12 +263,17 @@ def training_status():
 
 
 def selected_feed():
-    """The latest accepted pair/account-mode selection observed by the cloud relay."""
+    """The latest selected pair/account mode, even before its first fresh tick arrives."""
     with _db() as con:
         try:
-            row=con.execute("SELECT market_mode,symbol,timeframe_s,last_seen_at FROM market_feed_heartbeats ORDER BY last_seen_at DESC LIMIT 1").fetchone()
+            row=con.execute("SELECT market_mode,symbol,timeframe_s FROM market_feed_selection WHERE id=1").fetchone()
         except sqlite3.OperationalError:
             row=None
+        if row is None:
+            try:
+                row=con.execute("SELECT market_mode,symbol,timeframe_s FROM market_feed_heartbeats ORDER BY last_seen_at DESC LIMIT 1").fetchone()
+            except sqlite3.OperationalError:
+                row=None
     if row is None:
         return {"market_mode":"DEMO","symbol":"EURUSD_OTC","timeframe_s":900,"legacy":True}
     return {"market_mode":row["market_mode"],"symbol":row["symbol"],"timeframe_s":int(row["timeframe_s"]),"legacy":False}
