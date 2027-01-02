@@ -414,6 +414,9 @@ public class MainActivity extends Activity {
         private String lastParserNamespace = "/";
         private int parsedPriceTickCount, rejectedStreamCount, outboundFrameCount;
         private String lastStreamShape = "none", lastOutboundEvent = "none";
+        private String accountMode = "UNKNOWN";
+        private int selectedTimeframeSeconds = 0;
+        private String latestSymbol = "";
 
         synchronized void outboundSummary(String value) {
             outboundFrameCount++;
@@ -422,6 +425,14 @@ public class MainActivity extends Activity {
                 String event = summary.optString("event", "unclassified");
                 JSONArray assets = summary.optJSONArray("assets");
                 lastOutboundEvent = event + (assets == null ? "" : " " + assets.toString());
+                String observedMode = summary.optString("accountMode", "").trim().toUpperCase(java.util.Locale.US);
+                if ("DEMO".equals(observedMode) || "LIVE".equals(observedMode)) accountMode = observedMode;
+                int observedTimeframe = summary.optInt("timeframeSeconds", 0);
+                if (observedTimeframe == 60 || observedTimeframe == 300 || observedTimeframe == 900
+                        || observedTimeframe == 1800 || observedTimeframe == 3600
+                        || observedTimeframe == 14400 || observedTimeframe == 86400) {
+                    selectedTimeframeSeconds = observedTimeframe;
+                }
                 if (outboundFrameCount <= 30) addMeta("outbound_socket_event", lastOutboundEvent);
             } catch (Exception ignored) { lastOutboundEvent = "unclassified"; }
         }
@@ -543,7 +554,8 @@ public class MainActivity extends Activity {
                 if (timestamp > 1e15) timestamp /= 1000.0;
                 if (timestamp > 0 && !Double.isNaN(price) && !Double.isInfinite(price) && price > 0) {
                     latest = new JSONObject();
-                    latest.put("symbol", tick.optString("symbol", ""));
+                    latestSymbol = tick.optString("symbol", "").trim().toUpperCase(java.util.Locale.US);
+                    latest.put("symbol", latestSymbol);
                     latest.put("timestamp", timestamp);
                     latest.put("price", price);
                     latest.put("receivedAt", System.currentTimeMillis());
@@ -559,7 +571,8 @@ public class MainActivity extends Activity {
             int period = data.optInt("period", 0);
             JSONArray raw = data.optJSONArray("candles");
             if (raw == null) raw = data.optJSONArray("history");
-            if ((period != 60 && period != 900) || raw == null) return;
+            if ((period != 60 && period != 300 && period != 900 && period != 1800
+                    && period != 3600 && period != 14400 && period != 86400) || raw == null) return;
             JSONArray candles = new JSONArray();
             for (int i = 0; i < raw.length() && i < 1500; i++) {
                 JSONArray row = raw.optJSONArray(i);
@@ -673,6 +686,8 @@ public class MainActivity extends Activity {
                  .put("hookSupported", hookSupported).put("hookInstalled", hookInstalled)
                  .put("websocketSeen", websocketSeen).put("websocketConnected", websocketConnected)
                  .put("websocketHost", host).put("authenticated", authenticated)
+                 .put("accountMode", accountMode).put("selectedTimeframeSeconds", selectedTimeframeSeconds)
+                 .put("latestSymbol", latestSymbol)
                  .put("streamEventCount", streamEventCount).put("textFrameCount", textFrameCount)
                  .put("binaryFrameCount", binaryFrameCount).put("lastFrameAt", lastFrameAt)
                  .put("lastParserEvent", lastParserEvent).put("lastParserNamespace", lastParserNamespace)
