@@ -30,6 +30,7 @@ def make_db(tmp_path, monkeypatch):
         db.execute("""CREATE TABLE market_ticks (id INTEGER PRIMARY KEY, symbol TEXT, market_mode TEXT, timestamp_ms INTEGER, price REAL, received_at TEXT, source TEXT, websocket_host TEXT, UNIQUE(symbol,market_mode,timestamp_ms,price))""")
         db.execute("""CREATE TABLE market_history_candles (id INTEGER PRIMARY KEY, symbol TEXT, market_mode TEXT, timeframe_s INTEGER, timestamp_s INTEGER, open REAL, high REAL, low REAL, close REAL, received_at TEXT, source TEXT, websocket_host TEXT, UNIQUE(symbol,market_mode,timeframe_s,timestamp_s))""")
         db.execute("""CREATE TABLE market_feed_heartbeats (market_mode TEXT, symbol TEXT, timeframe_s INTEGER, authenticated INTEGER, websocket_connected INTEGER, websocket_host TEXT, last_seen_at TEXT, last_tick_at_ms INTEGER, PRIMARY KEY(market_mode,symbol))""")
+        db.execute("""CREATE TABLE market_feed_selection (id INTEGER PRIMARY KEY, market_mode TEXT, symbol TEXT, timeframe_s INTEGER, websocket_host TEXT, reported_at TEXT)""")
     return db_path
 
 
@@ -251,3 +252,15 @@ def test_onebrain_blocks_model_mismatch_for_live_and_non_m15_routes():
     assert runtime.prediction_route_status("LIVE","EURUSD_OTC",900)["status"]=="BLOCKED"
     assert runtime.prediction_route_status("DEMO","EURUSD_OTC",300)["status"]=="BLOCKED"
     assert runtime.prediction_route_status("DEMO","GBPJPY",900)["status"]=="BLOCKED"
+
+
+def test_selected_feed_changes_before_tick_arrival(tmp_path, monkeypatch):
+    db_path=make_db(tmp_path,monkeypatch)
+    with sqlite3.connect(db_path) as db:
+        db.execute("INSERT INTO market_feed_selection VALUES(1,'LIVE','GBPJPY',300,'api-eu.po.market',?)",
+                   (datetime.now(timezone.utc).isoformat(),))
+    selected=runtime.selected_feed()
+    assert selected["market_mode"]=="LIVE"
+    assert selected["symbol"]=="GBPJPY"
+    assert selected["timeframe_s"]==300
+    assert runtime.feed_status("LIVE","GBPJPY")["status"]=="NOT CONNECTED"
