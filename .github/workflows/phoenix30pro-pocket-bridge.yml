@@ -7,6 +7,11 @@ on:
       - 'pocket-bridge-android/**'
       - 'web/control_api.py'
       - '.github/workflows/phoenix30pro-pocket-bridge.yml'
+  pull_request:
+    paths:
+      - 'pocket-bridge-android/**'
+      - 'web/control_api.py'
+      - '.github/workflows/phoenix30pro-pocket-bridge.yml'
   workflow_dispatch:
 
 permissions:
