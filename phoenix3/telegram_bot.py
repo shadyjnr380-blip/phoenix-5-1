@@ -115,7 +115,7 @@ class PhoenixTelegramBot:
             )
             response.raise_for_status()
             payload = response.json()
-            return payload.get("ok") is True and payload.get("predictions_enabled") is True
+            return payload.get("ok") is True and payload.get("telegram_delivery_enabled") is True
         except Exception as exc:
             log.warning("Telegram notification setting unavailable; prediction delivery paused (%s)", type(exc).__name__)
             return False
