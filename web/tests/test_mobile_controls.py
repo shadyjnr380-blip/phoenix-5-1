@@ -2,11 +2,13 @@ import importlib
 import hashlib
 import hmac
 import sys
+from pathlib import Path
 
 from fastapi.testclient import TestClient
 
 
 def _load_app(monkeypatch, tmp_path):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     monkeypatch.setenv("ENGINE30_JOURNAL_DB", str(tmp_path / "phoenix-test.sqlite3"))
     monkeypatch.setenv("ENGINE30_CONTROL_TOKEN", "test-control-token-12345678901234567890")
     sys.modules.pop("feature_api", None)
