@@ -1,0 +1,67 @@
+name: PHOENIX INTELLIGENCE 3.0 PRO — Dual Client Validation
+on:
+  push:
+    branches: [phoenix-dual-client-classy-final]
+    paths:
+      - 'pocket-bridge-android/**'
+      - 'web/**'
+      - 'phoenix3/**'
+      - '.github/workflows/phoenix-dual-client.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: phoenix-dual-client-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  validate-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Validate backend Python syntax
+        run: python -m py_compile web/control_api.py web/feature_api.py phoenix3/telegram_bot.py
+      - name: Validate website JavaScript syntax
+        run: |
+          python - <<'PY'
+          import re
+          from pathlib import Path
+          html = Path("web/index.html").read_text(encoding="utf-8")
+          scripts = re.findall(r"<script>(.*?)</script>", html, flags=re.S)
+          if not scripts:
+              raise SystemExit("No inline website script found")
+          Path("/tmp/phoenix-web-inline.js").write_text("\n".join(scripts), encoding="utf-8")
+          PY
+          node --check /tmp/phoenix-web-inline.js
+      - name: Package website source
+        run: zip -qr phoenix-website-source.zip web/
+      - name: Compile native PHOENIX Android app
+        working-directory: pocket-bridge-android
+        run: gradle :control-app:assembleDebug --no-daemon
+      - name: Verify native APK
+        run: |
+          test -s pocket-bridge-android/control-app/build/outputs/apk/debug/control-app-debug.apk
+          ls -lh pocket-bridge-android/control-app/build/outputs/apk/debug/control-app-debug.apk
+          sha256sum pocket-bridge-android/control-app/build/outputs/apk/debug/control-app-debug.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: phoenix-intelligence-3-pro-dual-client-apk
+          path: pocket-bridge-android/control-app/build/outputs/apk/debug/control-app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: phoenix-intelligence-3-pro-website-source
+          path: phoenix-website-source.zip
+          if-no-files-found: error
+          retention-days: 14

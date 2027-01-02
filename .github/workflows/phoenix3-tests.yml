@@ -1,7 +1,7 @@
 name: PHOENIX 3 research checks
 on:
   push:
-    branches: [phoenix-3-0-pro]
+    branches: [phoenix-3-0-pro, phoenix-dual-client-classy-final]
   pull_request:
 jobs:
   test:
@@ -14,4 +14,5 @@ jobs:
           cache: pip
       - run: pip install -r phoenix3/requirements.txt pytest
       - run: pip install --no-deps -e .
+      - run: python -m py_compile web/control_api.py web/feature_api.py phoenix3/telegram_bot.py
       - run: python -m pytest -q phoenix3/tests

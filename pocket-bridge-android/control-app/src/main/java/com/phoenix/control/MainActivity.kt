@@ -238,16 +238,15 @@ private fun PhoenixApp(
                 state = state.copy(notifications = parsed)
             }
             runCatching {
-                val chart = apiGet("/api/market/candles?timeframe=" + selectedTimeframe + "&limit=80", auth)
-                val rows = chart.optJSONArray("candles") ?: JSONArray()
+                val chart = apiGet("/api/market/candles?timeframe_s=" + selectedTimeframe + "&limit=80", auth)
+                val rows = chart.optJSONArray("items") ?: JSONArray()
                 val parsed = (0 until rows.length()).mapNotNull { i ->
                     rows.optJSONObject(i)?.let { c ->
                         CandleRow(c.optDouble("open", Double.NaN), c.optDouble("high", Double.NaN),
                             c.optDouble("low", Double.NaN), c.optDouble("close", Double.NaN))
                     }
                 }.filter { it.open.isFinite() && it.high.isFinite() && it.low.isFinite() && it.close.isFinite() }
-                val tick = chart.optJSONObject("latest_tick")
-                state = state.copy(candles = parsed, latestPrice = tick?.opt("price")?.takeIf { it != JSONObject.NULL }?.toString() ?: "Unavailable")
+                state = state.copy(candles = parsed, latestPrice = parsed.lastOrNull()?.close?.let { "%.5f".format(it) } ?: "Unavailable")
             }
             true
         } catch (e: Exception) {
@@ -362,7 +361,7 @@ private fun PhoenixApp(
                         } },
                         onDelete = { id -> scope.launch {
                             actionBusy = true; actionError = ""
-                            try { apiSend("/api/notifications/" + id, token, "DELETE"); refreshAll(token) }
+                            try { apiSend("/api/notifications/" + id, token, "DELETE", null); refreshAll(token) }
                             catch (e: Exception) { actionError = e.message ?: "Could not delete message" }
                             actionBusy = false
                         } })
@@ -511,8 +510,8 @@ private fun HomeScreen(state: PhoenixState, timeframe: Int, error: String, modif
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(11.dp)) {
-                MarketStrength("BULL", "BUY SIDE", "🐂", Green, state.bullStrength, Modifier.weight(1f))
-                MarketStrength("BEAR", "SELL SIDE", "🐻", Red, state.bearStrength, Modifier.weight(1f))
+                MarketStrength("BULL", "BUY SIDE", "BULL", Green, state.bullStrength, Modifier.weight(1f))
+                MarketStrength("BEAR", "SELL SIDE", "BEAR", Red, state.bearStrength, Modifier.weight(1f))
             }
         }
         item {
@@ -591,7 +590,7 @@ private fun MarketStrength(name: String, sub: String, animal: String, accent: Co
     ) {
         Box(Modifier.background(Brush.linearGradient(listOf(accent.copy(alpha = .12f), Navy, Night)))) {
             Column(Modifier.padding(13.dp)) {
-                Text(animal, fontSize = 28.sp)
+                AnimalMark(accent, Modifier.size(50.dp))
                 Text(name, color = accent, fontSize = 15.sp, fontWeight = FontWeight.Black, letterSpacing = 1.2.sp)
                 Text(sub, color = Muted, fontSize = 8.sp, letterSpacing = 1.sp)
                 Spacer(Modifier.weight(1f))
@@ -630,7 +629,7 @@ private fun ChartPanel(state: PhoenixState, timeframe: Int, onTimeframe: (Int) -
             StatusPill(if (state.candles.isEmpty()) "NO DATA" else "HISTORY", state.candles.isNotEmpty())
         }
         Spacer(Modifier.height(8.dp))
-        Text(if (state.latestPrice == "Unavailable") "Live price unavailable" else "Latest price " + state.latestPrice,
+        Text(if (state.latestPrice == "Unavailable") "Live price unavailable" else "Latest candle close " + state.latestPrice,
             color = GoldLight, fontSize = 14.sp, fontWeight = FontWeight.Bold)
         if (state.candles.isEmpty()) {
             Box(Modifier.fillMaxWidth().height(132.dp), contentAlignment = Alignment.Center) {
@@ -640,7 +639,7 @@ private fun ChartPanel(state: PhoenixState, timeframe: Int, onTimeframe: (Int) -
             CandleChart(state.candles, Modifier.fillMaxWidth().height(145.dp))
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-            listOf(60 to "1m", 900 to "15m").forEach { (period, label) ->
+            listOf(60 to "1m", 300 to "5m", 900 to "15m", 3600 to "1h", 14400 to "4h", 86400 to "1D").forEach { (period, label) ->
                 LuxuryButton(label, { onTimeframe(period) }, Modifier.weight(1f).height(40.dp),
                     if (timeframe == period) "✓" else null, if (timeframe == period) Gold else Edge, compact = true)
             }
@@ -787,14 +786,20 @@ private fun BottomBar(selected: String, onSelect: (String) -> Unit) {
         Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 8.dp, vertical = 8.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
             listOf("Home" to "⌂", "OneBrain" to "◈", "Predictions" to "▤", "Bot" to "◎", "More" to "•••").forEach { (name, glyph) ->
                 val active = selected == name || (selected in listOf("Diagnostics", "Messages", "Settings", "Safety") && name == "More")
-                Column(
-                    Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
-                        .background(if (active) Color(0xFF352B1B) else Color.Transparent)
-                        .clickable { onSelect(name) }.padding(vertical = 7.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
+                Surface(
+                    modifier = Modifier.weight(1f).padding(horizontal = 3.dp)
+                        .shadow(if (active) 8.dp else 2.dp, RoundedCornerShape(13.dp))
+                        .clickable { onSelect(name) },
+                    shape = RoundedCornerShape(13.dp),
+                    color = if (active) Color(0xFF493820) else Color(0xFF0D1929),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, if (active) Gold.copy(alpha = .8f) else Edge),
+                    shadowElevation = if (active) 7.dp else 2.dp,
+                    tonalElevation = if (active) 5.dp else 1.dp
                 ) {
-                    Text(glyph, color = if (active) GoldLight else Muted, fontSize = 19.sp)
-                    Text(name, color = if (active) GoldLight else Muted, fontSize = 8.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium)
+                    Column(Modifier.padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(glyph, color = if (active) GoldLight else Muted, fontSize = 18.sp)
+                        Text(name, color = if (active) GoldLight else Muted, fontSize = 7.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium)
+                    }
                 }
             }
         }
@@ -953,10 +958,30 @@ private fun BullBearBackdrop(scene: Int) {
                 drawLine(c, Offset(x, base - h * 1.4f), Offset(x, base + h * 1.4f), 1.1.dp.toPx())
                 drawRect(c, Offset(x - 2.dp.toPx(), base - h * .55f), Size(4.dp.toPx(), h * 1.1f))
             }
+            if (scene == 3) {
+                for (i in 0..6) {
+                    val x = size.width * (.12f + i * .12f)
+                    val y = size.height * (.30f + (i % 2) * .035f)
+                    drawLine(Gold.copy(alpha = .20f), Offset(x, y - size.height*.09f), Offset(x, y + size.height*.09f), 2.dp.toPx())
+                    drawLine(Gold.copy(alpha = .28f), Offset(x - 8.dp.toPx(), y), Offset(x + 8.dp.toPx(), y), 5.dp.toPx())
+                }
+            }
+            if (scene == 4) {
+                val trend = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(size.width*.05f,size.height*.37f)
+                    cubicTo(size.width*.28f,size.height*.42f,size.width*.42f,size.height*.23f,size.width*.58f,size.height*.28f)
+                    cubicTo(size.width*.72f,size.height*.32f,size.width*.84f,size.height*.13f,size.width*.96f,size.height*.18f)
+                }
+                drawPath(trend, Green.copy(alpha=.14f), style=androidx.compose.ui.graphics.drawscope.Stroke(3.dp.toPx()))
+            }
             drawRect(Brush.verticalGradient(listOf(Color.Transparent, Night.copy(alpha = .55f), Night)), Offset.Zero, size)
         }
-        Text("🐂", Modifier.align(Alignment.BottomStart).padding(start = 5.dp, bottom = 55.dp), fontSize = 78.sp, color = Green.copy(alpha = .10f))
-        Text("🐻", Modifier.align(Alignment.BottomEnd).padding(end = 4.dp, bottom = 55.dp), fontSize = 78.sp, color = Red.copy(alpha = .10f))
+        if (scene == 0 || scene == 1) {
+            AnimalMark(if (scene == 0) Green.copy(alpha = .16f) else Red.copy(alpha = .16f),
+                Modifier.align(Alignment.BottomStart).padding(start = 7.dp, bottom = 55.dp).size(118.dp))
+            AnimalMark(if (scene == 0) Red.copy(alpha = .10f) else Green.copy(alpha = .10f),
+                Modifier.align(Alignment.BottomEnd).padding(end = 7.dp, bottom = 55.dp).size(118.dp))
+        }
     }
 }
 
@@ -1025,5 +1050,29 @@ private fun CrownMark(modifier: Modifier = Modifier) {
         drawPath(path, Brush.linearGradient(listOf(GoldLight, Gold, Color(0xFF9C6B25))))
         drawLine(Color(0xFFFFE9B9), Offset(w * .2f, h * .84f), Offset(w * .8f, h * .84f), strokeWidth = h * .07f)
         drawCircle(Color(0xFFFFF0C7), radius = w * .045f, center = Offset(w * .50f, h * .12f))
+    }
+}
+
+
+@Composable
+private fun AnimalMark(accent: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val body = androidx.compose.ui.graphics.Path().apply {
+            moveTo(w*.12f,h*.67f); lineTo(w*.22f,h*.43f); lineTo(w*.39f,h*.38f)
+            lineTo(w*.50f,h*.28f); lineTo(w*.62f,h*.38f); lineTo(w*.79f,h*.44f)
+            lineTo(w*.88f,h*.67f); lineTo(w*.76f,h*.75f); lineTo(w*.65f,h*.67f)
+            lineTo(w*.61f,h*.88f); lineTo(w*.53f,h*.88f); lineTo(w*.50f,h*.67f)
+            lineTo(w*.35f,h*.67f); lineTo(w*.31f,h*.88f); lineTo(w*.23f,h*.88f)
+            lineTo(w*.25f,h*.67f); close()
+        }
+        drawPath(body, Brush.linearGradient(listOf(accent.copy(alpha=.95f),accent.copy(alpha=.28f))))
+        val horns = androidx.compose.ui.graphics.Path().apply {
+            moveTo(w*.40f,h*.40f); cubicTo(w*.31f,h*.12f,w*.18f,h*.12f,w*.12f,h*.25f)
+            moveTo(w*.60f,h*.40f); cubicTo(w*.69f,h*.12f,w*.82f,h*.12f,w*.88f,h*.25f)
+        }
+        drawPath(horns, accent, style=androidx.compose.ui.graphics.drawscope.Stroke(width=3.dp.toPx()))
+        drawCircle(Color.White.copy(alpha=.75f),radius=1.6.dp.toPx(),center=Offset(w*.73f,h*.48f))
     }
 }

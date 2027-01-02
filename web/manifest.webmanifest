@@ -1,12 +1,12 @@
 {
-  "name":"PHOENIX 3.0 PRO",
+  "name":"PHOENIX INTELLIGENCE 3.0 PRO — Powered by VIN",
   "short_name":"PHOENIX 3.0 PRO",
   "description":"Unified forex market intelligence and paper forecasting",
   "start_url":"/",
   "scope":"/",
   "display":"standalone",
   "orientation":"portrait",
-  "background_color":"#f7faf8",
-  "theme_color":"#138a55",
+  "background_color":"#050913",
+  "theme_color":"#0b1423",
   "icons":[{"src":"/static/phoenix-icon.svg","sizes":"any","type":"image/svg+xml","purpose":"any maskable"}]
 }
