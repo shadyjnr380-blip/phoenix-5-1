@@ -433,6 +433,14 @@ public class MainActivity extends Activity {
                         selectedSymbolLocked = true;
                         latest = null;
                     }
+                } else {
+                    String eventLower = event.toLowerCase(java.util.Locale.US);
+                    if (eventLower.contains("subscribe") || eventLower.contains("changesymbol")
+                            || eventLower.contains("selectasset")) {
+                        selectedSymbol = "";
+                        selectedSymbolLocked = false;
+                        latest = null;
+                    }
                 }
                 int period = summary.optInt("timeframeSeconds", 0);
                 if (period == 60 || period == 300 || period == 900 || period == 1800
