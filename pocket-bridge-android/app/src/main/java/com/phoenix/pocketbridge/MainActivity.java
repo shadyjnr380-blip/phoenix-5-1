@@ -84,7 +84,7 @@ public class MainActivity extends Activity {
         root.addView(title);
 
         status = new TextView(this);
-        status.setText("Open Pocket Option DEMO and sign in normally.");
+        status.setText("Open Pocket Option and sign in to DEMO or LIVE normally.");
         status.setTextColor(Color.rgb(180, 200, 225));
         status.setTextSize(12);
         status.setPadding(16, 4, 16, 4);
@@ -126,7 +126,7 @@ public class MainActivity extends Activity {
         web.setWebChromeClient(new WebChromeClient());
         web.setWebViewClient(new WebViewClient() {
             @Override public void onPageFinished(WebView view, String url) {
-                status.setText("Pocket Option loaded. Sign in to DEMO and open EUR/USD OTC.");
+                status.setText("Pocket Option loaded. Select your market, account mode and candle timeframe.");
                 try {
                     String hook = readAsset("bridge-hook.js");
                     view.evaluateJavascript(hook, ignored -> {});
@@ -166,7 +166,9 @@ public class MainActivity extends Activity {
     }
 
     @Override protected void onPause() {
-        if (web != null) web.onPause();
+        // Do not pause WebView JavaScript timers: the foreground relay service
+        // keeps the authenticated market socket active while the user backgrounds
+        // the Bridge. The OS may still terminate the process under extreme pressure.
         super.onPause();
     }
 
