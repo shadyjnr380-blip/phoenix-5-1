@@ -269,18 +269,22 @@ public class MainActivity extends Activity {
                 maxId = Math.max(maxId, event.optLong("id", maxId));
                 JSONObject data = event.optJSONObject("data");
                 if (data == null) continue;
-                if ("price_tick".equals(event.optString("type"))) {
+                if ("price_tick".equals(event.optString("type"))
+                        && data.optString("marketMode").equalsIgnoreCase(health.optString("marketMode"))) {
                     JSONObject tick = new JSONObject();
                     tick.put("symbol", data.optString("symbol"));
                     tick.put("timestamp", data.optDouble("timestamp"));
                     tick.put("price", data.optDouble("price"));
                     ticks.put(tick);
-                } else if ("history_candles".equals(event.optString("type")) && history.length() < 8) {
+                } else if ("history_candles".equals(event.optString("type"))
+                        && data.optString("marketMode").equalsIgnoreCase(health.optString("marketMode"))
+                        && history.length() < 8) {
                     history.put(data);
                 }
             }
             JSONObject payload = new JSONObject();
             payload.put("market_mode", health.optString("marketMode", "UNKNOWN"));
+            payload.put("timeframe_s", health.optInt("selectedTimeframeSeconds", 0));
             payload.put("websocket_host", host);
             payload.put("authenticated", true);
             payload.put("websocket_connected", true);
@@ -393,6 +397,7 @@ public class MainActivity extends Activity {
         private String lastParserEvent = "none";
         private String lastParserNamespace = "/";
         private int parsedPriceTickCount, rejectedStreamCount, outboundFrameCount;
+        private int selectedTimeframeSeconds = 0;
         private String lastStreamShape = "none", lastOutboundEvent = "none";
 
         synchronized void outboundSummary(String value) {
@@ -402,6 +407,9 @@ public class MainActivity extends Activity {
                 String event = summary.optString("event", "unclassified");
                 JSONArray assets = summary.optJSONArray("assets");
                 lastOutboundEvent = event + (assets == null ? "" : " " + assets.toString());
+                int period = summary.optInt("timeframeSeconds", 0);
+                if (period == 60 || period == 300 || period == 900 || period == 1800
+                        || period == 3600 || period == 14400 || period == 86400) selectedTimeframeSeconds = period;
                 if (outboundFrameCount <= 30) addMeta("outbound_socket_event", lastOutboundEvent);
             } catch (Exception ignored) { lastOutboundEvent = "unclassified"; }
         }
@@ -515,7 +523,8 @@ public class MainActivity extends Activity {
             int period = data.optInt("period", 0);
             JSONArray raw = data.optJSONArray("candles");
             if (raw == null) raw = data.optJSONArray("history");
-            if ((period != 60 && period != 900) || raw == null) return;
+            if ((period != 60 && period != 300 && period != 900 && period != 1800
+                    && period != 3600 && period != 14400 && period != 86400) || raw == null) return;
             JSONArray candles = new JSONArray();
             for (int i = 0; i < raw.length() && i < 1500; i++) {
                 JSONArray row = raw.optJSONArray(i);
@@ -540,7 +549,8 @@ public class MainActivity extends Activity {
             if (candles.length() > 0) {
                 JSONObject history = new JSONObject();
                 try {
-                    history.put("symbol", data.optString("asset").toUpperCase(java.util.Locale.US)).put("period", period).put("candles", candles);
+                    history.put("symbol", data.optString("asset").toUpperCase(java.util.Locale.US))
+                           .put("marketMode", marketMode()).put("period", period).put("candles", candles);
                     add("history_candles", history);
                 } catch (JSONException ignored) {}
             }
@@ -629,6 +639,7 @@ public class MainActivity extends Activity {
                  .put("hookSupported", hookSupported).put("hookInstalled", hookInstalled)
                  .put("websocketSeen", websocketSeen).put("websocketConnected", websocketConnected)
                  .put("websocketHost", host).put("marketMode", marketMode()).put("authenticated", authenticated)
+                 .put("selectedTimeframeSeconds", selectedTimeframeSeconds)
                  .put("streamEventCount", streamEventCount).put("textFrameCount", textFrameCount)
                  .put("binaryFrameCount", binaryFrameCount).put("lastFrameAt", lastFrameAt)
                  .put("lastParserEvent", lastParserEvent).put("lastParserNamespace", lastParserNamespace)
