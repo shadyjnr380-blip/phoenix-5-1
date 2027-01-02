@@ -179,6 +179,18 @@ def signal_status():
         return dict(_runtime["signals"])
 
 
+def learning_report():
+    """Read-only latest candidate validation result for trusted control surfaces."""
+    raw = _state_get("last_candidate_report", "")
+    if not raw:
+        return {"available": False, "status": "NO REPORT", "detail": "No completed candidate review is recorded yet."}
+    try:
+        report = json.loads(raw)
+    except Exception:
+        return {"available": False, "status": "INVALID REPORT", "detail": "The latest candidate report could not be parsed."}
+    return {"available": True, **report}
+
+
 def training_status():
     with _lock:
         status = dict(_runtime["training"])
