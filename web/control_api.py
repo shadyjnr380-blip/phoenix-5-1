@@ -699,3 +699,38 @@ def manifest():
 @app.get("/service-worker.js")
 def service_worker():
     return FileResponse(WEB / "service-worker.js", media_type="application/javascript")
+
+
+@app.get("/api/mobile/overview")
+def mobile_overview(_: None = Depends(require_read_access)):
+    """Read-only dashboard snapshot for the native PHOENIX app.
+
+    This endpoint deliberately aggregates existing canonical services; it does
+    not start workers, train models, change delivery settings, or create trades.
+    The individual endpoints remain available for detailed pages and clients.
+    """
+    current_status = status(None)
+    delivery = get_telegram_notifications(None)
+    history = predictions(None)
+    items = history.get("items", []) if isinstance(history, dict) else []
+    if not isinstance(items, list):
+        items = []
+    try:
+        learning = learning_report(None)
+    except HTTPException as exc:
+        learning = {
+            "available": False,
+            "status": "UNAVAILABLE",
+            "detail": str(exc.detail),
+        }
+    return {
+        "schema_version": 1,
+        "generated_at": _utc(),
+        "status": current_status,
+        "telegram_delivery": delivery,
+        "predictions": {
+            "count": len(items),
+            "items": items[:12],
+        },
+        "learning": learning,
+    }
