@@ -1,0 +1,407 @@
+"""Persistent, feed-isolated public FX history archive for OneBrain research.
+
+Dukascopy BID candles are general interbank-market reference data. They are
+never relabelled as Pocket Option OTC, never used to settle OTC forecasts, and
+never authorize a live signal. This worker downloads bounded monthly chunks,
+resumes from durable cursors, and writes descriptive pattern research only.
+"""
+from __future__ import annotations
+
+import importlib
+import json
+import logging
+import os
+import sqlite3
+import threading
+import time
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+import pandas as pd
+
+log = logging.getLogger("phoenix3.external_history_archive")
+
+DB_PATH = Path(os.environ.get("PHOENIX_EXTERNAL_HISTORY_DB", "/data/phoenix3_external_fx_history.sqlite3"))
+REPORT_PATH = Path(os.environ.get("PHOENIX_EXTERNAL_HISTORY_REPORT", "/data/phoenix3_external_fx_archive_report.json"))
+START_DATE = date.fromisoformat(os.environ.get("PHOENIX_EXTERNAL_HISTORY_START", "2020-01-01"))
+REQUEST_PAUSE_SECONDS = max(5, int(os.environ.get("PHOENIX_EXTERNAL_HISTORY_REQUEST_PAUSE", "15")))
+RETRY_SECONDS = max(60, int(os.environ.get("PHOENIX_EXTERNAL_HISTORY_RETRY_SECONDS", "300")))
+CHUNK_DAYS_MAX = 31
+
+# Start with major liquid FX pairs plus selected crosses. Expand only when the
+# installed provider exposes the exact instrument identifier.
+INSTRUMENTS = {
+    "EURUSD": "I_EUR_USD",
+    "GBPUSD": "I_GBP_USD",
+    "USDJPY": "I_USD_JPY",
+    "AUDUSD": "I_AUD_USD",
+    "USDCAD": "I_USD_CAD",
+    "USDCHF": "I_USD_CHF",
+    "NZDUSD": "I_NZD_USD",
+    "EURJPY": "I_EUR_JPY",
+    "GBPJPY": "I_GBP_JPY",
+    "EURGBP": "I_EUR_GBP",
+}
+FEED_ID = "DUKASCOPY_FX_BID_M15_ARCHIVE_V1"
+_PRICE_BASIS = "BID"
+_lock = threading.RLock()
+_stop = threading.Event()
+_thread: threading.Thread | None = None
+_runtime: dict[str, Any] = {
+    "status": "STOPPED",
+    "detail": "External historical research worker has not started.",
+    "provider": "Dukascopy",
+    "feed_id": FEED_ID,
+    "price_basis": _PRICE_BASIS,
+    "timeframe": "M15",
+    "symbols": list(INSTRUMENTS),
+    "last_download_at": None,
+    "last_review_at": None,
+    "total_bars": 0,
+}
+
+
+def _connect():
+    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    db = sqlite3.connect(DB_PATH, timeout=30)
+    db.row_factory = sqlite3.Row
+    db.execute("PRAGMA journal_mode=WAL")
+    db.execute("PRAGMA busy_timeout=30000")
+    return db
+
+
+def _init_db():
+    with _connect() as db:
+        db.executescript("""
+        CREATE TABLE IF NOT EXISTS external_fx_candles (
+            feed_id TEXT NOT NULL,
+            provider TEXT NOT NULL,
+            symbol TEXT NOT NULL,
+            price_basis TEXT NOT NULL,
+            timeframe_minutes INTEGER NOT NULL,
+            timestamp TEXT NOT NULL,
+            open REAL NOT NULL,
+            high REAL NOT NULL,
+            low REAL NOT NULL,
+            close REAL NOT NULL,
+            volume REAL,
+            ingested_at TEXT NOT NULL,
+            PRIMARY KEY(feed_id,symbol,price_basis,timeframe_minutes,timestamp)
+        );
+        CREATE INDEX IF NOT EXISTS idx_external_fx_time
+            ON external_fx_candles(feed_id,symbol,timestamp);
+        CREATE TABLE IF NOT EXISTS external_fx_archive_state (
+            symbol TEXT PRIMARY KEY,
+            next_start TEXT NOT NULL,
+            last_success_at TEXT,
+            last_error TEXT,
+            rows_total INTEGER NOT NULL DEFAULT 0,
+            updated_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS external_fx_research (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            created_at TEXT NOT NULL,
+            feed_id TEXT NOT NULL,
+            symbol TEXT NOT NULL,
+            report_json TEXT NOT NULL,
+            UNIQUE(feed_id,symbol,created_at)
+        );
+        """)
+        now = datetime.now(timezone.utc).isoformat()
+        for symbol in INSTRUMENTS:
+            db.execute(
+                """INSERT OR IGNORE INTO external_fx_archive_state
+                (symbol,next_start,updated_at) VALUES(?,?,?)""",
+                (symbol, START_DATE.isoformat(), now),
+            )
+
+
+def _month_after(value: date) -> date:
+    return date(value.year + (value.month == 12), 1 if value.month == 12 else value.month + 1, 1)
+
+
+def _month_end(value: date) -> date:
+    return _month_after(value) - timedelta(days=1)
+
+
+def _load_provider():
+    try:
+        module = importlib.import_module("dukascopy_python")
+        instruments = importlib.import_module("dukascopy_python.instruments")
+        instrument = getattr(instruments, INSTRUMENTS[_active_symbol])
+        return module, instrument
+    except (ImportError, AttributeError) as exc:
+        raise RuntimeError(
+            f"Dukascopy provider or instrument mapping unavailable for {_active_symbol}"
+        ) from exc
+
+
+_active_symbol = "EURUSD"
+
+
+def _fetch_month(symbol: str, start: date, end: date) -> pd.DataFrame:
+    global _active_symbol
+    _active_symbol = symbol
+    duka, instrument = _load_provider()
+    candles = duka.fetch_candles(
+        instrument=instrument,
+        interval=15,
+        time_unit=duka.TimeUnit.MINUTE,
+        offer_side=duka.OfferSide.BID,
+        start=datetime(start.year, start.month, start.day, tzinfo=timezone.utc),
+        end=datetime(end.year, end.month, end.day, tzinfo=timezone.utc),
+        version=2,
+    )
+    records = []
+    for candle in candles:
+        timestamp = pd.to_datetime(getattr(candle, "timestamp"), utc=True, errors="coerce")
+        try:
+            row = {
+                "timestamp": timestamp,
+                "open": float(getattr(candle, "open")),
+                "high": float(getattr(candle, "high")),
+                "low": float(getattr(candle, "low")),
+                "close": float(getattr(candle, "close")),
+                "volume": float(getattr(candle, "volume", 0) or 0),
+            }
+        except (TypeError, ValueError, AttributeError):
+            continue
+        values = [row[k] for k in ("open", "high", "low", "close")]
+        if pd.isna(timestamp) or timestamp.minute % 15 or timestamp.second or timestamp.microsecond:
+            continue
+        if not all(pd.notna(v) and v > 0 for v in values):
+            continue
+        if row["high"] < max(row["open"], row["low"], row["close"]):
+            continue
+        if row["low"] > min(row["open"], row["high"], row["close"]):
+            continue
+        if not pd.notna(row["volume"]) or row["volume"] < 0:
+            row["volume"] = 0.0
+        records.append(row)
+    if not records:
+        return pd.DataFrame(columns=["open", "high", "low", "close", "volume"],
+                            index=pd.DatetimeIndex([], tz="UTC", name="timestamp"))
+    frame = pd.DataFrame(records).set_index("timestamp").sort_index()
+    frame = frame[~frame.index.duplicated(keep="last")]
+    return frame
+
+
+def _store_month(symbol: str, frame: pd.DataFrame, next_start: date) -> int:
+    now = datetime.now(timezone.utc).isoformat()
+    inserted = 0
+    with _connect() as db:
+        for timestamp, row in frame.iterrows():
+            cur = db.execute(
+                """INSERT OR IGNORE INTO external_fx_candles
+                (feed_id,provider,symbol,price_basis,timeframe_minutes,timestamp,
+                 open,high,low,close,volume,ingested_at)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (FEED_ID, "Dukascopy", symbol, _PRICE_BASIS, 15,
+                 timestamp.isoformat(), float(row.open), float(row.high),
+                 float(row.low), float(row.close),
+                 float(row.volume) if pd.notna(row.volume) else None, now),
+            )
+            inserted += cur.rowcount
+        total = db.execute(
+            "SELECT COUNT(*) FROM external_fx_candles WHERE feed_id=? AND symbol=?",
+            (FEED_ID, symbol),
+        ).fetchone()[0]
+        db.execute(
+            """UPDATE external_fx_archive_state
+            SET next_start=?,last_success_at=?,last_error=NULL,rows_total=?,updated_at=?
+            WHERE symbol=?""",
+            (next_start.isoformat(), now, int(total), now, symbol),
+        )
+    return inserted
+
+
+def _record_error(symbol: str, exc: Exception):
+    now = datetime.now(timezone.utc).isoformat()
+    with _connect() as db:
+        db.execute(
+            "UPDATE external_fx_archive_state SET last_error=?,updated_at=? WHERE symbol=?",
+            (f"{type(exc).__name__}: {str(exc)[:300]}", now, symbol),
+        )
+
+
+def _research_symbol(symbol: str) -> dict[str, Any]:
+    with _connect() as db:
+        rows = db.execute(
+            """SELECT timestamp,open,high,low,close,volume
+            FROM external_fx_candles WHERE feed_id=? AND symbol=?
+            ORDER BY timestamp""",
+            (FEED_ID, symbol),
+        ).fetchall()
+    if not rows:
+        return {"symbol": symbol, "status": "NO_ARCHIVE", "bars": 0}
+    frame = pd.DataFrame([dict(r) for r in rows])
+    frame["timestamp"] = pd.to_datetime(frame["timestamp"], utc=True)
+    frame = frame.set_index("timestamp").sort_index()
+    close = frame["close"]
+    ret = close.pct_change()
+    body = (frame["close"] - frame["open"]).abs()
+    candle_range = (frame["high"] - frame["low"]).replace(0, float("nan"))
+    body_ratio = body / candle_range
+    upper_wick = frame["high"] - frame[["open", "close"]].max(axis=1)
+    lower_wick = frame[["open", "close"]].min(axis=1) - frame["low"]
+    doji = body_ratio <= 0.10
+    bullish = frame["close"] > frame["open"]
+    bearish = frame["close"] < frame["open"]
+    prev_bull = bullish.shift(1, fill_value=False)
+    prev_bear = bearish.shift(1, fill_value=False)
+    bullish_engulf = bullish & prev_bear & (frame["open"] <= frame["close"].shift(1)) & (frame["close"] >= frame["open"].shift(1))
+    bearish_engulf = bearish & prev_bull & (frame["open"] >= frame["close"].shift(1)) & (frame["close"] <= frame["open"].shift(1))
+    vol = ret.rolling(20, min_periods=10).std()
+    vol_base = ret.rolling(96, min_periods=48).std().replace(0, float("nan"))
+    vol_ratio = vol / vol_base
+    efficiency = (close - close.shift(20)).abs() / close.diff().abs().rolling(20, min_periods=20).sum().replace(0, float("nan"))
+    report = {
+        "status": "HISTORICAL_PATTERN_RESEARCH",
+        "provider": "Dukascopy",
+        "feed_id": FEED_ID,
+        "price_basis": _PRICE_BASIS,
+        "symbol": symbol,
+        "timeframe": "M15",
+        "bars": int(len(frame)),
+        "first_bar": frame.index[0].isoformat(),
+        "last_bar": frame.index[-1].isoformat(),
+        "reviewed_at": datetime.now(timezone.utc).isoformat(),
+        "pattern_counts": {
+            "doji": int(doji.fillna(False).sum()),
+            "bullish_engulfing": int(bullish_engulf.fillna(False).sum()),
+            "bearish_engulfing": int(bearish_engulf.fillna(False).sum()),
+        },
+        "candle_shape_averages": {
+            "body_to_range": float(body_ratio.mean()) if body_ratio.notna().any() else None,
+            "upper_wick_to_range": float((upper_wick / candle_range).mean()) if candle_range.notna().any() else None,
+            "lower_wick_to_range": float((lower_wick / candle_range).mean()) if candle_range.notna().any() else None,
+        },
+        "market_structure": {
+            "return_volatility": float(ret.std()) if ret.notna().any() else None,
+            "high_relative_volatility_bars": int((vol_ratio >= vol_ratio.quantile(0.95)).fillna(False).sum()) if vol_ratio.notna().any() else 0,
+            "low_directional_efficiency_bars": int((efficiency <= efficiency.quantile(0.20)).fillna(False).sum()) if efficiency.notna().any() else 0,
+        },
+        "limitations": [
+            "General Dukascopy BID FX reference history, not Pocket Option OTC.",
+            "Pattern counts are descriptive research, not evidence of predictive edge.",
+            "No payout, broker execution, OTC outcome, or live signal is inferred from this archive.",
+        ],
+    }
+    with _connect() as db:
+        db.execute(
+            "INSERT INTO external_fx_research(created_at,feed_id,symbol,report_json) VALUES(?,?,?,?)",
+            (report["reviewed_at"], FEED_ID, symbol, json.dumps(report, allow_nan=False)),
+        )
+    return report
+
+
+def archive_status() -> dict[str, Any]:
+    _init_db()
+    with _connect() as db:
+        rows = db.execute(
+            "SELECT symbol,next_start,last_success_at,last_error,rows_total FROM external_fx_archive_state ORDER BY symbol"
+        ).fetchall()
+        total = db.execute(
+            "SELECT COUNT(*) FROM external_fx_candles WHERE feed_id=?", (FEED_ID,)
+        ).fetchone()[0]
+        latest = db.execute(
+            "SELECT MAX(timestamp) FROM external_fx_candles WHERE feed_id=?", (FEED_ID,)
+        ).fetchone()[0]
+        reports = db.execute(
+            "SELECT COUNT(*) FROM external_fx_research WHERE feed_id=?", (FEED_ID,)
+        ).fetchone()[0]
+    with _lock:
+        status = dict(_runtime)
+    status.update({
+        "status": status.get("status", "STARTING"),
+        "total_bars": int(total),
+        "latest_historical_bar": latest,
+        "research_reports": int(reports),
+        "instruments": [dict(r) for r in rows],
+        "live_signal_allowed": False,
+        "execution_validation_allowed": False,
+    })
+    return status
+
+
+def _worker_loop():
+    _init_db()
+    pairs = list(INSTRUMENTS)
+    cursor = 0
+    with _lock:
+        _runtime.update(status="RUNNING", detail="Downloading and reviewing external historical FX reference data; this worker is independent of Telegram and the Pocket Bridge.")
+    while not _stop.is_set():
+        symbol = pairs[cursor % len(pairs)]
+        cursor += 1
+        try:
+            with _connect() as db:
+                state = db.execute(
+                    "SELECT next_start FROM external_fx_archive_state WHERE symbol=?", (symbol,)
+                ).fetchone()
+            start = date.fromisoformat(state["next_start"])
+            today = datetime.now(timezone.utc).date()
+            # Avoid asking the provider for the still-forming current day.
+            end_exclusive = min(_month_after(start), today)
+            if start >= end_exclusive:
+                # This symbol is caught up. Refresh a recent completed month
+                # every day so the archive does not become permanently stale.
+                start = max(START_DATE, today - timedelta(days=35))
+                start = date(start.year, start.month, 1)
+                end_exclusive = min(_month_after(start), today)
+            if start >= end_exclusive:
+                _stop.wait(REQUEST_PAUSE_SECONDS)
+                continue
+            frame = _fetch_month(symbol, start, end_exclusive)
+            if frame.empty:
+                raise RuntimeError(f"No completed M15 bars returned for {symbol} {start} to {end_exclusive}")
+            next_start = end_exclusive
+            inserted = _store_month(symbol, frame, next_start)
+            report = _research_symbol(symbol)
+            with _lock:
+                _runtime.update(
+                    status="RUNNING",
+                    detail=f"Archived {symbol} Dukascopy BID M15 history and refreshed descriptive pattern research.",
+                    last_download_at=datetime.now(timezone.utc).isoformat(),
+                    last_review_at=report["reviewed_at"],
+                )
+            log.info("External history archive symbol=%s rows=%d inserted=%d next=%s total=%d",
+                     symbol, len(frame), inserted, next_start, archive_status()["total_bars"])
+        except Exception as exc:
+            _record_error(symbol, exc)
+            with _lock:
+                _runtime.update(status="RETRYING", detail=f"Historical archive request failed for {symbol}; saved data remains intact.")
+            log.warning("External history archive failed symbol=%s error=%s", symbol, type(exc).__name__)
+            _stop.wait(RETRY_SECONDS)
+            continue
+        _stop.wait(REQUEST_PAUSE_SECONDS)
+
+
+def start_worker() -> dict[str, str]:
+    global _thread
+    _stop.clear()
+    _init_db()
+    if _thread is None or not _thread.is_alive():
+        _thread = threading.Thread(target=_worker_loop, name="phoenix-external-fx-history", daemon=True)
+        _thread.start()
+    return {"status": "RUNNING", "detail": "Independent historical FX archive/research worker started."}
+
+
+def stop_worker() -> dict[str, str]:
+    _stop.set()
+    return {"status": "STOPPING"}
+
+
+def latest_reports() -> dict[str, Any]:
+    _init_db()
+    result = {}
+    with _connect() as db:
+        rows = db.execute(
+            """SELECT symbol,report_json FROM external_fx_research r
+            WHERE feed_id=? AND created_at=(SELECT MAX(created_at) FROM external_fx_research
+            WHERE feed_id=r.feed_id AND symbol=r.symbol)""",
+            (FEED_ID,),
+        ).fetchall()
+    for row in rows:
+        result[row["symbol"]] = json.loads(row["report_json"])
+    return result
