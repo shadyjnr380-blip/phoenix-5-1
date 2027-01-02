@@ -106,6 +106,14 @@ private data class PhoenixState(
     val learningStatus: String = "Awaiting report",
     val learningDetail: String = "Learning report has not loaded",
     val learningProgress: String = "—",
+    val archiveConnection: String = "CHECKING",
+    val archiveDetail: String = "Waiting for the server-side historical learning worker",
+    val archiveBars: String = "—",
+    val archivePairs: String = "—",
+    val archiveReports: String = "—",
+    val archiveModels: String = "—",
+    val archiveLastActivity: String = "Not reported",
+    val archivePairActivity: List<String> = emptyList(),
     val total: String = "—",
     val wins: String = "—",
     val accuracy: String = "—",
@@ -182,14 +190,67 @@ private fun PhoenixApp(
                 val messages = (0 until rawMessages.length()).mapNotNull { i ->
                     rawMessages.optJSONObject(i)?.let { it.optString("title").ifBlank { it.optString("message") } }
                 }
+                val archive = learning.optJSONObject("external_market_archive") ?: JSONObject()
+                val instruments = archive.optJSONArray("instruments") ?: JSONArray()
+                val research = learning.optJSONObject("external_market_research") ?: JSONObject()
+                val pairActivity = (0 until instruments.length()).mapNotNull { i ->
+                    instruments.optJSONObject(i)?.let { row ->
+                        val symbol = row.optString("symbol", "Unknown pair")
+                        val bars = row.optLong("rows_total", 0L)
+                        val error = row.optString("last_error")
+                        val updated = row.optString("last_success_at").ifBlank { "No successful import yet" }
+                        symbol + " · " + bars + " candles · " + updated +
+                            if (error.isNotBlank() && error != "null") " · Retry: " + error else ""
+                    }
+                }
+                var trainedResearchModels = 0
+                val researchNames = research.names()
+                if (researchNames != null) {
+                    for (i in 0 until researchNames.length()) {
+                        val report = research.optJSONObject(researchNames.optString(i)) ?: continue
+                        val modelResearch = report.optJSONObject("model_research") ?: JSONObject()
+                        val modelState = modelResearch.optString("status")
+                        if (modelState.contains("TRAINED", ignoreCase = true) ||
+                            modelState.contains("RESEARCH_MODEL", ignoreCase = true)) trainedResearchModels++
+                    }
+                }
+                val archiveStatus = archive.optString("status", "REMOTE_UNAVAILABLE")
+                val archiveDetail = archive.optString("detail", "The historical archive status is not reachable.")
+                val archiveIsReachable = archiveStatus == "RUNNING" || archiveStatus == "RETRYING"
+                val totalBars = archive.optLong("total_bars", 0L)
+                val reportCount = archive.optInt("research_reports", research.length())
+                val populatedPairs = (0 until instruments.length()).count { i ->
+                    (instruments.optJSONObject(i)?.optLong("rows_total", 0L) ?: 0L) > 0L
+                }
                 state = state.copy(
                     learningStatus = learning.optString("status").ifBlank { "Report received" },
                     learningDetail = learning.optString("detail").ifBlank { "Latest canonical learning report" },
                     learningProgress = learning.opt("progress")?.toString()?.takeIf { it != "null" && it != "0" }?.plus("%") ?: "—",
+                    archiveConnection = when {
+                        !archiveIsReachable -> "OFFLINE / UNREACHABLE"
+                        archiveStatus == "RETRYING" -> "ONLINE · SOURCE RETRYING"
+                        else -> "ONLINE · LEARNING"
+                    },
+                    archiveDetail = if (archiveIsReachable && archiveStatus == "RETRYING")
+                        archiveDetail + " Saved historical data remains available for scheduled research."
+                    else archiveDetail,
+                    archiveBars = "%,d".format(totalBars),
+                    archivePairs = populatedPairs.toString() + " / " + instruments.length() + " populated",
+                    archiveReports = reportCount.toString(),
+                    archiveModels = trainedResearchModels.toString(),
+                    archiveLastActivity = archive.optString("last_review_at").ifBlank {
+                        archive.optString("last_download_at").ifBlank { archive.optString("latest_historical_bar", "Not reported") }
+                    },
+                    archivePairActivity = pairActivity,
                     messages = messages
                 )
             } catch (_: Exception) {
-                state = state.copy(learningStatus = "Unavailable", learningDetail = "Learning report could not be loaded")
+                state = state.copy(
+                    learningStatus = "Unavailable",
+                    learningDetail = "Learning report could not be loaded",
+                    archiveConnection = "OFFLINE / UNREACHABLE",
+                    archiveDetail = "Could not retrieve the server-side historical archive status. No live learning state is being assumed."
+                )
             }
             try {
                 val predictions = apiGet("/api/predictions", auth)
@@ -688,6 +749,54 @@ private fun OneBrainScreen(state: PhoenixState, modifier: Modifier) {
                     Text("Progress", color = Muted, fontSize = 9.sp, modifier = Modifier.weight(1f))
                     Text(state.learningProgress, color = White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 }
+            }
+        }
+        item {
+            PremiumCard {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("HISTORICAL LEARNING WORKER", color = Muted, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = .8.sp)
+                        Spacer(Modifier.height(7.dp))
+                        Text(state.archiveConnection, color = if (state.archiveConnection.startsWith("ONLINE")) Green else Red,
+                            fontSize = 15.sp, fontWeight = FontWeight.Black)
+                    }
+                    StatusPill(if (state.archiveConnection.startsWith("ONLINE")) "SERVER ACTIVE" else "UNREACHABLE",
+                        state.archiveConnection.startsWith("ONLINE"))
+                }
+                Spacer(Modifier.height(7.dp))
+                Text(state.archiveDetail, color = Muted, fontSize = 9.sp, lineHeight = 14.sp)
+                Spacer(Modifier.height(13.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    MetricTile("HISTORICAL CANDLES", state.archiveBars, Modifier.weight(1f))
+                    MetricTile("PAIRS POPULATED", state.archivePairs, Modifier.weight(1f))
+                }
+                Spacer(Modifier.height(7.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    MetricTile("RESEARCH REPORTS", state.archiveReports, Modifier.weight(1f))
+                    MetricTile("RESEARCH MODELS", state.archiveModels, Modifier.weight(1f))
+                }
+                Spacer(Modifier.height(11.dp))
+                Text("LAST ARCHIVE ACTIVITY", color = Muted, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                Text(state.archiveLastActivity, color = White, fontSize = 9.sp)
+            }
+        }
+        item {
+            PremiumCard {
+                Text("WHAT ONEBRAIN IS PROCESSING", color = GoldLight, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(8.dp))
+                if (state.archivePairActivity.isEmpty()) {
+                    Text("No per-pair archive activity has been returned by the server yet.", color = Muted, fontSize = 9.sp)
+                } else {
+                    state.archivePairActivity.forEach { line ->
+                        Text(line, color = Muted, fontSize = 8.sp, lineHeight = 13.sp)
+                        Spacer(Modifier.height(5.dp))
+                    }
+                }
+                Spacer(Modifier.height(5.dp))
+                Text("FEED MODE: " + if (state.feedStatus == "CONNECTED") "LIVE POCKET OPTION FEED + SEPARATE HISTORICAL RESEARCH" else "HISTORICAL ARCHIVE (NO LIVE POCKET OPTION FEED)",
+                    color = GoldLight, fontSize = 8.sp, lineHeight = 13.sp)
+                Text("External historical research is reference-only. It does not create live BUY/SELL signals or count as Pocket Option execution results.",
+                    color = Muted, fontSize = 8.sp, lineHeight = 13.sp)
             }
         }
         item { SectionHeading("PERFORMANCE OVERVIEW", "Calculated from backend prediction records") }
