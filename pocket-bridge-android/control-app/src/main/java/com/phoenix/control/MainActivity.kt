@@ -755,12 +755,12 @@ private fun OneBrainScreen(state: PhoenixState, modifier: Modifier) {
             PremiumCard {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("HISTORICAL LEARNING WORKER", color = Muted, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = .8.sp)
+                        Text("ONEBRAIN STATUS", color = Muted, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = .8.sp)
                         Spacer(Modifier.height(7.dp))
-                        Text(state.archiveConnection, color = if (state.archiveConnection.startsWith("ONLINE")) Green else Red,
+                        Text(if (state.archiveConnection.startsWith("ONLINE")) "ONLINE · LEARNING" else "OFFLINE", color = if (state.archiveConnection.startsWith("ONLINE")) Green else Red,
                             fontSize = 15.sp, fontWeight = FontWeight.Black)
                     }
-                    StatusPill(if (state.archiveConnection.startsWith("ONLINE")) "SERVER ACTIVE" else "UNREACHABLE",
+                    StatusPill(if (state.archiveConnection.startsWith("ONLINE")) "BRAIN ACTIVE" else "BRAIN OFFLINE",
                         state.archiveConnection.startsWith("ONLINE"))
                 }
                 Spacer(Modifier.height(7.dp))
@@ -793,9 +793,12 @@ private fun OneBrainScreen(state: PhoenixState, modifier: Modifier) {
                     }
                 }
                 Spacer(Modifier.height(5.dp))
-                Text("FEED MODE: " + if (state.feedStatus == "CONNECTED") "LIVE POCKET OPTION FEED + SEPARATE HISTORICAL RESEARCH" else "HISTORICAL ARCHIVE (NO LIVE POCKET OPTION FEED)",
-                    color = GoldLight, fontSize = 8.sp, lineHeight = 13.sp)
-                Text("External historical research is reference-only. It does not create live BUY/SELL signals or count as Pocket Option execution results.",
+                Text("HISTORICAL RESEARCH: " + if (state.archiveConnection.startsWith("ONLINE")) "ONLINE · LEARNING FROM STORED REFERENCE DATA" else "OFFLINE · ARCHIVE STATUS UNREACHABLE",
+                    color = if (state.archiveConnection.startsWith("ONLINE")) Green else Red, fontSize = 8.sp, lineHeight = 13.sp)
+                Spacer(Modifier.height(5.dp))
+                Text("LIVE POCKET OPTION LEARNING: NOT CONNECTED · FINAL POCKET BRIDGE INTEGRATION IS STILL PENDING",
+                    color = Red, fontSize = 8.sp, lineHeight = 13.sp)
+                Text("These are separate learning paths. Historical research uses archived reference candles only; it is not live Pocket Option learning, cannot generate current BUY/SELL signals, and is excluded from Pocket Option execution results.",
                     color = Muted, fontSize = 8.sp, lineHeight = 13.sp)
             }
         }
