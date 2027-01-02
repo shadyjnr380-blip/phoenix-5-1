@@ -148,7 +148,7 @@ public final class MainActivity extends Activity {
         .setPositiveButton("OK",null).show();return;
     }
     EditText e=new EditText(this);e.setSingleLine(true);e.setHint("Existing private access key");e.setInputType(129);
-    new AlertDialog.Builder(this).setTitle("Secure NEXUS connection")
+    new AlertDialog.Builder(this).setTitle("PHOENIX INTELLIGENCE 3.0 PRO")
       .setMessage("Enter your existing PHOENIX control access key. It is stored only on this phone.")
       .setView(e).setPositiveButton("CONNECT",(d,w)->{String x=e.getText().toString().trim();if(x.length()<24){promptToken();return;}
         token=x;securePrefs.edit().putString("control_token",x).apply();showPage(0);startPolling();})
@@ -158,7 +158,7 @@ public final class MainActivity extends Activity {
     page=which;content.removeAllViews();nav.removeAllViews();
     LinearLayout top=new LinearLayout(this);top.setGravity(Gravity.CENTER_VERTICAL);
     LinearLayout brand=new LinearLayout(this);brand.setOrientation(1);
-    add(brand,txt("NEXUS",23,WHITE,true));add(brand,txt("PHOENIX  /  INTELLIGENCE",9,GOLD,true));
+    add(brand,txt("PHOENIX",23,WHITE,true));add(brand,txt("INTELLIGENCE  3.0 PRO",9,GOLD,true));
     add(brand,txt("POWERED BY VIN",8,MUTED,true));
     top.addView(brand,new LinearLayout.LayoutParams(0,-2,1));
     TextView bell=chip("◉  ALERTS",GOLD);top.addView(bell);bell.setOnClickListener(v->showInbox());
@@ -394,7 +394,7 @@ public final class MainActivity extends Activity {
   }
   private void showDrawer(){
     final String[] opts={"LIVE ACTIVITY","SYSTEM SETTINGS","SECURITY / ACCESS KEY","REFRESH STATUS","IMPORTANT MESSAGES"};
-    new AlertDialog.Builder(this).setTitle("NEXUS CONTROL CENTRE").setItems(opts,(d,w)->{
+    new AlertDialog.Builder(this).setTitle("PHOENIX INTELLIGENCE 3.0 PRO").setItems(opts,(d,w)->{
       if(w==0)showLiveActivity();else if(w==1)showSettings();else if(w==2)promptToken();else if(w==3)refreshLive();else showInbox();
     }).show();
   }
@@ -445,7 +445,7 @@ public final class MainActivity extends Activity {
   }
   private void notifyStatus(String title,String message){
     try{String channel="nexus_system_alerts";NotificationManager nm=(NotificationManager)getSystemService(NOTIFICATION_SERVICE);
-      if(Build.VERSION.SDK_INT>=26)nm.createNotificationChannel(new NotificationChannel(channel,"NEXUS system alerts",NotificationManager.IMPORTANCE_DEFAULT));
+      if(Build.VERSION.SDK_INT>=26)nm.createNotificationChannel(new NotificationChannel(channel,"PHOENIX INTELLIGENCE 3.0 PRO alerts",NotificationManager.IMPORTANCE_DEFAULT));
       Notification.Builder b=Build.VERSION.SDK_INT>=26?new Notification.Builder(this,channel):new Notification.Builder(this);
       b.setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle(title).setContentText(message).setAutoCancel(true);
       nm.notify((int)System.currentTimeMillis(),b.build());
@@ -457,8 +457,8 @@ public final class MainActivity extends Activity {
       JSONObject f=s.optJSONObject("feed"),sig=s.optJSONObject("signals"),tr=s.optJSONObject("training"),tg=s.optJSONObject("telegram"),model=s.optJSONObject("model");
       String fs=field(f,"status"),ss=field(sig,"status"),ts=field(tr,"status"),tgs=field(tg,"status"),ms=field(model,"status");
       String detail=field(s,"activity");
-      if(!lastFeed.isEmpty()&&!lastFeed.equals(fs)&&!fs.equals("CONNECTED"))notifyStatus("NEXUS market feed alert",fs+" — "+field(f,"detail"));
-      if(!lastTraining.isEmpty()&&!lastTraining.equals(ts))notifyStatus("NEXUS learning update","Training status: "+ts);
+      if(!lastFeed.isEmpty()&&!lastFeed.equals(fs)&&!fs.equals("CONNECTED"))notifyStatus("PHOENIX INTELLIGENCE 3.0 PRO market feed alert",fs+" — "+field(f,"detail"));
+      if(!lastTraining.isEmpty()&&!lastTraining.equals(ts))notifyStatus("PHOENIX INTELLIGENCE 3.0 PRO learning update","Training status: "+ts);
       lastFeed=fs;lastTraining=ts;
       final boolean enabled=n.optBoolean("predictions_enabled",false);
       runOnUiThread(()->{
