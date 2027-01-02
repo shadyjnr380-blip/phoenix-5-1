@@ -25,4 +25,4 @@ jobs:
       - name: Run isolated mobile API tests
         env:
           PYTHONPATH: web
-        run: python -m pytest -q web/tests/test_mobile_controls.py
+        run: python -m pytest -q web/tests
