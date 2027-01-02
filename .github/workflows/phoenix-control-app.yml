@@ -1,0 +1,42 @@
+name: PHOENIX Control App APK
+
+on:
+  push:
+    branches: [phoenix-3-0-pro]
+    paths:
+      - 'pocket-bridge-android/control-app/**'
+      - 'pocket-bridge-android/build.gradle'
+      - 'pocket-bridge-android/settings.gradle'
+      - 'pocket-bridge-android/gradle.properties'
+      - '.github/workflows/phoenix-control-app.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-control-app:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          cmdline-tools-version: latest
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+          accept-android-sdk-licenses: true
+      - name: Build Control App debug APK
+        run: gradle --no-daemon -p pocket-bridge-android :control-app:assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: phoenix-control-app-debug
+          path: pocket-bridge-android/control-app/build/outputs/apk/debug/control-app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
