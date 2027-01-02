@@ -262,6 +262,27 @@ def training_status():
     return status
 
 
+def selected_feed():
+    """The latest accepted pair/account-mode selection observed by the cloud relay."""
+    with _db() as con:
+        try:
+            row=con.execute("SELECT market_mode,symbol,timeframe_s,last_seen_at FROM market_feed_heartbeats ORDER BY last_seen_at DESC LIMIT 1").fetchone()
+        except sqlite3.OperationalError:
+            row=None
+    if row is None:
+        return {"market_mode":"DEMO","symbol":"EURUSD_OTC","timeframe_s":900,"legacy":True}
+    return {"market_mode":row["market_mode"],"symbol":row["symbol"],"timeframe_s":int(row["timeframe_s"]),"legacy":False}
+
+
+def prediction_route_status(market_mode, symbol, timeframe_s):
+    route=(str(market_mode).upper(),str(symbol).upper(),int(timeframe_s))
+    if route != ("DEMO","EURUSD_OTC",900):
+        return {"status":"BLOCKED","detail":"No promoted OneBrain model matches this exact DEMO/LIVE mode, pair and candle timeframe. Feed storage is active; prediction is safely blocked."}
+    model=model_status()
+    return {"status":"READY" if model.get("status")=="READY" else "BLOCKED",
+            "detail":model.get("detail","Matching model is unavailable.")}
+
+
 def _signal_loop():
     from .engine import predict_latest
     last_candle = _state_get("last_signal_candle", "")
@@ -273,7 +294,14 @@ def _signal_loop():
             if time.time() - last_settlement_check >= 30:
                 resolve_expired_predictions()
                 last_settlement_check = time.time()
-            feed = feed_status()
+            selected=selected_feed()
+            route=prediction_route_status(selected["market_mode"],selected["symbol"],selected["timeframe_s"])
+            if route["status"]!="READY":
+                with _lock:
+                    _runtime["signals"]={"status":"WAITING FOR MATCHING MODEL","detail":route["detail"]}
+                _signal_stop.wait(2)
+                continue
+            feed=feed_status(selected["market_mode"],selected["symbol"])
             if feed["status"] != "CONNECTED":
                 with _lock:
                     _runtime["signals"] = {"status": "PAUSED", "detail": feed["detail"]}
@@ -284,7 +312,7 @@ def _signal_loop():
                     _runtime["signals"] = {"status": "WAITING FOR OTC MODEL", "detail": "No promoted OTC-only champion exists. Start Learning and wait for validated training data."}
                 _signal_stop.wait(5)
                 continue
-            m1, m15 = load_verified_candles()
+            m1, m15 = load_verified_candles(selected["market_mode"],selected["symbol"],selected["timeframe_s"])
             if m15.empty or m1.empty:
                 _signal_stop.wait(2)
                 continue
