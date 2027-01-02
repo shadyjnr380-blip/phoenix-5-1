@@ -637,24 +637,8 @@ async def set_telegram_notifications(request: Request, _: None = Depends(require
     if not isinstance(payload, dict) or not isinstance(payload.get("enabled"), bool):
         raise HTTPException(status_code=422, detail="A boolean enabled value is required.")
     enabled = payload["enabled"]
-    # This is the master prediction switch: it controls the canonical brain
-    # worker and, through the same persisted flag, Telegram prediction delivery.
-    signal_start = _adapter("phoenix3.pocket_option_runtime:start_signal_loop")
-    signal_stop = _adapter("phoenix3.pocket_option_runtime:stop_signal_loop")
-    if enabled:
-        if signal_start is None:
-            raise HTTPException(status_code=503, detail="Prediction runtime is unavailable; switch was not enabled.")
-        try:
-            signal_start()
-        except Exception as exc:
-            raise HTTPException(status_code=503, detail=f"Prediction worker could not start: {type(exc).__name__}.")
-    else:
-        if signal_stop is None:
-            raise HTTPException(status_code=503, detail="Prediction runtime is unavailable; switch was not disabled.")
-        try:
-            signal_stop()
-        except Exception as exc:
-            raise HTTPException(status_code=503, detail=f"Prediction worker could not stop: {type(exc).__name__}.")
+    # Telegram delivery is an independent adapter setting. It must never start,
+    # stop, or otherwise mutate the view-only OneBrain prediction worker.
     with _db() as con:
         con.execute("""INSERT INTO telegram_delivery_settings(id,predictions_enabled,updated_at)
             VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET
@@ -687,3 +671,8 @@ def manifest():
 @app.get("/service-worker.js")
 def service_worker():
     return FileResponse(WEB / "service-worker.js", media_type="application/javascript")
+
+
+# Mobile control extensions: independent Telegram, diagnostics and message inbox.
+from feature_api import router as feature_router
+app.include_router(feature_router)
