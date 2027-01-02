@@ -958,6 +958,22 @@ private fun BullBearBackdrop(scene: Int) {
                 drawLine(c, Offset(x, base - h * 1.4f), Offset(x, base + h * 1.4f), 1.1.dp.toPx())
                 drawRect(c, Offset(x - 2.dp.toPx(), base - h * .55f), Size(4.dp.toPx(), h * 1.1f))
             }
+            if (scene == 3) {
+                for (i in 0..6) {
+                    val x = size.width * (.12f + i * .12f)
+                    val y = size.height * (.30f + (i % 2) * .035f)
+                    drawLine(Gold.copy(alpha = .20f), Offset(x, y - size.height*.09f), Offset(x, y + size.height*.09f), 2.dp.toPx())
+                    drawLine(Gold.copy(alpha = .28f), Offset(x - 8.dp.toPx(), y), Offset(x + 8.dp.toPx(), y), 5.dp.toPx())
+                }
+            }
+            if (scene == 4) {
+                val trend = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(size.width*.05f,size.height*.37f)
+                    cubicTo(size.width*.28f,size.height*.42f,size.width*.42f,size.height*.23f,size.width*.58f,size.height*.28f)
+                    cubicTo(size.width*.72f,size.height*.32f,size.width*.84f,size.height*.13f,size.width*.96f,size.height*.18f)
+                }
+                drawPath(trend, Green.copy(alpha=.14f), style=androidx.compose.ui.graphics.drawscope.Stroke(3.dp.toPx()))
+            }
             drawRect(Brush.verticalGradient(listOf(Color.Transparent, Night.copy(alpha = .55f), Night)), Offset.Zero, size)
         }
         if (scene == 0 || scene == 1) {
