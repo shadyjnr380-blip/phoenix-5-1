@@ -218,6 +218,18 @@ def training_status():
     status["last_candidate_report"] = json.loads(
         _state_get("last_candidate_report", "{}") or "{}"
     )
+    try:
+        from .external_history_archive import archive_status, latest_reports
+        status["external_market_archive"] = archive_status()
+        status["external_market_research"] = latest_reports()
+    except Exception as exc:
+        status["external_market_archive"] = {
+            "status": "UNAVAILABLE",
+            "detail": f"External historical archive status unavailable ({type(exc).__name__}).",
+            "live_signal_allowed": False,
+            "execution_validation_allowed": False,
+        }
+        status["external_market_research"] = {}
     return status
 
 
