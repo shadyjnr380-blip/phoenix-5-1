@@ -57,6 +57,24 @@ public final class MainActivity extends Activity {
       // Candlestick motif is decorative artwork, never represented as live prices.
       float[] xs={.12f,.19f,.27f,.35f,.43f,.56f,.64f,.72f,.80f,.88f};
       for(int i=0;i<xs.length;i++){float x=w*xs[i],mid=h*(.24f+(i%4)*.055f),body=h*.07f;p.setColor(i<5?Color.argb(100,30,230,120):Color.argb(100,255,65,75));p.setStrokeWidth(dp(2));c.drawLine(x,mid-body*1.2f,x,mid+body*1.2f,p);c.drawRoundRect(new RectF(x-dp(3),mid-body/2,x+dp(3),mid+body/2),dp(2),dp(2),p);}
+      // Static gold lightning divider; ambient particles move while the bull and bear stay still.
+      Path bolt=new Path();
+      bolt.moveTo(w*.515f,h*.17f); bolt.lineTo(w*.475f,h*.405f);
+      bolt.lineTo(w*.525f,h*.405f); bolt.lineTo(w*.485f,h*.69f);
+      bolt.lineTo(w*.555f,h*.385f); bolt.lineTo(w*.505f,h*.385f); bolt.close();
+      p.setColor(Color.argb(150,246,190,75)); p.setStyle(Paint.Style.FILL); c.drawPath(bolt,p);
+      p.setColor(Color.argb(95,255,231,160)); p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(1.2f)); c.drawPath(bolt,p); p.setStyle(Paint.Style.FILL);
+      long tick=android.os.SystemClock.uptimeMillis(); float phase=(tick%4200L)/4200f;
+      for(int i=0;i<18;i++){
+        float x=w*((i*37%97)/100f), y=h*((((i*23%89)/100f)+phase*.22f)%1f);
+        int tint=(i%3==0)?GREEN:(i%3==1?RED:GOLD);
+        p.setColor(Color.argb(55+(i%4)*18,Color.red(tint),Color.green(tint),Color.blue(tint)));
+        c.drawCircle(x,y,dp(1+(i%3)*.45f),p);
+      }
+      float pulse=(float)(.5+.5*Math.sin(tick/520.0));
+      p.setShader(new RadialGradient(w*.5f,h*.43f,dp(24)+(dp(22)*pulse),new int[]{Color.argb(30,246,190,75),Color.TRANSPARENT},null,Shader.TileMode.CLAMP));
+      c.drawCircle(w*.5f,h*.43f,dp(48),p); p.setShader(null);
+      scheduleSelf(this::invalidateSelf,tick+42);
       p.setShader(new LinearGradient(0,h*.65f,0,h,new int[]{Color.TRANSPARENT,Color.argb(190,4,8,18)},null,Shader.TileMode.CLAMP));c.drawRect(b,p);p.setShader(null);
     }
     @Override public void setAlpha(int a){}
