@@ -352,7 +352,7 @@ public class MainActivity extends Activity {
         JSONObject h = store.health();
         status.setText("WebSocket: " + (h.optBoolean("websocketSeen") ? "SEEN" : "waiting")
             + " · Auth: " + (h.optBoolean("authenticated") ? "confirmed" : "not confirmed")
-            + " · OTC stream events: " + h.optInt("streamEventCount"));
+            + " · market stream events: " + h.optInt("streamEventCount"));
     }
 
     @Override public void onBackPressed() {
