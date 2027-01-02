@@ -3,7 +3,7 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <application
         android:allowBackup="false"
-        android:label="NEXUS"
+        android:label="PHOENIX INTELLIGENCE 3.0 PRO"
         android:icon="@drawable/nexus_icon"
         android:roundIcon="@drawable/nexus_icon"
         android:usesCleartextTraffic="false"
