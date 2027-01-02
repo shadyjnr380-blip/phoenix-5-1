@@ -205,6 +205,5 @@ def test_training_readiness_is_not_gated_by_live_feed(tmp_path, monkeypatch):
     m1_index = pd.date_range("2026-01-01", periods=40, freq="min", tz="UTC")
     m1 = pd.DataFrame({"open": 1.05, "high": 1.06, "low": 1.04, "close": 1.055}, index=m1_index)
     assert runtime.feed_status()["status"] == "NOT CONNECTED"
-    assert len(m15) >= runtime.MIN_M15_BARS
-    assert len(m1) >= runtime.MIN_M15_BARS * 15
     assert runtime._has_locked_month_history(m15) is True
+    assert runtime._candidate_data_ready(m1, m15) is True
