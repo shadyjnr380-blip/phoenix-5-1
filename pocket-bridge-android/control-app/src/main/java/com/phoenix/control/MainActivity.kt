@@ -238,8 +238,8 @@ private fun PhoenixApp(
                 state = state.copy(notifications = parsed)
             }
             runCatching {
-                val chart = apiGet("/api/market/candles?timeframe=" + selectedTimeframe + "&limit=80", auth)
-                val rows = chart.optJSONArray("candles") ?: JSONArray()
+                val chart = apiGet("/api/market/candles?timeframe_s=" + selectedTimeframe + "&limit=80", auth)
+                val rows = chart.optJSONArray("items") ?: JSONArray()
                 val parsed = (0 until rows.length()).mapNotNull { i ->
                     rows.optJSONObject(i)?.let { c ->
                         CandleRow(c.optDouble("open", Double.NaN), c.optDouble("high", Double.NaN),
@@ -591,7 +591,7 @@ private fun MarketStrength(name: String, sub: String, animal: String, accent: Co
     ) {
         Box(Modifier.background(Brush.linearGradient(listOf(accent.copy(alpha = .12f), Navy, Night)))) {
             Column(Modifier.padding(13.dp)) {
-                Text(animal, fontSize = 28.sp)
+                AnimalMark(accent, Modifier.size(50.dp))
                 Text(name, color = accent, fontSize = 15.sp, fontWeight = FontWeight.Black, letterSpacing = 1.2.sp)
                 Text(sub, color = Muted, fontSize = 8.sp, letterSpacing = 1.sp)
                 Spacer(Modifier.weight(1f))
@@ -640,7 +640,7 @@ private fun ChartPanel(state: PhoenixState, timeframe: Int, onTimeframe: (Int) -
             CandleChart(state.candles, Modifier.fillMaxWidth().height(145.dp))
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-            listOf(60 to "1m", 900 to "15m").forEach { (period, label) ->
+            listOf(60 to "1m", 300 to "5m", 900 to "15m", 3600 to "1h", 14400 to "4h", 86400 to "1D").forEach { (period, label) ->
                 LuxuryButton(label, { onTimeframe(period) }, Modifier.weight(1f).height(40.dp),
                     if (timeframe == period) "✓" else null, if (timeframe == period) Gold else Edge, compact = true)
             }
@@ -1025,5 +1025,29 @@ private fun CrownMark(modifier: Modifier = Modifier) {
         drawPath(path, Brush.linearGradient(listOf(GoldLight, Gold, Color(0xFF9C6B25))))
         drawLine(Color(0xFFFFE9B9), Offset(w * .2f, h * .84f), Offset(w * .8f, h * .84f), strokeWidth = h * .07f)
         drawCircle(Color(0xFFFFF0C7), radius = w * .045f, center = Offset(w * .50f, h * .12f))
+    }
+}
+
+
+@Composable
+private fun AnimalMark(accent: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val body = androidx.compose.ui.graphics.Path().apply {
+            moveTo(w*.12f,h*.67f); lineTo(w*.22f,h*.43f); lineTo(w*.39f,h*.38f)
+            lineTo(w*.50f,h*.28f); lineTo(w*.62f,h*.38f); lineTo(w*.79f,h*.44f)
+            lineTo(w*.88f,h*.67f); lineTo(w*.76f,h*.75f); lineTo(w*.65f,h*.67f)
+            lineTo(w*.61f,h*.88f); lineTo(w*.53f,h*.88f); lineTo(w*.50f,h*.67f)
+            lineTo(w*.35f,h*.67f); lineTo(w*.31f,h*.88f); lineTo(w*.23f,h*.88f)
+            lineTo(w*.25f,h*.67f); close()
+        }
+        drawPath(body, Brush.linearGradient(listOf(accent.copy(alpha=.95f),accent.copy(alpha=.28f))))
+        val horns = androidx.compose.ui.graphics.Path().apply {
+            moveTo(w*.40f,h*.40f); cubicTo(w*.31f,h*.12f,w*.18f,h*.12f,w*.12f,h*.25f)
+            moveTo(w*.60f,h*.40f); cubicTo(w*.69f,h*.12f,w*.82f,h*.12f,w*.88f,h*.25f)
+        }
+        drawPath(horns, accent, style=androidx.compose.ui.graphics.drawscope.Stroke(width=3.dp.toPx()))
+        drawCircle(Color.White.copy(alpha=.75f),radius=1.6.dp.toPx(),center=Offset(w*.73f,h*.48f))
     }
 }
