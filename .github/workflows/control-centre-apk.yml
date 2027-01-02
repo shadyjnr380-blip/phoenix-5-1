@@ -1,7 +1,7 @@
-name: Build PHOENIX Intelligence Control Centre APK
+name: Build PHOENIX Intelligence 3.0 PRO APK
 on:
   push:
-    branches: [control-centre-live-dashboard]
+    branches: [control-centre-live-dashboard, nexus-premium-rebuild]
     paths:
       - 'pocket-bridge-android/**'
       - '.github/workflows/control-centre-apk.yml'
@@ -18,12 +18,14 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Build control app
+      - name: Build PHOENIX Android app
         working-directory: pocket-bridge-android
         run: gradle :control-app:assembleDebug --no-daemon
+      - name: Verify APK output
+        run: test -s pocket-bridge-android/control-app/build/outputs/apk/debug/control-app-debug.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: phoenix-intelligence-control-centre-debug-apk
+          name: phoenix-intelligence-3-pro-apk
           path: pocket-bridge-android/control-app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14
