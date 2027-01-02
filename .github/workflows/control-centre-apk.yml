@@ -1,7 +1,7 @@
 name: Build PHOENIX Intelligence 3.0 PRO Android APK - Native Rebuild
 on:
   push:
-    branches: [control-centre-live-dashboard, nexus-premium-rebuild, phoenix-premium-native-rebuild-2027]
+    branches: [control-centre-live-dashboard, nexus-premium-rebuild, phoenix-premium-native-rebuild-2027, phoenix-dual-client-classy-2027]
     paths:
       - 'pocket-bridge-android/**'
       - '.github/workflows/control-centre-apk.yml'
@@ -24,6 +24,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      - name: Validate backend Python syntax
+        run: python -m py_compile web/control_api.py phoenix3/telegram_bot.py
       - name: Compile native PHOENIX Android app
         working-directory: pocket-bridge-android
         run: gradle :control-app:assembleDebug --no-daemon
@@ -35,7 +37,7 @@ jobs:
           sha256sum pocket-bridge-android/control-app/build/outputs/apk/debug/control-app-debug.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: phoenix-intelligence-3-pro-native-rebuild
+          name: phoenix-intelligence-3-pro-dual-client
           path: pocket-bridge-android/control-app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14
