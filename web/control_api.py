@@ -496,6 +496,12 @@ async def ingest_market_feed(request: Request, x_feed_key: str | None = Header(d
                     (symbol, mode, period, timestamp_s, op, hi, lo, cl, _utc(),
                      "Pocket Option " + mode, host))
                 accepted_history += int(cur.rowcount > 0)
+                if mode == "DEMO" and host == "demo-api-eu.po.market" and symbol == "EURUSD_OTC" and all(0.5 <= value <= 2.0 for value in (op, hi, lo, cl)):
+                    con.execute("""INSERT OR IGNORE INTO otc_history_candles
+                        (symbol,timeframe_s,timestamp_s,open,high,low,close,received_at,source,websocket_host)
+                        VALUES(?,?,?,?,?,?,?,?,?,?)""",
+                        ("EURUSD_otc", period, timestamp_s, op, hi, lo, cl, _utc(),
+                         "Pocket Option EUR/USD OTC", host))
         for tick in ticks:
             if not isinstance(tick, dict):
                 continue
@@ -515,6 +521,18 @@ async def ingest_market_feed(request: Request, x_feed_key: str | None = Header(d
                 VALUES(?,?,?,?,?,?,?)""",
                 (symbol, mode, timestamp_ms, price, _utc(), "Pocket Option " + mode, host))
             accepted += int(cur.rowcount > 0)
+            if mode == "DEMO" and host == "demo-api-eu.po.market" and symbol == "EURUSD_OTC" and 0.5 <= price <= 2.0:
+                con.execute("""INSERT OR IGNORE INTO otc_ticks
+                    (symbol,timestamp_ms,price,received_at,source,websocket_host)
+                    VALUES(?,?,?,?,?,?)""",
+                    ("EURUSD_otc", timestamp_ms, price, _utc(),
+                     "Pocket Option EUR/USD OTC", host))
+        if mode == "DEMO" and host == "demo-api-eu.po.market":
+            con.execute("""INSERT INTO otc_feed_heartbeat
+                (id,authenticated,websocket_connected,websocket_host,last_seen_at)
+                VALUES(1,1,1,?,?) ON CONFLICT(id) DO UPDATE SET
+                authenticated=1,websocket_connected=1,websocket_host=excluded.websocket_host,
+                last_seen_at=excluded.last_seen_at""", (host, _utc()))
         con.execute("""INSERT INTO market_feed_heartbeat
             (market_mode,authenticated,websocket_connected,websocket_host,last_seen_at)
             VALUES(?,1,1,?,?) ON CONFLICT(market_mode) DO UPDATE SET
