@@ -49,7 +49,7 @@
   }
   const originalSend = NativeWebSocket.prototype.send;
   NativeWebSocket.prototype.send = function(data) {
-    if (observedSockets.has(this) && outboundDiagnostics < 30 && typeof data === 'string') {
+    if (observedSockets.has(this) && typeof data === 'string') {
       outboundDiagnostics++;
       try {
         const start = data.indexOf('["');
@@ -57,8 +57,10 @@
         const eventName = start >= 0 ? data.slice(start + 2, end > start ? end : data.indexOf(']', start)).replace(/["']/g, '') : 'unclassified';
         const assets = Array.from(new Set((data.match(/[A-Z]{6}(?:_otc)?/gi) || []).map(v => v.toUpperCase()))).slice(0, 12);
         const context = selectedContext(data);
-        notify('onSocketSend', JSON.stringify({event: eventName, assets: assets,
-          accountMode: context.accountMode, timeframeSeconds: context.timeframeSeconds}));
+        if (outboundDiagnostics <= 30 || assets.length || context.accountMode || context.timeframeSeconds) {
+          notify('onSocketSend', JSON.stringify({event: eventName, assets: assets,
+            accountMode: context.accountMode, timeframeSeconds: context.timeframeSeconds}));
+        }
       } catch (_) {}
     }
     return originalSend.apply(this, arguments);
@@ -77,6 +79,11 @@
         socket.addEventListener('message', event => {
           messageQueue = messageQueue.then(async () => {
             if (typeof event.data === 'string') {
+              const context = selectedContext(event.data);
+              if (context.accountMode || context.timeframeSeconds) {
+                notify('onSocketSend', JSON.stringify({event:'inbound_context', assets:[],
+                  accountMode:context.accountMode, timeframeSeconds:context.timeframeSeconds}));
+              }
               notify('onTextFrame', host + '|' + event.data);
               return;
             }
