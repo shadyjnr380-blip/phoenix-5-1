@@ -5,6 +5,16 @@ import android.os.*;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.Drawable;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RectF;
+import android.graphics.LinearGradient;
+import android.graphics.RadialGradient;
+import android.graphics.Shader;
+import android.graphics.BlurMaskFilter;
+import android.graphics.PixelFormat;
 import android.content.*;
 import android.view.*;
 import android.widget.*;
@@ -21,7 +31,7 @@ public final class MainActivity extends Activity {
   private final Handler handler=new Handler(Looper.getMainLooper());
   private String token="";
   private LinearLayout root,content,nav;
-  private TextView feedV,brainV,signalsV,tgV,activityV,updatedV,modelV,trainingV,botV,noticeV;
+  private TextView feedV,heroV,brainV,signalsV,tgV,activityV,updatedV,modelV,trainingV,botV,noticeV;
   private boolean busy=false;
   private int page=0;
   private String lastFeed="",lastTraining="";
@@ -30,16 +40,40 @@ public final class MainActivity extends Activity {
     GREEN=Color.rgb(39,230,113), RED=Color.rgb(255,75,87), BLUE=Color.rgb(73,166,255),
     GOLD=Color.rgb(246,190,75), MUTED=Color.rgb(145,163,188), WHITE=Color.rgb(240,245,252);
 
+  private final class MarketDrawable extends Drawable {
+    private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
+    @Override public void draw(Canvas c){
+      RectF b=new RectF(getBounds()); float w=b.width(),h=b.height();
+      p.setShader(new LinearGradient(0,0,w,h,new int[]{Color.rgb(3,8,18),Color.rgb(7,15,28),Color.rgb(3,7,16)},null,Shader.TileMode.CLAMP)); c.drawRect(b,p);p.setShader(null);
+      p.setMaskFilter(new BlurMaskFilter(dp(34),BlurMaskFilter.Blur.NORMAL));
+      p.setColor(Color.argb(105,0,220,105));c.drawOval(new RectF(-w*.20f,h*.12f,w*.48f,h*.77f),p);
+      p.setColor(Color.argb(100,235,35,48));c.drawOval(new RectF(w*.54f,h*.12f,w*1.18f,h*.78f),p);
+      p.setColor(Color.argb(75,246,190,75));c.drawCircle(w*.5f,h*.46f,dp(35),p);p.setMaskFilter(null);
+      // Abstract, deliberately soft bull/bear silhouettes behind the interface.
+      Path bull=new Path();bull.moveTo(w*.05f,h*.36f);bull.cubicTo(w*.02f,h*.17f,w*.16f,h*.08f,w*.28f,h*.21f);bull.cubicTo(w*.39f,h*.18f,w*.43f,h*.34f,w*.34f,h*.47f);bull.cubicTo(w*.29f,h*.62f,w*.13f,h*.62f,w*.05f,h*.36f);bull.close();
+      p.setColor(Color.argb(35,36,245,126));c.drawPath(bull,p);
+      Path bear=new Path();bear.moveTo(w*.66f,h*.28f);bear.cubicTo(w*.71f,h*.10f,w*.88f,h*.10f,w*.94f,h*.27f);bear.cubicTo(w*1.01f,h*.43f,w*.90f,h*.62f,w*.76f,h*.59f);bear.cubicTo(w*.65f,h*.56f,w*.60f,h*.42f,w*.66f,h*.28f);bear.close();
+      p.setColor(Color.argb(38,255,65,75));c.drawPath(bear,p);
+      // Candlestick motif is decorative artwork, never represented as live prices.
+      float[] xs={.12f,.19f,.27f,.35f,.43f,.56f,.64f,.72f,.80f,.88f};
+      for(int i=0;i<xs.length;i++){float x=w*xs[i],mid=h*(.24f+(i%4)*.055f),body=h*.07f;p.setColor(i<5?Color.argb(100,30,230,120):Color.argb(100,255,65,75));p.setStrokeWidth(dp(2));c.drawLine(x,mid-body*1.2f,x,mid+body*1.2f,p);c.drawRoundRect(new RectF(x-dp(3),mid-body/2,x+dp(3),mid+body/2),dp(2),dp(2),p);}
+      p.setShader(new LinearGradient(0,h*.65f,0,h,new int[]{Color.TRANSPARENT,Color.argb(190,4,8,18)},null,Shader.TileMode.CLAMP));c.drawRect(b,p);p.setShader(null);
+    }
+    @Override public void setAlpha(int a){}
+    @Override public void setColorFilter(android.graphics.ColorFilter f){}
+    @Override public int getOpacity(){return PixelFormat.TRANSLUCENT;}
+  }
+
   @Override public void onCreate(Bundle b){
     super.onCreate(b);
     token=getSharedPreferences(PREFS,0).getString("control_token","");
     getWindow().setStatusBarColor(BG); getWindow().setNavigationBarColor(BG);
     getWindow().getDecorView().setSystemUiVisibility(0);
-    root=new LinearLayout(this);root.setOrientation(1);root.setBackgroundColor(BG);
+    root=new LinearLayout(this);root.setOrientation(1);root.setBackground(new MarketDrawable());
     ScrollView sc=new ScrollView(this);sc.setFillViewport(true);
     content=new LinearLayout(this);content.setOrientation(1);content.setPadding(18,10,18,22);
     sc.addView(content);root.addView(sc,new LinearLayout.LayoutParams(-1,0,1));
-    nav=new LinearLayout(this);nav.setPadding(9,8,9,9);nav.setBackgroundColor(Color.rgb(7,12,23));root.addView(nav);
+    nav=new LinearLayout(this);nav.setPadding(9,8,9,9);nav.setBackground(bg(Color.argb(224,7,12,23),Color.rgb(42,61,84),22));root.addView(nav);
     setContentView(root);
     if(Build.VERSION.SDK_INT>=33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS")!=android.content.pm.PackageManager.PERMISSION_GRANTED)
       requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},41);
@@ -47,7 +81,7 @@ public final class MainActivity extends Activity {
   }
 
   private GradientDrawable bg(int color,int stroke,int radius){
-    GradientDrawable d=new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{color,Color.rgb(7,13,25)});
+    GradientDrawable d=new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{color,Color.argb(228,7,13,25)});
     d.setCornerRadius(dp(radius));d.setStroke(dp(1),stroke);return d;
   }
   private int dp(float x){return (int)(x*getResources().getDisplayMetrics().density+0.5f);}
@@ -61,7 +95,7 @@ public final class MainActivity extends Activity {
   }
   private LinearLayout panel(){
     LinearLayout p=new LinearLayout(this);p.setOrientation(1);p.setPadding(dp(16),dp(15),dp(16),dp(15));
-    p.setBackground(bg(PANEL,Color.rgb(34,57,83),18));
+    p.setBackground(bg(Color.argb(218,12,20,36),Color.argb(150,72,103,139),18));
     LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.setMargins(0,dp(7),0,dp(7));p.setLayoutParams(lp);return p;
   }
   private void add(LinearLayout p,View v){p.addView(v,new LinearLayout.LayoutParams(-1,-2));}
@@ -78,12 +112,12 @@ public final class MainActivity extends Activity {
     page=which;content.removeAllViews();nav.removeAllViews();
     LinearLayout top=new LinearLayout(this);top.setGravity(Gravity.CENTER_VERTICAL);
     LinearLayout brand=new LinearLayout(this);brand.setOrientation(1);
-    add(brand,txt("NEXUS",20,WHITE,true));add(brand,txt("PHOENIX INTELLIGENCE",9,GOLD,true));
+    add(brand,txt("NEXUS",23,WHITE,true));add(brand,txt("PHOENIX  /  INTELLIGENCE",9,GOLD,true));
     top.addView(brand,new LinearLayout.LayoutParams(0,-2,1));
-    TextView bell=chip("♢  ALERTS",GOLD);top.addView(bell);bell.setOnClickListener(v->showInbox());
-    TextView menu=chip("☰",WHITE);LinearLayout.LayoutParams mp=new LinearLayout.LayoutParams(-2,-2);mp.setMargins(dp(7),0,0,0);top.addView(menu,mp);menu.setOnClickListener(v->showDrawer());
+    TextView bell=chip("◉  ALERTS",GOLD);top.addView(bell);bell.setOnClickListener(v->showInbox());
+    TextView menu=chip("⋮",WHITE);LinearLayout.LayoutParams mp=new LinearLayout.LayoutParams(-2,-2);mp.setMargins(dp(7),0,0,0);top.addView(menu,mp);menu.setOnClickListener(v->showDrawer());
     content.addView(top);gap(content,16);
-    TextView eyebrow=txt(which==0?"MARKET OVERVIEW  /  FOREX WEEK":which==1?"ONEBRAIN  /  LEARNING INTELLIGENCE":which==2?"PREDICTIONS  /  VERIFIED OUTCOMES":"BOT  /  SMART DELIVERY",10,BLUE,true);add(content,eyebrow);gap(content,7);
+    TextView eyebrow=txt(which==0?"MARKET INTELLIGENCE     •     LIVE MONITOR":which==1?"ONEBRAIN     •     LEARNING INTELLIGENCE":which==2?"PREDICTION JOURNAL     •     VERIFIED OUTCOMES":"TELEGRAM     •     SMART DELIVERY",10,BLUE,true);add(content,eyebrow);gap(content,7);
     if(which==0)dashboard();else if(which==1)brainPage();else if(which==2)predictionsPage();else botPage();
     String[] names={"⌂\nHome","◈\nOneBrain","▤\nPredictions","◎\nBot"};
     for(int i=0;i<4;i++){final int k=i;TextView t=txt(names[i],11,i==which?GOLD:MUTED,true);t.setGravity(Gravity.CENTER);
@@ -91,13 +125,13 @@ public final class MainActivity extends Activity {
       LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(dp(3),0,dp(3),0);nav.addView(t,lp);t.setOnClickListener(v->showPage(k));}
   }
   private void hero(){
-    LinearLayout h=panel();h.setPadding(dp(17),dp(17),dp(17),dp(17));
+    LinearLayout h=panel();h.setPadding(dp(17),dp(17),dp(17),dp(17));h.setBackground(new MarketDrawable());
     LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);
     TextView title=txt("MARKET LIVE STATUS",13,WHITE,true);row.addView(title,new LinearLayout.LayoutParams(0,-2,1));row.addView(chip("●  FOREX WEEK",GREEN));add(h,row);
     gap(h,10);add(h,txt("EUR / USD  OTC",23,WHITE,true));gap(h,3);
     add(h,txt("DEMO MARKET FEED  ·  LIVE ENGINE MONITOR",10,MUTED,true));gap(h,12);
     LinearLayout line=new LinearLayout(this);line.setGravity(Gravity.CENTER_VERTICAL);
-    feedV=txt("CHECKING FEED…",12,BLUE,true);line.addView(feedV,new LinearLayout.LayoutParams(0,-2,1));
+    heroV=txt("CHECKING FEED…",12,BLUE,true);line.addView(heroV,new LinearLayout.LayoutParams(0,-2,1));
     line.addView(chip("M15  •  M1",GOLD));add(h,line);content.addView(h);
   }
   private LinearLayout metric(String title,String value,int color){
@@ -157,9 +191,33 @@ public final class MainActivity extends Activity {
     TextView refresh=chip("REFRESH BOT STATUS",BLUE);add(content,refresh);refresh.setOnClickListener(v->refreshLive());
   }
   private void showInbox(){
-    new AlertDialog.Builder(this).setTitle("IMPORTANT MESSAGES")
-      .setMessage("The backend currently exposes no technique-discovery or important-message inbox endpoint. NEXUS will not invent technique discoveries. This panel will show verified findings once the brain publishes them.")
-      .setPositiveButton("OK",null).show();
+    if(token.isEmpty()){
+      new AlertDialog.Builder(this).setTitle("IMPORTANT MESSAGES").setMessage("Connect your private PHOENIX access key to load verified learning reports.").setPositiveButton("OK",null).show();return;
+    }
+    io.execute(()->{
+      String message;
+      try{
+        JSONObject report=request("/api/learning/report","GET",null);
+        if(!report.optBoolean("available",false)) message=report.optString("detail","No completed learning report is available yet.");
+        else{
+          JSONObject forced=report.optJSONObject("forced_direction_test");
+          JSONObject sides=report.optJSONObject("qualified_side_validation");
+          StringBuilder out=new StringBuilder();
+          out.append("LATEST VALIDATION  •  ").append(report.optString("status","REVIEW")).append("\n\n");
+          out.append(report.optString("detail","")).append("\n\n");
+          if(forced!=null){
+            out.append("UNSEEN-DATA TEST\n");
+            out.append("Wins: ").append(forced.optInt("wins")).append("   Losses: ").append(forced.optInt("losses")).append("\n");
+            out.append("Accuracy: ").append(forced.has("accuracy_pct_excluding_ties")?forced.opt("accuracy_pct_excluding_ties"):"—").append("%\n");
+          }
+          if(sides!=null) out.append("\nSIDE VALIDATION\n").append(sides.toString());
+          out.append("\n\nCandidate review only — not a promise of future performance.");
+          message=out.toString();
+        }
+      }catch(Exception e){message="Verified learning report unavailable: "+e.getMessage();}
+      final String result=message;
+      runOnUiThread(()->new AlertDialog.Builder(this).setTitle("IMPORTANT MESSAGES  /  VERIFIED LEARNING").setMessage(result).setPositiveButton("CLOSE",null).show());
+    });
   }
   private void showDrawer(){
     final String[] opts={"LIVE ACTIVITY","SYSTEM SETTINGS","SECURITY / ACCESS KEY","REFRESH STATUS","IMPORTANT MESSAGES"};
@@ -205,7 +263,7 @@ public final class MainActivity extends Activity {
       lastFeed=fs;lastTraining=ts;
       final boolean enabled=n.optBoolean("predictions_enabled",false);
       runOnUiThread(()->{
-        if(feedV!=null)feedV.setText(fs);if(brainV!=null)brainV.setText(ts);if(signalsV!=null)signalsV.setText(ss);if(tgV!=null)tgV.setText(tgs);
+        if(feedV!=null)feedV.setText(fs);if(heroV!=null)heroV.setText(fs+"  •  DEMO FEED");if(brainV!=null)brainV.setText(ts);if(signalsV!=null)signalsV.setText(ss);if(tgV!=null)tgV.setText(tgs);
         if(modelV!=null)modelV.setText("Champion model: "+ms+"\n"+field(model,"detail"));
         if(trainingV!=null)trainingV.setText("Training: "+ts+"\n"+field(tr,"detail"));
         if(botV!=null)botV.setText("Telegram: "+tgs+"\nPrediction delivery preference: "+(enabled?"ON":"OFF")+"\n"+field(tg,"detail"));
