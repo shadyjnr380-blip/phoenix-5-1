@@ -45,6 +45,8 @@ def learning_report(_: None = Depends(require_read_access)):
         "last_archive_review": training.get("last_archive_review"),
         "archive_review": training.get("archive_review"),
         "last_candidate_report": training.get("last_candidate_report"),
+        "external_market_archive": training.get("external_market_archive"),
+        "external_market_research": training.get("external_market_research"),
         "model": model,
         "performance": {
             "total": total, "correct": correct, "settled": settled,
