@@ -620,8 +620,16 @@ public class MainActivity extends Activity {
                 if (timestamp > 1e15) timestamp /= 1000.0;
                 String tickSymbol = tick.optString("symbol", "").trim().toUpperCase(java.util.Locale.US);
                 if (selectedSymbolLocked && selectedSymbol.length() > 0 && !selectedSymbol.equals(tickSymbol)) return;
+                if (!isValidSymbol(tickSymbol) || !websocketConnected || !isMarketHost(host)) return;
                 if (timestamp > 0 && !Double.isNaN(price) && !Double.isInfinite(price) && price > 0) {
                     if (!selectedSymbolLocked) selectedSymbol = tickSymbol;
+                    // A valid price tick on the active, approved Pocket Option socket is
+                    // stronger evidence of an authenticated market stream than relying
+                    // exclusively on the optional/exact "successauth" event name.
+                    if (!authenticated) {
+                        authenticated = true;
+                        add("auth_confirmed", one("evidence", "validated_market_price_tick"));
+                    }
                     latest = new JSONObject();
                     latest.put("symbol", tickSymbol);
                     latest.put("timestamp", timestamp);
@@ -698,6 +706,12 @@ public class MainActivity extends Activity {
                     addMeta("binary_header_seen", packet.event);
                     return;
                 }
+                // Search parsed Socket.IO event payloads for a structurally valid
+                // market tick, even if Pocket Option changes the event label.
+                // recordTick independently verifies the active socket, symbol,
+                // timestamp and positive finite price before confirming auth.
+                JSONObject observedTick = extractTick(packet.data, 0);
+                if (observedTick != null) recordTick(observedTick);
                 if ("successauth".equals(packet.event)) {
                     authenticated = true;
                     add("auth_confirmed", new JSONObject());
@@ -705,9 +719,7 @@ public class MainActivity extends Activity {
                     streamEventCount++;
                     lastStreamShape = shapeOf(packet.data, 0);
                     add("updateStream", one("event", packet.event));
-                    JSONObject tick = extractTick(packet.data, 0);
-                    if (tick != null) recordTick(tick);
-                    else rejectedStreamCount++;
+                    if (observedTick == null) rejectedStreamCount++;
                 } else if ("updateHistoryNewFast".equals(packet.event)) {
                     addHistory(packet.data.optJSONObject(1));
                 } else if ("updateAssets".equals(packet.event)) {
