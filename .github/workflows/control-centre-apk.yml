@@ -1,11 +1,14 @@
-name: Build PHOENIX Intelligence 3.0 PRO Android APK - Final Verification
+name: Build PHOENIX Intelligence 3.0 PRO Android APK - Native Rebuild
 on:
   push:
-    branches: [control-centre-live-dashboard, nexus-premium-rebuild]
+    branches: [control-centre-live-dashboard, nexus-premium-rebuild, phoenix-premium-native-rebuild-2027]
     paths:
       - 'pocket-bridge-android/**'
       - '.github/workflows/control-centre-apk.yml'
   workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
 concurrency:
   group: phoenix-android-${{ github.ref }}
   cancel-in-progress: true
@@ -21,14 +24,18 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Build PHOENIX Android app
+      - name: Compile native PHOENIX Android app
         working-directory: pocket-bridge-android
         run: gradle :control-app:assembleDebug --no-daemon
       - name: Verify APK output
         run: test -s pocket-bridge-android/control-app/build/outputs/apk/debug/control-app-debug.apk
+      - name: Report APK metadata
+        run: |
+          ls -lh pocket-bridge-android/control-app/build/outputs/apk/debug/control-app-debug.apk
+          sha256sum pocket-bridge-android/control-app/build/outputs/apk/debug/control-app-debug.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: phoenix-intelligence-3-pro-apk
+          name: phoenix-intelligence-3-pro-native-rebuild
           path: pocket-bridge-android/control-app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14
