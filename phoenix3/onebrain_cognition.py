@@ -15,6 +15,101 @@ import numpy as np
 import pandas as pd
 
 
+
+def _independent_critique(
+    symbol: str,
+    findings: list[dict[str, Any]],
+    model_research: dict[str, Any],
+    pattern_studies: dict[str, Any],
+) -> dict[str, Any]:
+    """Generate research hypotheses, then challenge them with separate checks.
+
+    This is a deterministic adversarial review, not a second trained AI model.
+    It deliberately requires replication before treating an observation as robust.
+    """
+    hypotheses: list[dict[str, Any]] = []
+    challenges: list[dict[str, Any]] = []
+
+    if findings:
+        hypotheses.append({
+            "id": f"{symbol}:recent-volatility-regime-change",
+            "claim": "Recent market volatility may represent a change in the instrument's current regime.",
+            "evidence": [item["finding"] for item in findings],
+        })
+        challenges.append({
+            "hypothesis_id": hypotheses[-1]["id"],
+            "counter_evidence": [
+                "A short recent window can be dominated by one unusual event.",
+                "A volatility change does not establish a directional or tradable edge.",
+                "The same condition must recur in separate time periods to establish stability.",
+            ],
+            "verdict": "NEEDS_REPLICATION",
+            "next_test": "Measure the same condition on multiple non-overlapping future windows and compare its frequency with the historical baseline.",
+        })
+
+    test = model_research.get("locked_chronological_test") or {}
+    balanced = test.get("balanced_accuracy_pct")
+    rows = int(test.get("rows") or 0)
+    model_id = f"{symbol}:historical-model-edge"
+    if balanced is not None and rows >= 50:
+        hypotheses.append({
+            "id": model_id,
+            "claim": "The selected historical model may contain information about the next M15 bar.",
+            "evidence": {
+                "locked_test_balanced_accuracy_pct": balanced,
+                "locked_test_rows": rows,
+                "locked_test_macro_f1_pct": test.get("macro_f1_pct"),
+                "locked_test_log_loss": test.get("log_loss"),
+                "locked_test_brier_score": test.get("brier_score"),
+            },
+        })
+        challenges.append({
+            "hypothesis_id": model_id,
+            "counter_evidence": [
+                "One chronological holdout can be affected by the specific market regime in that period.",
+                "A point estimate does not show uncertainty or statistical significance.",
+                "Balanced accuracy alone does not prove calibration, profitability, or resilience to spreads and execution costs.",
+                "The historical feed is Dukascopy BID FX, not Pocket Option OTC.",
+            ],
+            "verdict": "NEEDS_REPLICATION" if float(balanced) > (100.0 / 3.0) else "NOT_SUPPORTED_BY_CURRENT_TEST",
+            "next_test": "Run repeated walk-forward evaluations on later untouched periods, report uncertainty intervals and calibration, then evaluate costs separately on the exact target feed.",
+        })
+
+    if not hypotheses:
+        hypotheses.append({
+            "id": f"{symbol}:insufficient-current-evidence",
+            "claim": "There is not yet a sufficiently strong anomaly or model result to support a specific new market hypothesis.",
+            "evidence": {"available_pattern_study_groups": sorted(pattern_studies.keys())},
+        })
+        challenges.append({
+            "hypothesis_id": hypotheses[-1]["id"],
+            "counter_evidence": [
+                "Absence of a detected pattern is not proof that no useful structure exists.",
+                "Current feature checks cover only a small portion of possible market behaviour.",
+            ],
+            "verdict": "INSUFFICIENT_EVIDENCE",
+            "next_test": "Expand research questions only after defining a testable hypothesis and a leakage-safe evaluation.",
+        })
+
+    accepted = [item["hypothesis_id"] for item in challenges if item["verdict"] == "SUPPORTED_FOR_FURTHER_TESTING"]
+    rejected = [item["hypothesis_id"] for item in challenges if item["verdict"] == "NOT_SUPPORTED_BY_CURRENT_TEST"]
+    unresolved = [item["hypothesis_id"] for item in challenges if item["verdict"] in ("NEEDS_REPLICATION", "INSUFFICIENT_EVIDENCE")]
+    return {
+        "reviewer": "independent_rule_based_critic",
+        "is_separate_trained_model": False,
+        "hypotheses": hypotheses,
+        "challenges": challenges,
+        "summary": {
+            "supported_for_further_testing": accepted,
+            "rejected_by_current_evidence": rejected,
+            "unresolved_pending_more_evidence": unresolved,
+        },
+        "autonomy_limits": [
+            "May propose and challenge research hypotheses.",
+            "May not alter production code, deploy itself, promote models, issue broker instructions, or execute trades.",
+        ],
+    }
+
 def build_cognitive_review(
     db_path: str | Path,
     symbol: str,
@@ -133,7 +228,12 @@ def build_cognitive_review(
             ORDER BY last_seen_at DESC LIMIT 20""", (symbol,)
         ).fetchall()
 
+    independent_review = _independent_critique(
+        symbol, findings, model_research, pattern_studies,
+    )
+
     return {
+        "independent_review": independent_review,
         "reasoning": reasoning,
         "curiosity": {"new_findings": findings, "questions_for_next_review": [
             "Does this condition recur across different months and market regimes?",
