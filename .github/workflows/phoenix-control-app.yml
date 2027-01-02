@@ -2,7 +2,7 @@ name: PHOENIX Control App APK
 
 on:
   push:
-    branches: [phoenix-3-0-pro]
+    branches: [phoenix-3-0-pro, feature/phoenix-new-control-bridge-apks]
     paths:
       - 'pocket-bridge-android/control-app/**'
       - 'pocket-bridge-android/build.gradle'

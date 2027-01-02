@@ -88,6 +88,11 @@ def diagnostics(_:None=Depends(require_read_access)):
         tick=con.execute("SELECT COUNT(*) total,MAX(received_at) latest FROM otc_ticks").fetchone()
         candles=con.execute("SELECT COUNT(*) total,MAX(received_at) latest FROM otc_history_candles").fetchone()
         bridge=con.execute("SELECT reported_at,hook_supported,hook_installed,websocket_seen,websocket_connected,authenticated,diagnostic_detail FROM otc_bridge_diagnostic WHERE id=1").fetchone()
+        market_feeds=[dict(x) for x in con.execute("""SELECT h.market_mode,h.authenticated,h.websocket_connected,
+            h.websocket_host,h.last_seen_at,COUNT(t.id) AS tick_count,MAX(t.timestamp_ms) AS latest_tick_ms
+            FROM market_feed_heartbeat h LEFT JOIN market_ticks t ON t.market_mode=h.market_mode
+            GROUP BY h.market_mode,h.authenticated,h.websocket_connected,h.websocket_host,h.last_seen_at
+            ORDER BY h.market_mode""").fetchall()]
     def safe(name,fallback):
         fn=_adapter(name)
         try: return fn() if fn else fallback
@@ -95,8 +100,9 @@ def diagnostics(_:None=Depends(require_read_access)):
     signals=safe("phoenix3.pocket_option_runtime:signal_status",{"status":"UNAVAILABLE","detail":"Signal runtime unavailable."})
     model=safe("phoenix3.pocket_option_runtime:model_status",{"status":"UNAVAILABLE","detail":"OTC champion unavailable."})
     training=safe("phoenix3.pocket_option_runtime:training_status",{"status":"UNAVAILABLE","detail":"Training runtime unavailable."})
-    components=[{"name":"Unified Gateway","status":"ONLINE","detail":"Authenticated API process responded."},{"name":"Journal Database","status":"HEALTHY" if db_info=="ok" else "ERROR","detail":str(db_info)},{"name":"Pocket Option OTC Feed","status":feed['status'],"detail":feed['detail']},{"name":"Pocket Bridge","status":"REPORTED" if bridge else "NO REPORT","detail":(bridge['diagnostic_detail'] or "Bridge has not reported diagnostics.") if bridge else "No bridge diagnostic received."},{"name":"Prediction Brain","status":signals.get('status','UNKNOWN'),"detail":signals.get('detail','No signal detail.')},{"name":"OTC Champion Model","status":model.get('status','UNKNOWN'),"detail":model.get('detail','No model detail.')},{"name":"Learning Engine","status":training.get('status','UNKNOWN'),"detail":training.get('detail','No training detail.')},{"name":"Telegram","status":telegram['status'],"detail":telegram['detail']}]
-    return {"checked_at":_utc(),"mode":"ISOLATED DEVELOPMENT / PAPER ONLY","components":components,"storage":{"prediction_records":int(journal['total'] or 0),"latest_prediction":journal['latest'],"otc_ticks":int(tick['total'] or 0),"latest_tick_received":tick['latest'],"otc_candles":int(candles['total'] or 0),"latest_candle_received":candles['latest']}}
+    market_feed_status="CONNECTED" if any(x["authenticated"] and x["websocket_connected"] for x in market_feeds) else "NOT CONNECTED"
+    components=[{"name":"Unified Gateway","status":"ONLINE","detail":"Authenticated API process responded."},{"name":"Journal Database","status":"HEALTHY" if db_info=="ok" else "ERROR","detail":str(db_info)},{"name":"Pocket Option OTC Feed","status":feed['status'],"detail":feed['detail']},{"name":"Pocket Option DEMO/LIVE Market Relay","status":market_feed_status,"detail":str(market_feeds) if market_feeds else "No symbol- and mode-partitioned feed has reached the gateway."},{"name":"Pocket Bridge","status":"REPORTED" if bridge else "NO REPORT","detail":(bridge['diagnostic_detail'] or "Bridge has not reported diagnostics.") if bridge else "No legacy OTC diagnostic received."},{"name":"Prediction Brain","status":signals.get('status','UNKNOWN'),"detail":signals.get('detail','No signal detail.')},{"name":"OTC Champion Model","status":model.get('status','UNKNOWN'),"detail":model.get('detail','No model detail.')},{"name":"Learning Engine","status":training.get('status','UNKNOWN'),"detail":training.get('detail','No training detail.')},{"name":"Telegram","status":telegram['status'],"detail":telegram['detail']}]
+    return {"checked_at":_utc(),"mode":"ISOLATED DEVELOPMENT / PAPER ONLY","components":components,"storage":{"prediction_records":int(journal['total'] or 0),"latest_prediction":journal['latest'],"otc_ticks":int(tick['total'] or 0),"latest_tick_received":tick['latest'],"otc_candles":int(candles['total'] or 0),"latest_candle_received":candles['latest'],"market_feeds":market_feeds}}
 
 @router.post("/api/diagnostics/check")
 def run_diagnostics(_:None=Depends(require_control_token)):
@@ -104,18 +110,37 @@ def run_diagnostics(_:None=Depends(require_control_token)):
 
 
 @router.get("/api/market/candles")
-def market_candles(timeframe_s: int = 900, limit: int = 80, _: None = Depends(require_read_access)):
+def market_candles(timeframe_s: int = 900, limit: int = 80,
+                   symbol: str = "EURUSD_otc", market_mode: str = "DEMO",
+                   _: None = Depends(require_read_access)):
+    import re
     allowed = (60, 300, 900, 3600, 14400, 86400)
+    symbol = str(symbol).upper()
+    market_mode = str(market_mode).upper()
     if timeframe_s not in allowed:
         raise HTTPException(status_code=422, detail="Unsupported chart timeframe.")
+    if not re.fullmatch(r"[A-Z0-9]{3,16}(?:_[A-Z0-9]{2,12})?", symbol):
+        raise HTTPException(status_code=422, detail="Invalid market symbol.")
+    if market_mode not in {"DEMO", "LIVE"}:
+        raise HTTPException(status_code=422, detail="Market mode must be DEMO or LIVE.")
     limit = max(1, min(int(limit), 200))
     source_tf = timeframe_s if timeframe_s in (60, 900) else 60
     source_limit = min(limit * max(1, timeframe_s // source_tf), 100000)
     with _db() as con:
         rows = con.execute(
-            "SELECT timestamp_s,open,high,low,close,received_at,source FROM otc_history_candles WHERE symbol='EURUSD_otc' AND timeframe_s=? ORDER BY timestamp_s DESC LIMIT ?",
-            (source_tf, source_limit),
+            """SELECT timestamp_s,open,high,low,close,received_at,source
+               FROM market_history_candles
+               WHERE symbol=? AND market_mode=? AND timeframe_s=?
+               ORDER BY timestamp_s DESC LIMIT ?""",
+            (symbol, market_mode, source_tf, source_limit),
         ).fetchall()
+        if not rows and symbol == "EURUSD_OTC" and market_mode == "DEMO":
+            rows = con.execute(
+                """SELECT timestamp_s,open,high,low,close,received_at,source
+                   FROM otc_history_candles WHERE symbol='EURUSD_otc' AND timeframe_s=?
+                   ORDER BY timestamp_s DESC LIMIT ?""",
+                (source_tf, source_limit),
+            ).fetchall()
     candles = [dict(row) for row in reversed(rows)]
     if source_tf != timeframe_s:
         grouped = {}
@@ -132,6 +157,8 @@ def market_candles(timeframe_s: int = 900, limit: int = 80, _: None = Depends(re
         candles = list(grouped.values())[-limit:]
     else:
         candles = candles[-limit:]
-    return {"symbol":"EURUSD_otc","timeframe_s":timeframe_s,"items":candles,"count":len(candles),
-            "source":"Pocket Option EUR/USD OTC" if candles else None,
-            "detail":"Verified Pocket Option OTC candle history." if candles else "No verified OTC candle history has reached the cloud relay."}
+    return {"symbol":symbol,"market_mode":market_mode,"timeframe_s":timeframe_s,
+            "items":candles,"count":len(candles),
+            "source":"Pocket Option " + market_mode if candles else None,
+            "detail":"Verified symbol- and mode-partitioned Pocket Option candle history." if candles
+                     else "No verified candle history for this symbol and account mode has reached the cloud relay."}

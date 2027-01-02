@@ -55,13 +55,18 @@ public class MainActivity extends Activity {
     private ApiServer api;
     private TextView cloudStatus;
     private SharedPreferences preferences;
-    private ScheduledExecutorService relayExecutor;
-    private volatile long lastRelayedId = 0;
+    private static volatile long lastRelayedId = 0;
+    private static volatile MainActivity activeActivity;
+    private static volatile Store sharedStore;
+    private static volatile long lastDiagnosticSentAt = 0;
+    private static volatile String lastRelayResult = "not_attempted";
 
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        activeActivity = this;
         store = new Store();
+        sharedStore = store;
         preferences = getSharedPreferences("phoenix30pro_bridge", MODE_PRIVATE);
         api = new ApiServer(store);
         api.start();
@@ -84,7 +89,7 @@ public class MainActivity extends Activity {
         root.addView(title);
 
         status = new TextView(this);
-        status.setText("Open Pocket Option DEMO and sign in normally.");
+        status.setText("Open Pocket Option and sign in normally (DEMO or LIVE).");
         status.setTextColor(Color.rgb(180, 200, 225));
         status.setTextSize(12);
         status.setPadding(16, 4, 16, 4);
@@ -126,7 +131,7 @@ public class MainActivity extends Activity {
         web.setWebChromeClient(new WebChromeClient());
         web.setWebViewClient(new WebViewClient() {
             @Override public void onPageFinished(WebView view, String url) {
-                status.setText("Pocket Option loaded. Sign in to DEMO and open EUR/USD OTC.");
+                status.setText("Pocket Option loaded. Sign in normally and open any supported market.");
                 try {
                     String hook = readAsset("bridge-hook.js");
                     view.evaluateJavascript(hook, ignored -> {});
@@ -166,7 +171,8 @@ public class MainActivity extends Activity {
     }
 
     @Override protected void onPause() {
-        if (web != null) web.onPause();
+        // Keep WebView timers and the authenticated market socket alive while the
+        // foreground relay service is active in the background.
         super.onPause();
     }
 
@@ -232,61 +238,90 @@ public class MainActivity extends Activity {
         Intent keepAlive = new Intent(this, BridgeKeepAliveService.class);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(keepAlive);
         else startService(keepAlive);
-        if (relayExecutor != null && !relayExecutor.isShutdown()) return;
-        relayExecutor = Executors.newSingleThreadScheduledExecutor();
-        relayExecutor.scheduleWithFixedDelay(this::relayBatch, 0, 2, TimeUnit.SECONDS);
     }
 
     private synchronized void stopRelay() {
-        if (relayExecutor != null) {
-            relayExecutor.shutdownNow();
-            relayExecutor = null;
-        }
         stopService(new Intent(this, BridgeKeepAliveService.class));
-        if (cloudStatus != null) cloudStatus.setText("Cloud relay stopped. Tap Connect cloud to resume.");
+        if (cloudStatus != null) cloudStatus.setText("Cloud relay stopped. Reopen Pocket Option to resume.");
     }
 
-    private void relayBatch() {
-        String feedKey = preferences.getString("feed_key", "");
-        if (feedKey == null || feedKey.isEmpty()) return;
-        JSONObject health = store.health();
+
+    // Send safe bridge telemetry independently of market-data authentication and tick relay.
+    // Never include cookies, tokens, account credentials, or raw WebSocket frame contents.
+    private static void sendBridgeDiagnostic(android.content.Context context, String feedKey, JSONObject health) {
+        long now = System.currentTimeMillis();
+        if (now - lastDiagnosticSentAt < 10000) return;
+        lastDiagnosticSentAt = now;
+        HttpURLConnection connection = null;
         try {
-            JSONObject diagnostic = new JSONObject(health.toString());
-            diagnostic.put("symbol", "EURUSD_otc");
-            diagnostic.put("diagnosticDetail", "frames=" + health.optInt("textFrameCount") + "/" + health.optInt("binaryFrameCount")
-                + "; namespace=" + health.optString("lastParserNamespace", "/")
-                + "; parser_event=" + health.optString("lastParserEvent", "none"));
-            HttpURLConnection diag = (HttpURLConnection) new URL(CLOUD_API + "/api/feed/diagnostic").openConnection();
-            diag.setRequestMethod("POST");
-            diag.setConnectTimeout(5000);
-            diag.setReadTimeout(5000);
-            diag.setDoOutput(true);
-            diag.setRequestProperty("Content-Type", "application/json");
-            diag.setRequestProperty("X-Feed-Key", feedKey);
-            byte[] diagBody = diagnostic.toString().getBytes(StandardCharsets.UTF_8);
-            diag.setFixedLengthStreamingMode(diagBody.length);
-            try (OutputStream out = diag.getOutputStream()) { out.write(diagBody); }
-            int diagCode = diag.getResponseCode();
-            diag.disconnect();
-            if (diagCode != 200) {
-                runOnUiThread(() -> cloudStatus.setText("Cloud diagnostics relay HTTP " + diagCode));
-                return;
+            JSONObject payload = new JSONObject();
+            String[] fields = new String[] {
+                "hookSupported", "hookInstalled", "websocketSeen", "websocketConnected",
+                "websocketHost", "marketMode", "authenticated", "latestSymbol",
+                "selectedTimeframeSeconds", "streamEventCount", "textFrameCount",
+                "binaryFrameCount", "lastFrameAt", "lastParserEvent", "lastParserNamespace",
+                "parsedPriceTickCount", "rejectedStreamCount", "outboundFrameCount",
+                "lastOutboundEvent", "lastStreamShape"
+            };
+            for (String field : fields) {
+                Object value = health.opt(field);
+                if (value != null && value != JSONObject.NULL) payload.put(field, value);
             }
-        } catch (Exception diagnosticError) {
-            runOnUiThread(() -> cloudStatus.setText("Cloud diagnostics retrying · " + diagnosticError.getClass().getSimpleName()));
+            payload.put("lastRelayResult", lastRelayResult);
+            payload.put("clientReportedAtMs", now);
+            connection = (HttpURLConnection) new URL(CLOUD_API + "/api/feed/bridge-diagnostic").openConnection();
+            connection.setRequestMethod("POST");
+            connection.setConnectTimeout(8000);
+            connection.setReadTimeout(8000);
+            connection.setDoOutput(true);
+            connection.setRequestProperty("Content-Type", "application/json");
+            connection.setRequestProperty("X-Feed-Key", feedKey);
+            byte[] body = payload.toString().getBytes(StandardCharsets.UTF_8);
+            connection.setFixedLengthStreamingMode(body.length);
+            try (OutputStream out = connection.getOutputStream()) { out.write(body); }
+            int code = connection.getResponseCode();
+            if (code >= 200 && code < 300) {
+                try (BufferedReader reader = new BufferedReader(new InputStreamReader(connection.getInputStream(), StandardCharsets.UTF_8))) {
+                    while (reader.readLine() != null) { /* drain response */ }
+                }
+            } else {
+                lastDiagnosticSentAt = now - 5000;
+            }
+        } catch (Exception ignored) {
+            lastDiagnosticSentAt = now - 5000;
+        } finally {
+            if (connection != null) connection.disconnect();
+        }
+    }
+
+    static void relayBatchFromService(android.content.Context context) {
+        Store relayStore = sharedStore;
+        if (relayStore == null) return;
+        SharedPreferences prefs = context.getSharedPreferences("phoenix30pro_bridge", MODE_PRIVATE);
+        String feedKey = prefs.getString("feed_key", "");
+        if (feedKey == null || feedKey.isEmpty()) return;
+        JSONObject health = relayStore.health();
+        sendBridgeDiagnostic(context, feedKey, health);
+        String host = health.optString("websocketHost", "");
+        String selectedSymbol = health.optString("latestSymbol", "").toUpperCase(java.util.Locale.US);
+        int selectedPeriod = health.optInt("selectedTimeframeSeconds", 0);
+        if (!selectedSymbol.matches("[A-Z]{6}(_OTC)?")
+                || (selectedPeriod != 60 && selectedPeriod != 300 && selectedPeriod != 900
+                    && selectedPeriod != 1800 && selectedPeriod != 3600 && selectedPeriod != 14400
+                    && selectedPeriod != 86400)) {
+            postRelayStatus("Cloud relay waiting for verified pair and candle timeframe selection");
             return;
         }
         if (!health.optBoolean("authenticated") || !health.optBoolean("websocketConnected")
-                || !"demo-api-eu.po.market".equals(health.optString("websocketHost"))) {
+                || !host.matches("(?i)(demo-)?api-[a-z0-9-]+\\.po\\.market")) {
             String detail = !health.optBoolean("hookInstalled") ? "WebSocket hook not installed"
                 : !health.optBoolean("websocketSeen") ? "Waiting for Pocket Option market socket"
-                : !health.optBoolean("websocketConnected") ? "Pocket Option socket is not open"
-                : !("demo-api-eu.po.market".equals(health.optString("websocketHost"))) ? "Unexpected Pocket Option socket host: " + health.optString("websocketHost")
+                : !health.optBoolean("websocketConnected") ? "Pocket Option market socket disconnected"
                 : "Waiting for Pocket Option success-auth confirmation";
-            runOnUiThread(() -> cloudStatus.setText("Cloud relay: " + detail + " · diagnostics sent"));
+            postRelayStatus("Cloud relay: " + detail);
             return;
         }
-        JSONArray events = store.events(lastRelayedId);
+        JSONArray events = relayStore.events(lastRelayedId);
         JSONArray ticks = new JSONArray();
         JSONArray history = new JSONArray();
         long maxId = lastRelayedId;
@@ -294,28 +329,33 @@ public class MainActivity extends Activity {
             for (int i = 0; i < events.length(); i++) {
                 JSONObject event = events.getJSONObject(i);
                 maxId = Math.max(maxId, event.optLong("id", maxId));
-                if ("price_tick".equals(event.optString("type"))) {
-                    JSONObject data = event.optJSONObject("data");
-                    if (data == null || !"EURUSD_otc".equalsIgnoreCase(data.optString("symbol"))) continue;
+                JSONObject data = event.optJSONObject("data");
+                if (data == null) continue;
+                if ("price_tick".equals(event.optString("type"))
+                        && data.optString("marketMode").equalsIgnoreCase(health.optString("marketMode"))
+                        && data.optString("symbol").equalsIgnoreCase(health.optString("latestSymbol"))) {
                     JSONObject tick = new JSONObject();
+                    tick.put("symbol", data.optString("symbol"));
                     tick.put("timestamp", data.optDouble("timestamp"));
                     tick.put("price", data.optDouble("price"));
                     ticks.put(tick);
-                } else if ("history_candles".equals(event.optString("type"))) {
-                    JSONObject data = event.optJSONObject("data");
-                    if (data != null && "EURUSD_otc".equals(data.optString("symbol")) && history.length() < 2) history.put(data);
+                } else if ("history_candles".equals(event.optString("type"))
+                        && data.optString("marketMode").equalsIgnoreCase(health.optString("marketMode"))
+                        && data.optString("symbol").equalsIgnoreCase(health.optString("latestSymbol"))
+                        && history.length() < 8) {
+                    history.put(data);
                 }
             }
             JSONObject payload = new JSONObject();
-            payload.put("symbol", "EURUSD_otc");
-            payload.put("source", "Pocket Option EUR/USD OTC");
-            payload.put("websocket_host", health.optString("websocketHost"));
-            payload.put("authenticated", health.optBoolean("authenticated"));
-            payload.put("websocket_connected", health.optBoolean("websocketConnected"));
+            payload.put("market_mode", health.optString("marketMode", "UNKNOWN"));
+            payload.put("selected_symbol", health.optString("latestSymbol", ""));
+            payload.put("timeframe_s", health.optInt("selectedTimeframeSeconds", 0));
+            payload.put("websocket_host", host);
+            payload.put("authenticated", true);
+            payload.put("websocket_connected", true);
             payload.put("ticks", ticks);
-        payload.put("history", history);
-
-            HttpURLConnection connection = (HttpURLConnection) new URL(CLOUD_API + "/api/feed/ingest").openConnection();
+            payload.put("history", history);
+            HttpURLConnection connection = (HttpURLConnection) new URL(CLOUD_API + "/api/feed/market-ingest").openConnection();
             connection.setRequestMethod("POST");
             connection.setConnectTimeout(8000);
             connection.setReadTimeout(8000);
@@ -337,16 +377,38 @@ public class MainActivity extends Activity {
                 lastRelayedId = maxId;
                 int accepted = response.optInt("accepted", 0);
                 int acceptedHistory = response.optInt("accepted_history", 0);
-                runOnUiThread(() -> cloudStatus.setText("Cloud relay: connected · ticks " + accepted
-                    + " · historical candles " + acceptedHistory + " · authenticated"));
+                String mode = response.optString("market_mode", health.optString("marketMode"));
+                JSONArray feedStatuses = response.optJSONArray("feeds");
+                StringBuilder connectedFeeds = new StringBuilder();
+                if (feedStatuses != null) {
+                    for (int i=0; i<feedStatuses.length(); i++) {
+                        JSONObject feed = feedStatuses.optJSONObject(i);
+                        if (feed != null && "CONNECTED".equals(feed.optString("status"))) {
+                            if (connectedFeeds.length() > 0) connectedFeeds.append(", ");
+                            connectedFeeds.append(feed.optString("symbol")).append(" ").append(mode);
+                        }
+                    }
+                }
+                String relayMessage = connectedFeeds.length() > 0
+                    ? "Cloud relay: " + connectedFeeds + " · accepted ticks " + accepted + " · candles " + acceptedHistory
+                    : "Cloud API reached; no fresh accepted market ticks yet · " + mode;
+                postRelayStatus(relayMessage);
             } else if (code == 401) {
-                runOnUiThread(() -> cloudStatus.setText("Cloud relay key rejected. Tap Connect cloud to re-enter your key."));
+                postRelayStatus("Cloud relay key rejected. Reconnect with your dashboard key.");
             } else {
-                runOnUiThread(() -> cloudStatus.setText("Cloud relay HTTP " + code + " · waiting/retrying"));
+                postRelayStatus("Cloud relay HTTP " + code + " · feed not accepted");
             }
             connection.disconnect();
         } catch (Exception e) {
-            runOnUiThread(() -> cloudStatus.setText("Cloud relay retrying · " + e.getClass().getSimpleName()));
+            postRelayStatus("Cloud relay retrying · " + e.getClass().getSimpleName());
+        }
+    }
+
+    private static void postRelayStatus(String message) {
+        lastRelayResult = message == null ? "unknown" : message.substring(0, Math.min(240, message.length()));
+        MainActivity activity = activeActivity;
+        if (activity != null && activity.cloudStatus != null) {
+            activity.runOnUiThread(() -> activity.cloudStatus.setText(message));
         }
     }
 
@@ -368,12 +430,29 @@ public class MainActivity extends Activity {
         return button;
     }
 
+    private String timeframeLabel(int seconds) {
+        switch (seconds) {
+            case 60: return "M1";
+            case 300: return "M5";
+            case 900: return "M15";
+            case 1800: return "M30";
+            case 3600: return "H1";
+            case 14400: return "H4";
+            case 86400: return "D1";
+            default: return "detecting";
+        }
+    }
+
     private void refreshStatus() {
         if (status == null || store == null) return;
         JSONObject h = store.health();
+        String pair = h.optString("latestSymbol", "pair detecting");
+        String mode = h.optString("marketMode", "UNKNOWN");
+        String timeframe = timeframeLabel(h.optInt("selectedTimeframeSeconds", 0));
         status.setText("WebSocket: " + (h.optBoolean("websocketSeen") ? "SEEN" : "waiting")
             + " · Auth: " + (h.optBoolean("authenticated") ? "confirmed" : "not confirmed")
-            + " · OTC stream events: " + h.optInt("streamEventCount"));
+            + " · " + mode + " " + pair + " · Candle " + timeframe
+            + " · stream events: " + h.optInt("streamEventCount"));
     }
 
     @Override public void onBackPressed() {
@@ -385,6 +464,7 @@ public class MainActivity extends Activity {
         // The foreground bridge service owns the user's requested background lifetime.
         // Do not stop the relay merely because Android destroys the Activity window.
         // Explicit "Stop relay" remains the user's control to stop the service and worker.
+        if (activeActivity == this) activeActivity = null;
         super.onDestroy();
     }
 
@@ -398,8 +478,8 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void onSocketError(String value) { String[] p = value.split("\\|", 2); if (p.length == 2) store.addMeta("socket_error", p[0] + ":" + p[1]); }
         @JavascriptInterface public void onBinaryError(String value) { store.addMeta("binary_error", value); }
         @JavascriptInterface public void onSocketSend(String value) { store.outboundSummary(value); }
-        @JavascriptInterface public void onTextFrame(String value) { int at = value.indexOf('|'); if (at > 0) store.acceptText(value.substring(at + 1)); activity.runOnUiThread(activity::refreshStatus); }
-        @JavascriptInterface public void onBinaryFrame(String value) { int at = value.indexOf('|'); if (at > 0) store.acceptBinary(value.substring(at + 1)); }
+        @JavascriptInterface public void onTextFrame(String value) { int at = value.indexOf('|'); if (at > 0) store.acceptText(value.substring(0, at), value.substring(at + 1)); activity.runOnUiThread(activity::refreshStatus); }
+        @JavascriptInterface public void onBinaryFrame(String value) { int at = value.indexOf('|'); if (at > 0) store.acceptBinary(value.substring(0, at), value.substring(at + 1)); }
     }
 
     static class Store {
@@ -413,6 +493,9 @@ public class MainActivity extends Activity {
         private String lastParserEvent = "none";
         private String lastParserNamespace = "/";
         private int parsedPriceTickCount, rejectedStreamCount, outboundFrameCount;
+        private int selectedTimeframeSeconds = 0;
+        private String selectedSymbol = "";
+        private boolean selectedSymbolLocked = false;
         private String lastStreamShape = "none", lastOutboundEvent = "none";
 
         synchronized void outboundSummary(String value) {
@@ -422,6 +505,25 @@ public class MainActivity extends Activity {
                 String event = summary.optString("event", "unclassified");
                 JSONArray assets = summary.optJSONArray("assets");
                 lastOutboundEvent = event + (assets == null ? "" : " " + assets.toString());
+                if (assets != null && assets.length() == 1) {
+                    String candidate = assets.optString(0, "").trim().toUpperCase(java.util.Locale.US);
+                    if (isValidSymbol(candidate) && !candidate.equals(selectedSymbol)) {
+                        selectedSymbol = candidate;
+                        selectedSymbolLocked = true;
+                        latest = null;
+                    }
+                } else {
+                    String eventLower = event.toLowerCase(java.util.Locale.US);
+                    if (eventLower.contains("subscribe") || eventLower.contains("changesymbol")
+                            || eventLower.contains("selectasset")) {
+                        selectedSymbol = "";
+                        selectedSymbolLocked = false;
+                        latest = null;
+                    }
+                }
+                int period = summary.optInt("timeframeSeconds", 0);
+                if (period == 60 || period == 300 || period == 900 || period == 1800
+                        || period == 3600 || period == 14400 || period == 86400) selectedTimeframeSeconds = period;
                 if (outboundFrameCount <= 30) addMeta("outbound_socket_event", lastOutboundEvent);
             } catch (Exception ignored) { lastOutboundEvent = "unclassified"; }
         }
@@ -443,7 +545,7 @@ public class MainActivity extends Activity {
             }
             if (node instanceof String) {
                 String value = (String) node;
-                if (value.matches("(?i)EURUSD(_otc|-OTC)?")) return "asset:" + value;
+                if (isValidSymbol(value)) return "asset:" + value.toUpperCase(java.util.Locale.US);
                 return "string_length:" + value.length();
             }
             if (node instanceof Number) return "number";
@@ -463,9 +565,12 @@ public class MainActivity extends Activity {
             while (events.size() > 40) events.removeFirst();
         }
         synchronized void addMeta(String type, String value) { add(type, one("value", value)); }
-        synchronized void socketConnecting(String value) { if ("demo-api-eu.po.market".equals(value)) { host = value; websocketSeen = true; websocketConnected = false; authenticated = false; addMeta("socket_connecting", value); } else { addMeta("other_socket_host", value); } }
-        synchronized void socketOpen(String value) { host = value; websocketSeen = true; websocketConnected = true; authenticated = false; addMeta("socket_open", value); }
-        synchronized void socketClose(String socketHost, String code) { if ("demo-api-eu.po.market".equals(socketHost)) { websocketConnected = false; authenticated = false; } addMeta("socket_close", socketHost + ":" + code); }
+        synchronized void socketConnecting(String value) { if (isMarketHost(value)) { host = value; websocketSeen = true; websocketConnected = false; authenticated = false; selectedSymbol = ""; selectedSymbolLocked = false; selectedTimeframeSeconds = 0; latest = null; addMeta("socket_connecting", value); } else { addMeta("other_socket_host", value); } }
+        synchronized void socketOpen(String value) { if (isMarketHost(value)) { host = value; websocketSeen = true; websocketConnected = true; authenticated = false; selectedSymbol = ""; selectedSymbolLocked = false; selectedTimeframeSeconds = 0; latest = null; addMeta("socket_open", value); } }
+        synchronized void socketClose(String socketHost, String code) { if (isMarketHost(socketHost) && socketHost.equals(host)) { websocketConnected = false; authenticated = false; } addMeta("socket_close", socketHost + ":" + code); }
+        private boolean isMarketHost(String value) { return value != null && value.matches("(?i)(demo-)?api-[a-z0-9-]+\\.po\\.market"); }
+        private boolean isValidSymbol(String value) { return value != null && value.matches("(?i)[A-Z0-9]{3,16}(_[A-Z0-9]{2,12})?"); }
+        synchronized String marketMode() { return host.startsWith("demo-") ? "DEMO" : "LIVE"; }
 
         private JSONObject extractTick(Object node, int depth) {
             if (node == null || depth > 9) return null;
@@ -475,10 +580,10 @@ public class MainActivity extends Activity {
                     String symbol = a.optString(0, "");
                     double ts = a.optDouble(1, 0);
                     double price = a.optDouble(2, Double.NaN);
-                    if ("EURUSD_otc".equalsIgnoreCase(symbol) && ts > 0
+                    if (isValidSymbol(symbol) && ts > 0
                             && !Double.isNaN(price) && !Double.isInfinite(price) && price > 0) {
                         JSONObject tick = new JSONObject();
-                        try { tick.put("symbol", "EURUSD_otc").put("timestamp", ts).put("price", price); }
+                        try { tick.put("symbol", symbol.toUpperCase(java.util.Locale.US)).put("timestamp", ts).put("price", price); }
                         catch (JSONException ignored) { return null; }
                         return tick;
                     }
@@ -492,10 +597,10 @@ public class MainActivity extends Activity {
                 String symbol = o.optString("symbol", o.optString("asset", ""));
                 double ts = o.optDouble("timestamp", o.optDouble("time", o.optDouble("ts", 0)));
                 double price = o.optDouble("price", o.optDouble("rate", Double.NaN));
-                if ("EURUSD_otc".equalsIgnoreCase(symbol) && ts > 0
+                if (isValidSymbol(symbol) && ts > 0
                         && !Double.isNaN(price) && !Double.isInfinite(price) && price > 0) {
                     JSONObject tick = new JSONObject();
-                    try { tick.put("symbol", "EURUSD_otc").put("timestamp", ts).put("price", price); }
+                    try { tick.put("symbol", symbol.toUpperCase(java.util.Locale.US)).put("timestamp", ts).put("price", price); }
                     catch (JSONException ignored) { return null; }
                     return tick;
                 }
@@ -513,32 +618,42 @@ public class MainActivity extends Activity {
                 double timestamp = tick.optDouble("timestamp", 0);
                 double price = tick.optDouble("price", Double.NaN);
                 if (timestamp > 1e15) timestamp /= 1000.0;
+                String tickSymbol = tick.optString("symbol", "").trim().toUpperCase(java.util.Locale.US);
+                if (selectedSymbolLocked && selectedSymbol.length() > 0 && !selectedSymbol.equals(tickSymbol)) return;
+                if (!isValidSymbol(tickSymbol) || !websocketConnected || !isMarketHost(host)) return;
                 if (timestamp > 0 && !Double.isNaN(price) && !Double.isInfinite(price) && price > 0) {
+                    if (!selectedSymbolLocked) selectedSymbol = tickSymbol;
+                    // A valid price tick on the active, approved Pocket Option socket is
+                    // stronger evidence of an authenticated market stream than relying
+                    // exclusively on the optional/exact "successauth" event name.
+                    if (!authenticated) {
+                        authenticated = true;
+                        add("auth_confirmed", one("evidence", "validated_market_price_tick"));
+                    }
                     latest = new JSONObject();
-                    latest.put("symbol", "EURUSD_otc");
+                    latest.put("symbol", tickSymbol);
                     latest.put("timestamp", timestamp);
                     latest.put("price", price);
                     latest.put("receivedAt", System.currentTimeMillis());
-                    latest.put("source", "Pocket Option DEMO WebSocket");
+                    latest.put("marketMode", marketMode());
+                    latest.put("source", "Pocket Option " + marketMode() + " WebSocket");
                     parsedPriceTickCount++;
-                    if (!authenticated && websocketConnected && "demo-api-eu.po.market".equals(host)) {
-                        authenticated = true;
-                        JSONObject proof = new JSONObject();
-                        proof.put("method", "verified_demo_market_stream");
-                        proof.put("symbol", "EURUSD_otc");
-                        add("auth_confirmed", proof);
-                    }
                     add("price_tick", latest);
                 }
             } catch (JSONException ignored) {}
         }
 
         private void addHistory(JSONObject data) {
-            if (data == null || !"EURUSD_otc".equalsIgnoreCase(data.optString("asset"))) return;
+            if (data == null) return;
+            String historySymbol = data.optString("asset", data.optString("symbol", "")).trim().toUpperCase(java.util.Locale.US);
+            if (!isValidSymbol(historySymbol)) return;
+            if (selectedSymbolLocked && !selectedSymbol.equals(historySymbol)) return;
             int period = data.optInt("period", 0);
             JSONArray raw = data.optJSONArray("candles");
             if (raw == null) raw = data.optJSONArray("history");
-            if ((period != 60 && period != 900) || raw == null) return;
+            if ((period != 60 && period != 300 && period != 900 && period != 1800
+                    && period != 3600 && period != 14400 && period != 86400) || raw == null) return;
+            selectedTimeframeSeconds = period;
             JSONArray candles = new JSONArray();
             for (int i = 0; i < raw.length() && i < 1500; i++) {
                 JSONArray row = raw.optJSONArray(i);
@@ -563,13 +678,17 @@ public class MainActivity extends Activity {
             if (candles.length() > 0) {
                 JSONObject history = new JSONObject();
                 try {
-                    history.put("symbol", "EURUSD_otc").put("period", period).put("candles", candles);
+                    selectedSymbol = historySymbol;
+                    selectedSymbolLocked = true;
+                    history.put("symbol", historySymbol)
+                           .put("marketMode", marketMode()).put("period", period).put("candles", candles);
                     add("history_candles", history);
                 } catch (JSONException ignored) {}
             }
         }
 
-        synchronized void acceptText(String frame) {
+        synchronized void acceptText(String socketHost, String frame) {
+            if (!isMarketHost(socketHost) || !socketHost.equalsIgnoreCase(host) || !websocketConnected) return;
             lastFrameAt = System.currentTimeMillis(); textFrameCount++;
             if (frame == null || frame.length() > 250000) return;
             try {
@@ -587,6 +706,12 @@ public class MainActivity extends Activity {
                     addMeta("binary_header_seen", packet.event);
                     return;
                 }
+                // Search parsed Socket.IO event payloads for a structurally valid
+                // market tick, even if Pocket Option changes the event label.
+                // recordTick independently verifies the active socket, symbol,
+                // timestamp and positive finite price before confirming auth.
+                JSONObject observedTick = extractTick(packet.data, 0);
+                if (observedTick != null) recordTick(observedTick);
                 if ("successauth".equals(packet.event)) {
                     authenticated = true;
                     add("auth_confirmed", new JSONObject());
@@ -594,9 +719,7 @@ public class MainActivity extends Activity {
                     streamEventCount++;
                     lastStreamShape = shapeOf(packet.data, 0);
                     add("updateStream", one("event", packet.event));
-                    JSONObject tick = extractTick(packet.data, 0);
-                    if (tick != null) recordTick(tick);
-                    else rejectedStreamCount++;
+                    if (observedTick == null) rejectedStreamCount++;
                 } else if ("updateHistoryNewFast".equals(packet.event)) {
                     addHistory(packet.data.optJSONObject(1));
                 } else if ("updateAssets".equals(packet.event)) {
@@ -610,7 +733,8 @@ public class MainActivity extends Activity {
             }
         }
 
-        synchronized void acceptBinary(String base64) {
+        synchronized void acceptBinary(String socketHost, String base64) {
+            if (!isMarketHost(socketHost) || !socketHost.equalsIgnoreCase(host) || !websocketConnected) return;
             lastFrameAt = System.currentTimeMillis(); binaryFrameCount++;
             if (base64 == null || base64.isEmpty()) return;
             String eventName = pendingBinaryEvent;
@@ -651,7 +775,8 @@ public class MainActivity extends Activity {
                 j.put("ok", true).put("app", "PHOENIX 3.0 PRO • POCKET BRIDGE")
                  .put("hookSupported", hookSupported).put("hookInstalled", hookInstalled)
                  .put("websocketSeen", websocketSeen).put("websocketConnected", websocketConnected)
-                 .put("websocketHost", host).put("authenticated", authenticated)
+                 .put("websocketHost", host).put("marketMode", marketMode()).put("authenticated", authenticated)
+                 .put("selectedTimeframeSeconds", selectedTimeframeSeconds).put("latestSymbol", selectedSymbol)
                  .put("streamEventCount", streamEventCount).put("textFrameCount", textFrameCount)
                  .put("binaryFrameCount", binaryFrameCount).put("lastFrameAt", lastFrameAt)
                  .put("lastParserEvent", lastParserEvent).put("lastParserNamespace", lastParserNamespace)
