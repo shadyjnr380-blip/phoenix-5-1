@@ -101,9 +101,18 @@ def feed_status():
 def load_verified_candles():
     """Return M1 bars (bar-start index) and M15 bars (bar-close index), sourced only from Pocket Option."""
     with _db() as con:
-        ticks = con.execute("SELECT timestamp_ms,price FROM otc_ticks WHERE symbol='EURUSD_otc' ORDER BY timestamp_ms").fetchall()
+        ticks = con.execute(
+            """SELECT timestamp_ms,price FROM otc_ticks
+            WHERE symbol='EURUSD_otc' AND source='Pocket Option EUR/USD OTC'
+              AND websocket_host='demo-api-eu.po.market' ORDER BY timestamp_ms"""
+        ).fetchall()
         try:
-            history = con.execute("SELECT timeframe_s,timestamp_s,open,high,low,close FROM otc_history_candles WHERE symbol='EURUSD_otc' ORDER BY timeframe_s,timestamp_s").fetchall()
+            history = con.execute(
+                """SELECT timeframe_s,timestamp_s,open,high,low,close FROM otc_history_candles
+                WHERE symbol='EURUSD_otc' AND source='Pocket Option EUR/USD OTC'
+                  AND websocket_host='demo-api-eu.po.market'
+                ORDER BY timeframe_s,timestamp_s"""
+            ).fetchall()
         except sqlite3.OperationalError:
             history = []
     current_minute = pd.Timestamp.now(tz="UTC").floor("min")
@@ -133,7 +142,19 @@ def load_verified_candles():
         live_m1 = live_m1[(live_m1.index + pd.Timedelta(minutes=1)) <= current_minute]
         m1_parts.append(live_m1)
     if not m1_parts:
-        return pd.DataFrame(), pd.DataFrame()
+        # Keep independently archived M15 chart history available for regime
+        # and unpredictability analysis even when M1 execution history is absent.
+        empty_m1 = pd.DataFrame(
+            columns=["open", "high", "low", "close"],
+            index=pd.DatetimeIndex([], tz="UTC", name="timestamp"),
+        )
+        archived_m15 = (
+            pd.concat(history_m15_parts).sort_index()
+            if history_m15_parts else empty_m1.copy()
+        )
+        if not archived_m15.empty:
+            archived_m15 = archived_m15[~archived_m15.index.duplicated(keep="last")].dropna()
+        return empty_m1, archived_m15
     m1 = pd.concat(m1_parts).sort_index()
     m1 = m1[~m1.index.duplicated(keep="last")]
     m1 = m1[["open", "high", "low", "close"]].dropna()
@@ -183,10 +204,20 @@ def training_status():
     with _lock:
         status = dict(_runtime["training"])
     m1, m15 = load_verified_candles()
+    feed = feed_status()
     status["verified_m1_bars"] = int(len(m1))
     status["verified_m15_bars"] = int(len(m15))
     status["minimum_m15_bars_for_training"] = MIN_M15_BARS
-    status["feed"] = feed_status()["status"]
+    status["feed"] = feed["status"]
+    status["data_mode"] = (
+        "LIVE_AND_ARCHIVE" if feed["status"] == "CONNECTED"
+        else "HISTORICAL_ARCHIVE"
+    )
+    status["last_training_at"] = _state_get("last_training_at")
+    status["last_archive_review"] = _state_get("last_archive_review_at")
+    status["last_candidate_report"] = json.loads(
+        _state_get("last_candidate_report", "{}") or "{}"
+    )
     return status
 
 
@@ -316,36 +347,135 @@ def _candidate_passes(report):
     )
 
 
+def _write_archive_market_review(m15, m1, feed):
+    """Describe historical OTC conditions even when execution data is unavailable.
+
+    This report identifies caution zones, not verified prediction failures. It
+    never invents outcomes or treats stale candles as current market prices.
+    """
+    if len(m15) < 200:
+        return None
+    close = pd.to_numeric(m15["close"], errors="coerce")
+    high = pd.to_numeric(m15["high"], errors="coerce")
+    low = pd.to_numeric(m15["low"], errors="coerce")
+    log_return = (close / close.shift(1)).apply(
+        lambda value: __import__("math").log(value) if pd.notna(value) and value > 0 else float("nan")
+    )
+    efficiency = (
+        (close - close.shift(20)).abs()
+        / close.diff().abs().rolling(20, min_periods=20).sum().replace(0, float("nan"))
+    )
+    volatility = log_return.rolling(20, min_periods=20).std()
+    volatility_base = log_return.rolling(96, min_periods=48).std().replace(0, float("nan"))
+    volatility_ratio = volatility / volatility_base
+    range_pct = (high - low) / close.replace(0, float("nan"))
+    high_vol = volatility_ratio >= volatility_ratio.quantile(0.95)
+    low_efficiency = efficiency <= efficiency.quantile(0.20)
+    extreme_range = range_pct >= range_pct.quantile(0.99)
+    report = {
+        "status": "ARCHIVE_PATTERN_REVIEW",
+        "source": "Pocket Option EUR/USD OTC stored chart history",
+        "feed_status": feed.get("status"),
+        "reviewed_at": _utc(),
+        "first_candle": m15.index[0].isoformat(),
+        "last_candle": m15.index[-1].isoformat(),
+        "m15_bars": int(len(m15)),
+        "m1_execution_bars": int(len(m1)),
+        "caution_zones": {
+            "relative_high_volatility_bars": int(high_vol.fillna(False).sum()),
+            "low_directional_efficiency_bars": int(low_efficiency.fillna(False).sum()),
+            "extreme_range_bars": int(extreme_range.fillna(False).sum()),
+        },
+        "interpretation": [
+            "High relative volatility can make short-horizon direction less stable.",
+            "Low directional efficiency can indicate choppy or mean-reverting conditions.",
+            "Extreme candle ranges can indicate abnormal movement and should reduce confidence.",
+        ],
+        "confirmed_model_failures": "NOT_ESTABLISHED_BY_OHLC_ONLY_REVIEW",
+        "execution_validation": (
+            "AVAILABLE_FROM_ARCHIVED_M1" if len(m1) else
+            "UNAVAILABLE: M1 execution candles are needed to verify the scheduled +60s entry and +15m expiry."
+        ),
+        "live_prediction_allowed": False,
+        "note": "Historical review only. These are caution zones, not proof of prediction failure or live market conditions.",
+    }
+    REVIEW_DIR.mkdir(parents=True, exist_ok=True)
+    (REVIEW_DIR / "latest_archive_market_review.json").write_text(
+        json.dumps(report, indent=2, allow_nan=False)
+    )
+    _state_set("last_archive_review_at", report["reviewed_at"])
+    _state_set("last_archive_market_review", json.dumps(report, allow_nan=False))
+    return report
+
+
 def _training_loop():
     from .engine import research
-    last_training_day = _state_get("last_training_day", "")
+    research_interval = max(
+        3600, int(os.environ.get("PHOENIX_OTC_RESEARCH_INTERVAL_SECONDS", "21600"))
+    )
     while not _training_stop.is_set():
         try:
             run_daily_review()
             feed = feed_status()
-            if feed["status"] != "CONNECTED":
-                with _lock:
-                    _runtime["training"] = {"status": "PAUSED", "detail": feed["detail"], "candidate": "Waiting for fresh authenticated OTC ticks."}
-                _training_stop.wait(60)
-                continue
             m1, m15 = load_verified_candles()
-            if len(m15) < MIN_M15_BARS or len(m1) < MIN_M15_BARS * 15 or not _has_locked_month_history(m15):
+            archive_review = _write_archive_market_review(m15, m1, feed)
+
+            if len(m15) < MIN_M15_BARS:
+                detail = (
+                    f"Only {len(m15)} verified historical M15 bars are archived; "
+                    f"{MIN_M15_BARS} are required for candidate training. "
+                    "The worker is checking the archive again automatically."
+                )
                 with _lock:
                     _runtime["training"] = {
-                        "status": "COLLECTING OTC DATA",
-                        "detail": f"{len(m15)} complete M15 bars and {len(m1)} M1 bars collected; need {MIN_M15_BARS} M15 bars, 15x M1 execution bars, and a prior-month development set plus 50+ newest-month lockbox bars.",
-                        "candidate": "No candidate trained; no non-OTC data fallback.",
+                        "status": "COLLECTING HISTORICAL OTC DATA",
+                        "detail": detail,
+                        "candidate": "No candidate trained; historical archive retained.",
                     }
                 _training_stop.wait(300)
                 continue
-            today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-            if last_training_day == today:
-                _training_stop.wait(900)
+
+            if len(m1) < MIN_M15_BARS * 15 or not _has_locked_month_history(m15):
+                detail = (
+                    f"Historical archive review completed on {len(m15)} M15 bars and "
+                    f"{len(m1)} M1 execution bars. Candidate training requires "
+                    f"{MIN_M15_BARS} M15 bars, at least {MIN_M15_BARS * 15} M1 bars, "
+                    "and a prior-month development set plus 50+ newest-month lockbox bars. "
+                    "No substitute feed or fabricated execution outcomes are used."
+                )
+                with _lock:
+                    _runtime["training"] = {
+                        "status": "ARCHIVE REVIEW ONLY",
+                        "detail": detail,
+                        "candidate": "Waiting for sufficient verified Pocket Option OTC execution history.",
+                        "archive_review": archive_review,
+                    }
+                _training_stop.wait(300)
                 continue
+
+            last_training_at = _state_get("last_training_at", "")
+            if last_training_at:
+                try:
+                    elapsed = (
+                        datetime.now(timezone.utc)
+                        - datetime.fromisoformat(last_training_at)
+                    ).total_seconds()
+                except ValueError:
+                    elapsed = research_interval
+                if elapsed < research_interval:
+                    _training_stop.wait(min(300, max(30, research_interval - elapsed)))
+                    continue
+
             candidate = CANDIDATE_DIR / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
             candidate.mkdir(parents=True, exist_ok=True)
+            data_mode = "LIVE + HISTORICAL OTC ARCHIVE" if feed["status"] == "CONNECTED" else "HISTORICAL OTC ARCHIVE"
             with _lock:
-                _runtime["training"] = {"status": "TRAINING", "detail": f"Researching OTC-only candidate on {len(m15)} M15 bars.", "candidate": str(candidate)}
+                _runtime["training"] = {
+                    "status": "TRAINING FROM " + ("LIVE/ARCHIVED DATA" if feed["status"] == "CONNECTED" else "STORED HISTORICAL DATA"),
+                    "detail": f"Researching an OTC-only candidate from {len(m15)} M15 and {len(m1)} M1 archived bars. Data mode: {data_mode}.",
+                    "candidate": str(candidate),
+                    "data_mode": data_mode,
+                }
             report = research(
                 "EURUSD", m15, payout=PAYOUT_ASSUMPTION, expiry_bars=1,
                 neutral_move=0.0, output_dir=str(candidate), feed_type=FEED_ID,
@@ -372,25 +502,39 @@ def _training_loop():
             else:
                 status = "CANDIDATE REJECTED"
                 detail = "Candidate did not pass minimum sample, directional accuracy, Wilson lower-bound, positive-expectancy and side-validation gates. Champion unchanged."
-            last_training_day = today
-            _state_set("last_training_day", today)
+            trained_at = _utc()
+            _state_set("last_training_at", trained_at)
             _state_set("last_candidate_report", json.dumps({
                 "status": status, "detail": detail, "rows_total": report.get("rows_total"),
                 "forced_direction_test": report.get("forced_direction_test"),
                 "qualified_side_validation": report.get("qualified_side_validation"),
                 "candidate_path": str(candidate),
+                "data_mode": data_mode,
+                "feed_status_at_training": feed["status"],
+                "trained_at": trained_at,
             }, allow_nan=False))
             with _lock:
-                _runtime["training"] = {"status": status, "detail": detail, "candidate": str(candidate)}
+                _runtime["training"] = {
+                    "status": status, "detail": detail, "candidate": str(candidate),
+                    "data_mode": data_mode, "last_training_at": trained_at,
+                }
         except Exception as exc:
             log.warning("OTC candidate training failed: %s", type(exc).__name__)
             with _lock:
-                _runtime["training"] = {"status": "RETRYING", "detail": f"OTC-only candidate research failed ({type(exc).__name__}); champion unchanged.", "candidate": "No promotion"}
+                _runtime["training"] = {
+                    "status": "RETRYING",
+                    "detail": f"OTC historical/live candidate research failed ({type(exc).__name__}); champion unchanged.",
+                    "candidate": "No promotion",
+                }
             _training_stop.wait(300)
             continue
-        _training_stop.wait(86400)
+        _training_stop.wait(min(300, research_interval))
     with _lock:
-        _runtime["training"] = {"status": "STOPPED", "detail": "Continuous learning disabled by user.", "candidate": "No automatic promotion while disabled."}
+        _runtime["training"] = {
+            "status": "STOPPED",
+            "detail": "Continuous learning disabled by user.",
+            "candidate": "No automatic promotion while disabled.",
+        }
 
 
 def start_training_job():
