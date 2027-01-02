@@ -237,6 +237,8 @@ private fun PhoenixApp(
     }
 
     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF102747), Night, Color(0xFF030814))))) {
+        ForexBackdrop(Modifier.matchParentSize())
+        Box(Modifier.matchParentSize().background(Color(0xB8050B18)))
         if (token.isBlank()) {
             LoginScreen(
                 loading = loading,
@@ -792,5 +794,139 @@ private fun CrownMark(modifier: Modifier = Modifier) {
         drawPath(path, Brush.linearGradient(listOf(GoldLight, Gold, Color(0xFF9C6B25))))
         drawLine(Color(0xFFFFE9B9), Offset(w * .2f, h * .84f), Offset(w * .8f, h * .84f), strokeWidth = h * .07f)
         drawCircle(Color(0xFFFFF0C7), radius = w * .045f, center = Offset(w * .50f, h * .12f))
+    }
+}
+
+@Composable
+private fun ForexBackdrop(modifier: Modifier = Modifier) {
+    var scene by remember { mutableStateOf(0) }
+    LaunchedEffect(Unit) { while (true) { delay(6800); scene = (scene + 1) % 5 } }
+    Crossfade(targetState = scene, animationSpec = tween(1300), label = "forex-scenes", modifier = modifier) { index ->
+        Canvas(Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            val bull = Green.copy(alpha = .12f)
+            val bear = Red.copy(alpha = .12f)
+            val gold = Gold.copy(alpha = .12f)
+            when (index) {
+                0, 1 -> {
+                    val c = if (index == 0) bull else bear
+                    val p = androidx.compose.ui.graphics.Path().apply {
+                        moveTo(w*.16f,h*.68f); lineTo(w*.25f,h*.47f); lineTo(w*.43f,h*.43f)
+                        lineTo(w*.52f,h*.32f); lineTo(w*.66f,h*.43f); lineTo(w*.78f,h*.49f)
+                        lineTo(w*.84f,h*.68f); lineTo(w*.75f,h*.76f); lineTo(w*.66f,h*.70f)
+                        lineTo(w*.61f,h*.88f); lineTo(w*.55f,h*.88f); lineTo(w*.52f,h*.69f)
+                        lineTo(w*.36f,h*.70f); lineTo(w*.32f,h*.88f); lineTo(w*.26f,h*.88f)
+                        lineTo(w*.27f,h*.69f); close()
+                    }
+                    drawPath(p,c)
+                    val horns = androidx.compose.ui.graphics.Path().apply {
+                        moveTo(w*.45f,h*.45f); cubicTo(w*.37f,h*.22f,w*.28f,h*.22f,w*.22f,h*.32f)
+                        moveTo(w*.63f,h*.44f); cubicTo(w*.70f,h*.20f,w*.80f,h*.22f,w*.84f,h*.34f)
+                    }
+                    drawPath(horns,c,style=androidx.compose.ui.graphics.drawscope.Stroke(width=7.dp.toPx()))
+                }
+                2 -> for (i in 0..17) {
+                    val x = w*(.08f+i*.049f)
+                    val top = h*(.35f+((i*7)%4)*.035f)-(i%5)*h*.035f
+                    val bottom = top+h*(.10f+((i*3)%4)*.025f)
+                    val c = if (i%4==1) bear else bull
+                    drawLine(c,Offset(x,top-h*.04f),Offset(x,bottom+h*.04f),strokeWidth=2.dp.toPx())
+                    drawRect(c,Offset(x-4.dp.toPx(),top),androidx.compose.ui.geometry.Size(8.dp.toPx(),bottom-top))
+                }
+                3 -> for(i in 0..5) {
+                    val x=w*(.18f+i*.13f); val y=h*(.45f+(i%2)*.04f)
+                    drawLine(gold,Offset(x,y-h*.15f),Offset(x,y+h*.15f),strokeWidth=2.dp.toPx())
+                    drawLine(gold,Offset(x-w*.025f,y),Offset(x+w*.025f,y),strokeWidth=6.dp.toPx())
+                }
+                else -> {
+                    val path=androidx.compose.ui.graphics.Path().apply {
+                        moveTo(w*.05f,h*.72f); cubicTo(w*.22f,h*.70f,w*.23f,h*.56f,w*.37f,h*.60f)
+                        cubicTo(w*.53f,h*.64f,w*.55f,h*.35f,w*.70f,h*.42f)
+                        cubicTo(w*.83f,h*.48f,w*.87f,h*.20f,w*.96f,h*.25f)
+                    }
+                    drawPath(path,bull,style=androidx.compose.ui.graphics.drawscope.Stroke(width=4.dp.toPx()))
+                    for(i in 0..4) drawLine(gold.copy(alpha=.07f),Offset(0f,h*(.2f+i*.15f)),Offset(w,h*(.2f+i*.15f)),strokeWidth=1.dp.toPx())
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MoreScreen(modifier: Modifier, onDiagnostics: () -> Unit, onNotifications: () -> Unit, onSettings: () -> Unit) {
+    Column(modifier.fillMaxSize().padding(17.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        PageHeader("CONTROL CENTRE", "DIAGNOSTICS · NOTIFICATIONS · SECURITY")
+        MoreAction("SYSTEM DIAGNOSTICS", "Run component checks and inspect real backend health.", "⌁", onDiagnostics)
+        MoreAction("NOTIFICATION MANAGEMENT", "Control important messages and system alert preferences.", "♧", onNotifications)
+        MoreAction("ACCOUNT & SECURITY", "Refresh connection or securely disconnect this device.", "⚙", onSettings)
+        PremiumCard {
+            Text("PROTECTED AREAS", color = GoldLight, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(7.dp))
+            Text("OneBrain, learning, market data and trading safety are view-only. Telegram delivery, diagnostics, notifications and account security are user-controlled.", color = Muted, fontSize = 10.sp, lineHeight = 16.sp)
+        }
+    }
+}
+
+@Composable
+private fun MoreAction(title: String, detail: String, glyph: String, onClick: () -> Unit) {
+    Surface(modifier = Modifier.fillMaxWidth().shadow(8.dp, RoundedCornerShape(17.dp)).clickable(onClick = onClick),
+        shape = RoundedCornerShape(17.dp), color = Panel,
+        border = androidx.compose.foundation.BorderStroke(1.dp, Gold.copy(alpha = .48f)), shadowElevation = 7.dp) {
+        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Surface(shape = RoundedCornerShape(12.dp), color = Color(0xFF342A1C), border = androidx.compose.foundation.BorderStroke(1.dp, Gold.copy(alpha = .55f))) {
+                Text(glyph, color = GoldLight, fontSize = 20.sp, modifier = Modifier.padding(11.dp))
+            }
+            Spacer(Modifier.width(13.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, color = GoldLight, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = .7.sp)
+                Spacer(Modifier.height(4.dp))
+                Text(detail, color = Muted, fontSize = 9.sp, lineHeight = 14.sp)
+            }
+            Text("›", color = Gold, fontSize = 25.sp)
+        }
+    }
+}
+
+@Composable
+private fun DiagnosticsScreen(state: PhoenixState, modifier: Modifier, onRun: () -> Unit) {
+    LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(17.dp,18.dp,17.dp,24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item { PageHeader("SYSTEM DIAGNOSTICS", "USER-CONTROLLED HEALTH CHECKS") }
+        item { LuxuryButton("RUN DIAGNOSTICS", onRun, Modifier.fillMaxWidth()) }
+        item { Text("LAST CHECK · " + state.diagnosticsAt, color = Muted, fontSize = 8.sp) }
+        if (state.diagnostics.isEmpty()) item { PremiumCard { Text("Run diagnostics to retrieve verified gateway, feed, brain, Telegram and database status.", color = Muted, fontSize = 10.sp) } }
+        else items(state.diagnostics) { line -> PremiumCard { Text(line, color = if (line.startsWith("PASS")) Green else GoldLight, fontSize = 10.sp, lineHeight = 16.sp) } }
+    }
+}
+
+@Composable
+private fun NotificationsScreen(state: PhoenixState, modifier: Modifier, onToggle: (String, Boolean) -> Unit) {
+    Column(modifier.fillMaxSize().padding(17.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
+        PageHeader("NOTIFICATIONS", "MESSAGE & ALERT PREFERENCES")
+        listOf(Triple("important_messages", "IMPORTANT MESSAGES", "Critical system and learning notices"),
+            Triple("system_alerts", "SYSTEM ALERTS", "Connection and diagnostics alerts"),
+            Triple("prediction_updates", "PREDICTION UPDATES", "New canonical journal records")).forEach { (key,title,detail) ->
+            PremiumCard {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(title, color = GoldLight, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(4.dp)); Text(detail, color = Muted, fontSize = 9.sp)
+                    }
+                    Switch(checked = state.notificationPrefs[key] ?: true, onCheckedChange = { onToggle(key,it) }, colors = SwitchDefaults.colors(checkedThumbColor = Green, checkedTrackColor = Green.copy(alpha=.35f)))
+                }
+            }
+        }
+        if (state.error.isNotBlank()) Text(state.error, color = Red, fontSize = 9.sp)
+    }
+}
+
+@Composable
+private fun LuxuryButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Surface(modifier = modifier.shadow(7.dp, RoundedCornerShape(13.dp)).clickable(onClick = onClick),
+        shape = RoundedCornerShape(13.dp), color = Gold,
+        border = androidx.compose.foundation.BorderStroke(1.dp, GoldLight), shadowElevation = 7.dp) {
+        Box(Modifier.background(Brush.verticalGradient(listOf(Color(0xFFFFE7A5), Color(0xFFE4B45B), Color(0xFF9E6B2D)))).padding(vertical = 15.dp, horizontal = 17.dp), contentAlignment = Alignment.Center) {
+            Text(label, color = Night, fontSize = 10.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp)
+        }
     }
 }
