@@ -19,11 +19,19 @@ from pathlib import Path
 from typing import Any
 
 import pandas as pd
+import joblib
+import numpy as np
+from sklearn.impute import SimpleImputer
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import accuracy_score, balanced_accuracy_score, f1_score, log_loss
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
 
 log = logging.getLogger("phoenix3.external_history_archive")
 
 DB_PATH = Path(os.environ.get("PHOENIX_EXTERNAL_HISTORY_DB", "/data/phoenix3_external_fx_history.sqlite3"))
 REPORT_PATH = Path(os.environ.get("PHOENIX_EXTERNAL_HISTORY_REPORT", "/data/phoenix3_external_fx_archive_report.json"))
+MODEL_DIR = Path(os.environ.get("PHOENIX_EXTERNAL_HISTORY_MODEL_DIR", "/data/phoenix3_external_fx_models"))
 START_DATE = date.fromisoformat(os.environ.get("PHOENIX_EXTERNAL_HISTORY_START", "2020-01-01"))
 REQUEST_PAUSE_SECONDS = max(5, int(os.environ.get("PHOENIX_EXTERNAL_HISTORY_REQUEST_PAUSE", "15")))
 RETRY_SECONDS = max(60, int(os.environ.get("PHOENIX_EXTERNAL_HISTORY_RETRY_SECONDS", "300")))
@@ -222,6 +230,110 @@ def _record_error(symbol: str, exc: Exception):
         )
 
 
+def _train_historical_research_model(symbol: str, frame: pd.DataFrame) -> dict[str, Any]:
+    """Fit an isolated next-M15-bar research model; never an OTC/live signal model."""
+    if len(frame) < 600:
+        return {"status": "COLLECTING_HISTORY", "bars_available": int(len(frame)),
+                "minimum_bars": 600, "model_used_for_signals": False}
+    close = pd.to_numeric(frame["close"], errors="coerce")
+    open_ = pd.to_numeric(frame["open"], errors="coerce")
+    high = pd.to_numeric(frame["high"], errors="coerce")
+    low = pd.to_numeric(frame["low"], errors="coerce")
+    log_return = np.log(close / close.shift(1))
+    candle_range = (high - low).replace(0, np.nan)
+    features = pd.DataFrame(index=frame.index)
+    for lag in (1, 2, 4, 8, 16):
+        features[f"log_return_lag_{lag}"] = log_return.shift(lag - 1)
+    for window in (8, 20, 32, 96):
+        features[f"volatility_{window}"] = log_return.rolling(window, min_periods=window).std()
+    features["momentum_4"] = np.log(close / close.shift(4))
+    features["momentum_16"] = np.log(close / close.shift(16))
+    features["body_to_range"] = (close - open_).abs() / candle_range
+    features["signed_body_to_range"] = (close - open_) / candle_range
+    features["upper_wick_to_range"] = (high - frame[["open", "close"]].max(axis=1)) / candle_range
+    features["lower_wick_to_range"] = (frame[["open", "close"]].min(axis=1) - low) / candle_range
+    features["close_location"] = (close - low) / candle_range
+    features["trend_distance_32"] = close / close.rolling(32, min_periods=32).mean() - 1.0
+    features["directional_efficiency_16"] = (
+        (close - close.shift(16)).abs()
+        / close.diff().abs().rolling(16, min_periods=16).sum().replace(0, np.nan)
+    )
+    future_return = np.log(close.shift(-1) / close)
+    neutral_band = log_return.rolling(32, min_periods=32).std() * 0.10
+    labels = pd.Series(
+        np.select([future_return > neutral_band, future_return < -neutral_band], [1, -1], default=0),
+        index=frame.index,
+        dtype="int64",
+    )
+    valid = features.replace([np.inf, -np.inf], np.nan).notna().all(axis=1) & future_return.notna() & neutral_band.notna()
+    x = features.loc[valid]
+    y = labels.loc[valid]
+    if len(x) < 500 or y.nunique() < 2:
+        return {"status": "INSUFFICIENT_CLASS_HISTORY", "usable_rows": int(len(x)),
+                "classes_present": sorted(int(v) for v in y.unique()),
+                "model_used_for_signals": False}
+    n = len(x)
+    train_end = int(n * 0.70)
+    validation_end = int(n * 0.85)
+    # Purge one bar at each boundary because labels look one M15 bar ahead.
+    train_x, train_y = x.iloc[:max(0, train_end - 1)], y.iloc[:max(0, train_end - 1)]
+    validation_x, validation_y = x.iloc[train_end + 1:max(train_end + 1, validation_end - 1)], y.iloc[train_end + 1:max(train_end + 1, validation_end - 1)]
+    test_x, test_y = x.iloc[validation_end + 1:], y.iloc[validation_end + 1:]
+    if len(train_x) < 300 or len(validation_x) < 50 or len(test_x) < 50 or train_y.nunique() < 2:
+        return {"status": "INSUFFICIENT_CHRONOLOGICAL_SPLIT", "usable_rows": int(n),
+                "train_rows": int(len(train_x)), "validation_rows": int(len(validation_x)),
+                "test_rows": int(len(test_x)), "model_used_for_signals": False}
+    model = make_pipeline(
+        SimpleImputer(strategy="median"),
+        StandardScaler(),
+        LogisticRegression(max_iter=1200, class_weight="balanced", random_state=41),
+    )
+    model.fit(train_x, train_y)
+    classes = np.array([-1, 0, 1], dtype=int)
+
+    def evaluate(part_x, part_y):
+        raw = model.predict_proba(part_x)
+        probabilities = np.full((len(part_x), 3), 1e-8, dtype=float)
+        for column, class_value in enumerate(model[-1].classes_):
+            probabilities[:, int(class_value) + 1] = raw[:, column]
+        probabilities /= probabilities.sum(axis=1, keepdims=True)
+        predicted = classes[np.argmax(probabilities, axis=1)]
+        one_hot = np.eye(3)[np.searchsorted(classes, part_y.to_numpy(dtype=int))]
+        return {
+            "rows": int(len(part_y)),
+            "accuracy_pct": float(100.0 * accuracy_score(part_y, predicted)),
+            "balanced_accuracy_pct": float(100.0 * balanced_accuracy_score(part_y, predicted)),
+            "macro_f1_pct": float(100.0 * f1_score(part_y, predicted, labels=classes, average="macro", zero_division=0)),
+            "log_loss": float(log_loss(part_y, probabilities, labels=classes)),
+            "brier_score": float(np.mean(np.sum((probabilities - one_hot) ** 2, axis=1))),
+            "directional_coverage_pct": float(100.0 * np.mean(predicted != 0)),
+        }
+
+    MODEL_DIR.mkdir(parents=True, exist_ok=True)
+    artifact = MODEL_DIR / f"{symbol}_historical_research.joblib"
+    temporary = artifact.with_suffix(".joblib.tmp")
+    joblib.dump(model, temporary)
+    os.replace(temporary, artifact)
+    return {
+        "status": "RESEARCH_ONLY_MODEL_TRAINED",
+        "feed_id": FEED_ID,
+        "target": "Next M15 Dukascopy BID close-to-close direction",
+        "features": int(x.shape[1]),
+        "train_rows": int(len(train_x)),
+        "validation": evaluate(validation_x, validation_y),
+        "locked_chronological_test": evaluate(test_x, test_y),
+        "train_end": train_x.index[-1].isoformat(),
+        "validation_end": validation_x.index[-1].isoformat(),
+        "test_start": test_x.index[0].isoformat(),
+        "test_end": test_x.index[-1].isoformat(),
+        "purged_boundary_bars": 2,
+        "artifact": str(artifact),
+        "model_used_for_signals": False,
+        "model_promotion_allowed": False,
+        "note": "Separate historical research model only. Never used for Pocket Option OTC predictions, settlement, or live signals.",
+    }
+
+
 def _research_symbol(symbol: str) -> dict[str, Any]:
     with _connect() as db:
         rows = db.execute(
@@ -270,8 +382,10 @@ def _research_symbol(symbol: str) -> dict[str, Any]:
             "mean_next_bar_return": float(sample.mean()) if len(sample) else None,
             "median_next_bar_return": float(sample.median()) if len(sample) else None,
         }
+    model_research = _train_historical_research_model(symbol, frame)
     report = {
         "status": "HISTORICAL_PATTERN_RESEARCH",
+        "model_research": model_research,
         "provider": "Dukascopy",
         "feed_id": FEED_ID,
         "price_basis": _PRICE_BASIS,
