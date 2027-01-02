@@ -55,13 +55,16 @@ public class MainActivity extends Activity {
     private ApiServer api;
     private TextView cloudStatus;
     private SharedPreferences preferences;
-    private ScheduledExecutorService relayExecutor;
-    private volatile long lastRelayedId = 0;
+    private static volatile long lastRelayedId = 0;
+    private static volatile MainActivity activeActivity;
+    private static volatile Store sharedStore;
 
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        activeActivity = this;
         store = new Store();
+        sharedStore = store;
         preferences = getSharedPreferences("phoenix30pro_bridge", MODE_PRIVATE);
         api = new ApiServer(store);
         api.start();
@@ -232,24 +235,20 @@ public class MainActivity extends Activity {
         Intent keepAlive = new Intent(this, BridgeKeepAliveService.class);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(keepAlive);
         else startService(keepAlive);
-        if (relayExecutor != null && !relayExecutor.isShutdown()) return;
-        relayExecutor = Executors.newSingleThreadScheduledExecutor();
-        relayExecutor.scheduleWithFixedDelay(this::relayBatch, 0, 2, TimeUnit.SECONDS);
     }
 
     private synchronized void stopRelay() {
-        if (relayExecutor != null) {
-            relayExecutor.shutdownNow();
-            relayExecutor = null;
-        }
         stopService(new Intent(this, BridgeKeepAliveService.class));
-        if (cloudStatus != null) cloudStatus.setText("Cloud relay stopped. Tap Connect cloud to resume.");
+        if (cloudStatus != null) cloudStatus.setText("Cloud relay stopped. Reopen Pocket Option to resume.");
     }
 
-    private void relayBatch() {
-        String feedKey = preferences.getString("feed_key", "");
+    static void relayBatchFromService(android.content.Context context) {
+        Store relayStore = sharedStore;
+        if (relayStore == null) return;
+        SharedPreferences prefs = context.getSharedPreferences("phoenix30pro_bridge", MODE_PRIVATE);
+        String feedKey = prefs.getString("feed_key", "");
         if (feedKey == null || feedKey.isEmpty()) return;
-        JSONObject health = store.health();
+        JSONObject health = relayStore.health();
         String host = health.optString("websocketHost", "");
         if (!health.optBoolean("authenticated") || !health.optBoolean("websocketConnected")
                 || !host.matches("(?i)(demo-)?api-[a-z0-9-]+\\.po\\.market")) {
@@ -257,10 +256,10 @@ public class MainActivity extends Activity {
                 : !health.optBoolean("websocketSeen") ? "Waiting for Pocket Option market socket"
                 : !health.optBoolean("websocketConnected") ? "Pocket Option market socket disconnected"
                 : "Waiting for Pocket Option success-auth confirmation";
-            runOnUiThread(() -> cloudStatus.setText("Cloud relay: " + detail));
+            postRelayStatus("Cloud relay: " + detail);
             return;
         }
-        JSONArray events = store.events(lastRelayedId);
+        JSONArray events = relayStore.events(lastRelayedId);
         JSONArray ticks = new JSONArray();
         JSONArray history = new JSONArray();
         long maxId = lastRelayedId;
@@ -310,16 +309,23 @@ public class MainActivity extends Activity {
                 int accepted = response.optInt("accepted", 0);
                 int acceptedHistory = response.optInt("accepted_history", 0);
                 String mode = response.optString("market_mode", health.optString("marketMode"));
-                runOnUiThread(() -> cloudStatus.setText("Cloud relay: " + mode + " connected · ticks " + accepted
-                    + " · candles " + acceptedHistory + " · authenticated"));
+                postRelayStatus("Cloud relay: " + mode + " connected · ticks " + accepted
+                    + " · candles " + acceptedHistory + " · authenticated");
             } else if (code == 401) {
-                runOnUiThread(() -> cloudStatus.setText("Cloud relay key rejected. Reconnect with your dashboard key."));
+                postRelayStatus("Cloud relay key rejected. Reconnect with your dashboard key.");
             } else {
-                runOnUiThread(() -> cloudStatus.setText("Cloud relay HTTP " + code + " · feed not accepted"));
+                postRelayStatus("Cloud relay HTTP " + code + " · feed not accepted");
             }
             connection.disconnect();
         } catch (Exception e) {
-            runOnUiThread(() -> cloudStatus.setText("Cloud relay retrying · " + e.getClass().getSimpleName()));
+            postRelayStatus("Cloud relay retrying · " + e.getClass().getSimpleName());
+        }
+    }
+
+    private static void postRelayStatus(String message) {
+        MainActivity activity = activeActivity;
+        if (activity != null && activity.cloudStatus != null) {
+            activity.runOnUiThread(() -> activity.cloudStatus.setText(message));
         }
     }
 
@@ -358,6 +364,7 @@ public class MainActivity extends Activity {
         // The foreground bridge service owns the user's requested background lifetime.
         // Do not stop the relay merely because Android destroys the Activity window.
         // Explicit "Stop relay" remains the user's control to stop the service and worker.
+        if (activeActivity == this) activeActivity = null;
         super.onDestroy();
     }
 
