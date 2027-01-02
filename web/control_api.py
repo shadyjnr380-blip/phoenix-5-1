@@ -428,15 +428,15 @@ def _market_feed_status(mode: str, symbol: str) -> dict[str, Any]:
             WHERE t.account_mode=h.account_mode AND t.symbol=h.symbol) AS latest_ms
             FROM market_feed_heartbeats h WHERE h.account_mode=? AND h.symbol=?""", (mode,symbol)).fetchone()
     if row is None or not row["latest_ms"]:
-        return {"status":"NOT CONNECTED","detail":f"No accepted fresh {mode} {symbol} ticks yet."}
+        return {"status":"NOT CONNECTED","account_mode":mode,"symbol":symbol,"detail":f"No accepted fresh {mode} {symbol} ticks yet."}
     age = now_ms-int(row["latest_ms"])
     try:
         heartbeat_age = (datetime.now(timezone.utc)-datetime.fromisoformat(row["last_seen_at"])).total_seconds()*1000
     except (TypeError,ValueError):
-        return {"status":"STALE / OFFLINE","detail":"Feed heartbeat timestamp is invalid."}
+        return {"status":"STALE / OFFLINE","account_mode":mode,"symbol":symbol,"detail":"Feed heartbeat timestamp is invalid."}
     if not row["authenticated"] or not row["websocket_connected"] or age < -5000 or age > 20000 or heartbeat_age > 30000:
-        return {"status":"STALE / OFFLINE","detail":f"{mode} {symbol} feed is not fresh and authenticated (tick age {age} ms)."}
-    return {"status":"CONNECTED","detail":f"Verified {mode} {symbol} feed accepted; latest tick {age} ms old."}
+        return {"status":"STALE / OFFLINE","account_mode":mode,"symbol":symbol,"detail":f"{mode} {symbol} feed is not fresh and authenticated (tick age {age} ms)."}
+    return {"status":"CONNECTED","account_mode":mode,"symbol":symbol,"detail":f"Verified {mode} {symbol} feed accepted; latest tick {age} ms old."}
 
 def _adapter(name: str):
     try:
@@ -531,9 +531,22 @@ def status(_: None = Depends(require_read_access)):
     stop_signal_adapter = _adapter("phoenix3.pocket_option_runtime:stop_signal_loop")
     train_adapter = _adapter("phoenix3.pocket_option_runtime:start_training_job")
     stop_train_adapter = _adapter("phoenix3.pocket_option_runtime:stop_training_job")
-    feed_ready = feed["status"] == "CONNECTED"
+    # The currently validated champion is DEMO EURUSD OTC M15 only.
+    # Never route LIVE or another pair into that model until a separately
+    # trained and promoted matching model exists.
+    feed_ready = (feed["status"] == "CONNECTED"
+                  and feed.get("account_mode") == "DEMO"
+                  and feed.get("symbol") == "EURUSD_OTC")
     return {
         "feed": feed,
+        "prediction_route": {
+            "status": "READY" if feed_ready and model.get("status") == "READY" else "BLOCKED",
+            "detail": ("Matching validated DEMO EURUSD OTC model route available." if feed_ready and model.get("status") == "READY"
+                       else "No validated model for this exact pair/account-mode/timeframe. Feed ingestion remains isolated; predictions are blocked until that model is trained and promoted."),
+            "account_mode": feed.get("account_mode", "UNKNOWN"),
+            "symbol": feed.get("symbol", "UNKNOWN"),
+            "timeframe_s": None,
+        },
         "signals": signals,
         "training": training,
         "model": model,
