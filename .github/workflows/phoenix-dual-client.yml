@@ -45,18 +45,51 @@ jobs:
           node --check /tmp/phoenix-web-inline.js
       - name: Package website source
         run: zip -qr phoenix-website-source.zip web/
-      - name: Compile native PHOENIX Android app
+      - name: Verify Android/backend endpoint contract
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          api = Path("web/control_api.py").read_text(encoding="utf-8")
+          feature = Path("web/feature_api.py").read_text(encoding="utf-8")
+          client = Path("pocket-bridge-android/control-app/src/main/java/com/phoenix/control/MainActivity.kt").read_text(encoding="utf-8")
+          required = [
+              '@router.get("/api/learning/report")',
+              '@router.get("/api/notifications")',
+              '@router.post("/api/notifications/{notification_id}/read")',
+              '@router.delete("/api/notifications/{notification_id}")',
+              '@router.post("/api/telegram/delivery")',
+              '@router.post("/api/diagnostics/check")',
+              '@router.get("/api/diagnostics")',
+              '@router.get("/api/market/candles")',
+          ]
+          missing = [route for route in required if route not in feature]
+          if "app.include_router(feature_router)" not in api or missing:
+              raise SystemExit(f"Backend mobile API contract incomplete: {missing}")
+          for route in ["/api/learning/report", "/api/notifications", "/api/telegram/delivery", "/api/diagnostics", "/api/market/candles"]:
+              if route not in client:
+                  raise SystemExit(f"Android client route missing: {route}")
+          PY
+      - name: Compile native PHOENIX Android and Pocket Bridge apps
         working-directory: pocket-bridge-android
-        run: gradle :control-app:assembleDebug --no-daemon
-      - name: Verify native APK
+        run: gradle :control-app:assembleDebug :app:assembleDebug --no-daemon
+      - name: Verify both APKs
         run: |
           test -s pocket-bridge-android/control-app/build/outputs/apk/debug/control-app-debug.apk
+          test -s pocket-bridge-android/app/build/outputs/apk/debug/app-debug.apk
           ls -lh pocket-bridge-android/control-app/build/outputs/apk/debug/control-app-debug.apk
+          ls -lh pocket-bridge-android/app/build/outputs/apk/debug/app-debug.apk
           sha256sum pocket-bridge-android/control-app/build/outputs/apk/debug/control-app-debug.apk
+          sha256sum pocket-bridge-android/app/build/outputs/apk/debug/app-debug.apk
       - uses: actions/upload-artifact@v4
         with:
           name: phoenix-intelligence-3-pro-dual-client-apk
           path: pocket-bridge-android/control-app/build/outputs/apk/debug/control-app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: phoenix-pocket-bridge-apk
+          path: pocket-bridge-android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
       - uses: actions/upload-artifact@v4
