@@ -481,6 +481,9 @@ async def ingest_market_feed(request: Request, x_feed_key: str | None = Header(d
     if selected_period not in allowed_periods:
         raise HTTPException(status_code=422, detail="The selected candle timeframe is not verified.")
     history_batches, ticks = payload.get("history", []), payload.get("ticks")
+    selected_symbol = str(payload.get("selected_symbol", "")).upper()
+    if not re.fullmatch(r"[A-Z]{6}(?:_OTC)?", selected_symbol):
+        raise HTTPException(status_code=422, detail="The currently selected Pocket Option pair has not been identified.")
     if not isinstance(history_batches, list) or len(history_batches) > 8:
         raise HTTPException(status_code=422, detail="History batch must contain at most 8 candle events.")
     if not isinstance(ticks, list) or len(ticks) > 100:
@@ -491,6 +494,12 @@ async def ingest_market_feed(request: Request, x_feed_key: str | None = Header(d
     accepted = accepted_history = 0
     accepted_symbols: dict[str,int] = {}
     with _db() as con:
+        con.execute("""INSERT INTO market_feed_selection
+            (id,market_mode,symbol,timeframe_s,websocket_host,reported_at)
+            VALUES(1,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
+            market_mode=excluded.market_mode,symbol=excluded.symbol,timeframe_s=excluded.timeframe_s,
+            websocket_host=excluded.websocket_host,reported_at=excluded.reported_at""",
+            (mode,selected_symbol,selected_period,host,_utc()))
         for batch in history_batches:
             if not isinstance(batch, dict):
                 continue
@@ -576,8 +585,10 @@ async def ingest_market_feed(request: Request, x_feed_key: str | None = Header(d
                 authenticated=1,websocket_connected=1,websocket_host=excluded.websocket_host,last_seen_at=excluded.last_seen_at""",
                 (host,_utc()))
     feed_statuses=[_market_feed_status(mode,symbol) for symbol in accepted_symbols]
-    return {"ok":True,"market_mode":mode,"websocket_host":host,"accepted":accepted,
-            "accepted_history":accepted_history,"feeds":feed_statuses,
+    selected_status=_market_feed_status(mode,selected_symbol)
+    return {"ok":True,"market_mode":mode,"selected_symbol":selected_symbol,
+            "websocket_host":host,"accepted":accepted,"accepted_history":accepted_history,
+            "selected_feed":selected_status,"feeds":feed_statuses,
             "detail":"Market data is stored in isolated account-mode and symbol partitions; prediction routing requires an exact validated model."}
 
 
@@ -626,7 +637,7 @@ def _adapter(name: str):
 def _feed_status() -> dict[str, str]:
     with _db() as con:
         try:
-            selected = con.execute("SELECT market_mode,symbol FROM market_feed_heartbeats ORDER BY last_seen_at DESC LIMIT 1").fetchone()
+            selected = con.execute("SELECT market_mode,symbol FROM market_feed_selection WHERE id=1").fetchone()
         except sqlite3.OperationalError:
             selected = None
     if selected is not None:
