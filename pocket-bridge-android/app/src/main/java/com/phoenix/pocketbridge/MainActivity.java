@@ -169,7 +169,8 @@ public class MainActivity extends Activity {
     }
 
     @Override protected void onPause() {
-        if (web != null) web.onPause();
+        // Keep WebView timers and the authenticated market socket alive while the
+        // foreground relay service is active in the background.
         super.onPause();
     }
 
