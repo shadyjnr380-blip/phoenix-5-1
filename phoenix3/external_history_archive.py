@@ -302,6 +302,18 @@ def _train_historical_research_model(symbol: str, frame: pd.DataFrame) -> dict[s
                 "test_rows": int(len(test_x)), "model_used_for_signals": False}
     classes = np.array([-1, 0, 1], dtype=int)
 
+    def wilson_interval_pct(successes: int, total: int) -> list[float] | None:
+        """95% Wilson interval for ordinary accuracy; not a balanced-accuracy CI."""
+        if total <= 0:
+            return None
+        z = 1.959963984540054
+        p = successes / total
+        denominator = 1.0 + (z * z / total)
+        centre = (p + z * z / (2.0 * total)) / denominator
+        margin = (z * np.sqrt((p * (1.0 - p) / total) + (z * z / (4.0 * total * total)))) / denominator
+        return [round(100.0 * max(0.0, centre - margin), 2),
+                round(100.0 * min(1.0, centre + margin), 2)]
+
     def evaluate(model, part_x, part_y):
         raw = model.predict_proba(part_x)
         probabilities = np.full((len(part_x), 3), 1e-8, dtype=float)
@@ -310,9 +322,11 @@ def _train_historical_research_model(symbol: str, frame: pd.DataFrame) -> dict[s
         probabilities /= probabilities.sum(axis=1, keepdims=True)
         predicted = classes[np.argmax(probabilities, axis=1)]
         one_hot = np.eye(3)[np.searchsorted(classes, part_y.to_numpy(dtype=int))]
+        correct = int(np.sum(predicted == part_y.to_numpy(dtype=int)))
         return {
             "rows": int(len(part_y)),
             "accuracy_pct": float(100.0 * accuracy_score(part_y, predicted)),
+            "accuracy_95pct_wilson_interval_pct": wilson_interval_pct(correct, len(part_y)),
             "balanced_accuracy_pct": float(100.0 * balanced_accuracy_score(part_y, predicted)),
             "macro_f1_pct": float(100.0 * f1_score(part_y, predicted, labels=classes, average="macro", zero_division=0)),
             "log_loss": float(log_loss(part_y, probabilities, labels=classes)),
