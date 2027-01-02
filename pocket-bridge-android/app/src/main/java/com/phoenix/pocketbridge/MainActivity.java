@@ -252,7 +252,9 @@ public class MainActivity extends Activity {
         JSONObject health = store.health();
         try {
             JSONObject diagnostic = new JSONObject(health.toString());
-            diagnostic.put("symbol", "EURUSD_otc");
+            diagnostic.put("symbol", health.optString("latestSymbol", ""));
+            diagnostic.put("accountMode", health.optString("accountMode", "UNKNOWN"));
+            diagnostic.put("timeframeSeconds", health.optInt("selectedTimeframeSeconds", 0));
             diagnostic.put("diagnosticDetail", "frames=" + health.optInt("textFrameCount") + "/" + health.optInt("binaryFrameCount")
                 + "; namespace=" + health.optString("lastParserNamespace", "/")
                 + "; parser_event=" + health.optString("lastParserEvent", "none"));
@@ -276,12 +278,20 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> cloudStatus.setText("Cloud diagnostics retrying · " + diagnosticError.getClass().getSimpleName()));
             return;
         }
+        String selectedSymbol = health.optString("latestSymbol", "").trim().toUpperCase(java.util.Locale.US);
+        String accountMode = health.optString("accountMode", "UNKNOWN").trim().toUpperCase(java.util.Locale.US);
+        String socketHost = health.optString("websocketHost", "").toLowerCase(java.util.Locale.US);
+        boolean supportedHost = socketHost.endsWith(".po.market") || socketHost.equals("po.market")
+                || socketHost.endsWith(".pocketoption.com") || socketHost.equals("pocketoption.com");
         if (!health.optBoolean("authenticated") || !health.optBoolean("websocketConnected")
-                || !"demo-api-eu.po.market".equals(health.optString("websocketHost"))) {
+                || !supportedHost || !selectedSymbol.matches("[A-Z]{6}(_OTC)?")
+                || !("DEMO".equals(accountMode) || "LIVE".equals(accountMode))) {
             String detail = !health.optBoolean("hookInstalled") ? "WebSocket hook not installed"
                 : !health.optBoolean("websocketSeen") ? "Waiting for Pocket Option market socket"
                 : !health.optBoolean("websocketConnected") ? "Pocket Option socket is not open"
-                : !("demo-api-eu.po.market".equals(health.optString("websocketHost"))) ? "Unexpected Pocket Option socket host: " + health.optString("websocketHost")
+                : !supportedHost ? "Unverified Pocket Option socket host: " + health.optString("websocketHost")
+                : !selectedSymbol.matches("[A-Z]{6}(_OTC)?") ? "Waiting for selected market identification"
+                : !("DEMO".equals(accountMode) || "LIVE".equals(accountMode)) ? "Waiting for verified DEMO/LIVE account mode"
                 : "Waiting for Pocket Option success-auth confirmation";
             runOnUiThread(() -> cloudStatus.setText("Cloud relay: " + detail + " · diagnostics sent"));
             return;
@@ -296,19 +306,21 @@ public class MainActivity extends Activity {
                 maxId = Math.max(maxId, event.optLong("id", maxId));
                 if ("price_tick".equals(event.optString("type"))) {
                     JSONObject data = event.optJSONObject("data");
-                    if (data == null || !"EURUSD_otc".equalsIgnoreCase(data.optString("symbol"))) continue;
+                    if (data == null || !selectedSymbol.equalsIgnoreCase(data.optString("symbol"))) continue;
                     JSONObject tick = new JSONObject();
                     tick.put("timestamp", data.optDouble("timestamp"));
                     tick.put("price", data.optDouble("price"));
                     ticks.put(tick);
                 } else if ("history_candles".equals(event.optString("type"))) {
                     JSONObject data = event.optJSONObject("data");
-                    if (data != null && "EURUSD_otc".equals(data.optString("symbol")) && history.length() < 2) history.put(data);
+                    if (data != null && selectedSymbol.equalsIgnoreCase(data.optString("symbol")) && history.length() < 8) history.put(data);
                 }
             }
             JSONObject payload = new JSONObject();
-            payload.put("symbol", "EURUSD_otc");
-            payload.put("source", "Pocket Option EUR/USD OTC");
+            payload.put("symbol", selectedSymbol);
+            payload.put("account_mode", accountMode);
+            payload.put("timeframe_s", health.optInt("selectedTimeframeSeconds", 0));
+            payload.put("source", "Pocket Option " + accountMode + " " + selectedSymbol);
             payload.put("websocket_host", health.optString("websocketHost"));
             payload.put("authenticated", health.optBoolean("authenticated"));
             payload.put("websocket_connected", health.optBoolean("websocketConnected"));
@@ -337,8 +349,12 @@ public class MainActivity extends Activity {
                 lastRelayedId = maxId;
                 int accepted = response.optInt("accepted", 0);
                 int acceptedHistory = response.optInt("accepted_history", 0);
-                runOnUiThread(() -> cloudStatus.setText("Cloud relay: connected · ticks " + accepted
-                    + " · historical candles " + acceptedHistory + " · authenticated"));
+                boolean cloudAccepted = response.optBoolean("ok") && response.optJSONObject("feed") != null
+                        && accepted > 0 || acceptedHistory > 0;
+                String result = cloudAccepted ? "Cloud relay: accepted " + selectedSymbol + " " + accountMode
+                    + " · ticks " + accepted + " · candles " + acceptedHistory
+                    : "Cloud relay: connected to API, waiting for fresh accepted market data";
+                runOnUiThread(() -> cloudStatus.setText(result));
             } else if (code == 401) {
                 runOnUiThread(() -> cloudStatus.setText("Cloud relay key rejected. Tap Connect cloud to re-enter your key."));
             } else {
