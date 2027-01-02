@@ -191,9 +191,33 @@ public final class MainActivity extends Activity {
     TextView refresh=chip("REFRESH BOT STATUS",BLUE);add(content,refresh);refresh.setOnClickListener(v->refreshLive());
   }
   private void showInbox(){
-    new AlertDialog.Builder(this).setTitle("IMPORTANT MESSAGES")
-      .setMessage("The backend currently exposes no technique-discovery or important-message inbox endpoint. NEXUS will not invent technique discoveries. This panel will show verified findings once the brain publishes them.")
-      .setPositiveButton("OK",null).show();
+    if(token.isEmpty()){
+      new AlertDialog.Builder(this).setTitle("IMPORTANT MESSAGES").setMessage("Connect your private PHOENIX access key to load verified learning reports.").setPositiveButton("OK",null).show();return;
+    }
+    io.execute(()->{
+      String message;
+      try{
+        JSONObject report=request("/api/learning/report","GET",null);
+        if(!report.optBoolean("available",false)) message=report.optString("detail","No completed learning report is available yet.");
+        else{
+          JSONObject forced=report.optJSONObject("forced_direction_test");
+          JSONObject sides=report.optJSONObject("qualified_side_validation");
+          StringBuilder out=new StringBuilder();
+          out.append("LATEST VALIDATION  •  ").append(report.optString("status","REVIEW")).append("\n\n");
+          out.append(report.optString("detail","")).append("\n\n");
+          if(forced!=null){
+            out.append("UNSEEN-DATA TEST\n");
+            out.append("Wins: ").append(forced.optInt("wins")).append("   Losses: ").append(forced.optInt("losses")).append("\n");
+            out.append("Accuracy: ").append(forced.has("accuracy_pct_excluding_ties")?forced.opt("accuracy_pct_excluding_ties"):"—").append("%\n");
+          }
+          if(sides!=null) out.append("\nSIDE VALIDATION\n").append(sides.toString());
+          out.append("\n\nCandidate review only — not a promise of future performance.");
+          message=out.toString();
+        }
+      }catch(Exception e){message="Verified learning report unavailable: "+e.getMessage();}
+      final String result=message;
+      runOnUiThread(()->new AlertDialog.Builder(this).setTitle("IMPORTANT MESSAGES  /  VERIFIED LEARNING").setMessage(result).setPositiveButton("CLOSE",null).show());
+    });
   }
   private void showDrawer(){
     final String[] opts={"LIVE ACTIVITY","SYSTEM SETTINGS","SECURITY / ACCESS KEY","REFRESH STATUS","IMPORTANT MESSAGES"};
