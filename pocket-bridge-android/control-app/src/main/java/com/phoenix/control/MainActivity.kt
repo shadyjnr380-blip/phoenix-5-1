@@ -246,8 +246,7 @@ private fun PhoenixApp(
                             c.optDouble("low", Double.NaN), c.optDouble("close", Double.NaN))
                     }
                 }.filter { it.open.isFinite() && it.high.isFinite() && it.low.isFinite() && it.close.isFinite() }
-                val tick = chart.optJSONObject("latest_tick")
-                state = state.copy(candles = parsed, latestPrice = tick?.opt("price")?.takeIf { it != JSONObject.NULL }?.toString() ?: "Unavailable")
+                state = state.copy(candles = parsed, latestPrice = parsed.lastOrNull()?.close?.let { "%.5f".format(it) } ?: "Unavailable")
             }
             true
         } catch (e: Exception) {
@@ -630,7 +629,7 @@ private fun ChartPanel(state: PhoenixState, timeframe: Int, onTimeframe: (Int) -
             StatusPill(if (state.candles.isEmpty()) "NO DATA" else "HISTORY", state.candles.isNotEmpty())
         }
         Spacer(Modifier.height(8.dp))
-        Text(if (state.latestPrice == "Unavailable") "Live price unavailable" else "Latest price " + state.latestPrice,
+        Text(if (state.latestPrice == "Unavailable") "Live price unavailable" else "Latest candle close " + state.latestPrice,
             color = GoldLight, fontSize = 14.sp, fontWeight = FontWeight.Bold)
         if (state.candles.isEmpty()) {
             Box(Modifier.fillMaxWidth().height(132.dp), contentAlignment = Alignment.Center) {
