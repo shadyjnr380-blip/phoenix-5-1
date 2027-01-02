@@ -94,3 +94,19 @@ def diagnostics(_:None=Depends(require_read_access)):
 @router.post("/api/diagnostics/check")
 def run_diagnostics(_:None=Depends(require_control_token)):
     return diagnostics()
+
+
+@router.get("/api/market/candles")
+def market_candles(timeframe_s: int = 900, limit: int = 80, _: None = Depends(require_read_access)):
+    if timeframe_s not in (60, 900):
+        raise HTTPException(status_code=422, detail="Only verified 1-minute and 15-minute OTC candles are available.")
+    limit = max(1, min(int(limit), 200))
+    with _db() as con:
+        rows = con.execute(
+            "SELECT timestamp_s,open,high,low,close,received_at,source FROM otc_history_candles WHERE symbol='EURUSD_otc' AND timeframe_s=? ORDER BY timestamp_s DESC LIMIT ?",
+            (timeframe_s, limit),
+        ).fetchall()
+    items = [dict(row) for row in reversed(rows)]
+    return {"symbol":"EURUSD_otc","timeframe_s":timeframe_s,"items":items,"count":len(items),
+            "source":"Pocket Option EUR/USD OTC" if items else None,
+            "detail":"Verified Pocket Option OTC candle history." if items else "No verified OTC candle history has reached the cloud relay."}
