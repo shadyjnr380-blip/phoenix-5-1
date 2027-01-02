@@ -510,8 +510,8 @@ private fun HomeScreen(state: PhoenixState, timeframe: Int, error: String, modif
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(11.dp)) {
-                MarketStrength("BULL", "BUY SIDE", "🐂", Green, state.bullStrength, Modifier.weight(1f))
-                MarketStrength("BEAR", "SELL SIDE", "🐻", Red, state.bearStrength, Modifier.weight(1f))
+                MarketStrength("BULL", "BUY SIDE", "BULL", Green, state.bullStrength, Modifier.weight(1f))
+                MarketStrength("BEAR", "SELL SIDE", "BEAR", Red, state.bearStrength, Modifier.weight(1f))
             }
         }
         item {
