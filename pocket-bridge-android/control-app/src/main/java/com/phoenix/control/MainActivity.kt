@@ -4,6 +4,7 @@ package com.phoenix.control
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.content.Context
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -40,6 +41,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -54,6 +56,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -1025,27 +1028,42 @@ private fun learningDisplayLabel(status: String, detail: String): String {
     }
 }
 
+private object ForexPortraitCache {
+    @Volatile var bitmap: Bitmap? = null
+}
+
 @Composable
 fun AnimalPortrait(isBull: Boolean, accent: Color, modifier: Modifier = Modifier) {
     val pulse = rememberInfiniteTransition(label = if (isBull) "bull-breath" else "bear-breath").animateFloat(
         initialValue = .985f, targetValue = 1.015f,
         animationSpec = infiniteRepeatable(tween(3200), RepeatMode.Reverse), label = "portrait-pulse"
     ).value
-    // StockCake AI artwork: red bear on the left, emerald bull on the right.
-    // Crop each half independently so the two market symbols remain correctly coloured.
+    // Keep one shared in-memory copy and a private on-device copy. Navigation no longer
+    // clears the portraits; after the first successful download they also survive relaunches.
+    val context = LocalContext.current.applicationContext
     val imageUrl = "https://images.stockcake.com/public/c/b/6/cb6472dc-9b1f-454f-b76d-476e4806a694_large/digital-trading-arena-stockcake.jpg"
-    var photo by remember { mutableStateOf<Bitmap?>(null) }
+    var photo by remember { mutableStateOf(ForexPortraitCache.bitmap) }
     LaunchedEffect(Unit) {
-        photo = withContext(Dispatchers.IO) {
-            runCatching {
-                val connection = URL(imageUrl).openConnection().apply {
-                    connectTimeout = 10000
-                    readTimeout = 12000
-                    setRequestProperty("User-Agent", "PHOENIX-INTELLIGENCE-3-PRO/3.4")
-                }
-                connection.getInputStream().use { BitmapFactory.decodeStream(it) }
-            }.getOrNull()
+        if (ForexPortraitCache.bitmap == null) {
+            val loaded = withContext(Dispatchers.IO) {
+                runCatching {
+                    val savedFile = File(context.filesDir, "phoenix-forex-arena.jpg")
+                    val fromDisk = if (savedFile.exists()) BitmapFactory.decodeFile(savedFile.absolutePath) else null
+                    fromDisk ?: run {
+                        val connection = URL(imageUrl).openConnection().apply {
+                            connectTimeout = 10000
+                            readTimeout = 12000
+                            setRequestProperty("User-Agent", "PHOENIX-INTELLIGENCE-3-PRO/3.4")
+                        }
+                        val bytes = connection.getInputStream().use { it.readBytes() }
+                        savedFile.writeBytes(bytes)
+                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                    }
+                }.getOrNull()
+            }
+            if (loaded != null) ForexPortraitCache.bitmap = loaded
         }
+        photo = ForexPortraitCache.bitmap
     }
     Box(
         modifier
