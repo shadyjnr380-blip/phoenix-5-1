@@ -189,6 +189,26 @@ private fun PhoenixApp(
                 signalDetail = sig.optString("detail").ifBlank { "No clear validated signal reported" },
                 error = ""
             )
+            // Load the canonical server diagnostics on every refresh so bridge age and
+            // component status stay visible instead of appearing blank until manual check.
+            try {
+                val report = apiGet("/api/diagnostics", auth)
+                val rows = report.optJSONArray("components") ?: JSONArray()
+                val parsed = (0 until rows.length()).mapNotNull { i ->
+                    rows.optJSONObject(i)?.let { d ->
+                        DiagnosticRow(d.optString("name"), d.optString("status"), d.optString("detail"))
+                    }
+                }
+                state = state.copy(
+                    diagnostics = parsed,
+                    diagnosticTime = report.optString("checked_at", "Just checked")
+                )
+            } catch (e: Exception) {
+                state = state.copy(
+                    diagnostics = listOf(DiagnosticRow("Gateway diagnostics", "UNAVAILABLE", e.message ?: "Diagnostics could not be loaded")),
+                    diagnosticTime = "Unavailable"
+                )
+            }
             try {
                 val learning = apiGet("/api/learning/report", auth)
                 val rawMessages = learning.optJSONArray("messages") ?: JSONArray()
