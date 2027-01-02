@@ -1,15 +1,15 @@
-// Native PHOENIX 3.0 PRO Compose application.
 package com.phoenix.control
 
-import android.annotation.SuppressLint
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -21,6 +21,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -41,614 +43,390 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 
-private val Night = Color(0xFF050B18)
-private val Navy = Color(0xFF0B172B)
-private val Panel = Color(0xFF101F35)
-private val Edge = Color(0xFF294363)
-private val Gold = Color(0xFFE8BC62)
-private val GoldLight = Color(0xFFFFE4A5)
-private val Green = Color(0xFF35E68B)
-private val Red = Color(0xFFFF6074)
-private val Muted = Color(0xFF93A8C5)
-private val White = Color(0xFFF5F7FC)
+private val Night = Color(0xFF050A14)
+private val Navy = Color(0xFF0A1425)
+private val Panel = Color(0xFF101E32)
+private val PanelHi = Color(0xFF192A42)
+private val Gold = Color(0xFFD6A84F)
+private val GoldLight = Color(0xFFFFE7AD)
+private val GoldDeep = Color(0xFF76501C)
+private val Green = Color(0xFF26D783)
+private val Red = Color(0xFFFF596B)
+private val Muted = Color(0xFF91A4BD)
+private val White = Color(0xFFF6F7FB)
+private val Edge = Color(0xFF42516A)
 private const val API_ROOT = "https://phoenix-3-0-pro-development.up.railway.app"
 
 class MainActivity : ComponentActivity() {
     private val securePrefs by lazy {
         val master = MasterKey.Builder(this).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build()
-        EncryptedSharedPreferences.create(
-            this, "phoenix_secure_store", master,
+        EncryptedSharedPreferences.create(this, "phoenix_secure_store", master,
             EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
-        )
+            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM)
     }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.statusBarColor = android.graphics.Color.rgb(5, 11, 24)
-        window.navigationBarColor = android.graphics.Color.rgb(5, 11, 24)
-        window.decorView.systemUiVisibility = 0
+        window.statusBarColor = android.graphics.Color.rgb(5,10,20)
+        window.navigationBarColor = android.graphics.Color.rgb(5,10,20)
         setContent {
-            PhoenixTheme {
+            MaterialTheme(colorScheme = darkColorScheme(primary=Gold, secondary=Green, background=Night, surface=Navy, onSurface=White)) {
                 PhoenixApp(
-                    readToken = { securePrefs.getString("control_token", "") ?: "" },
-                    saveToken = { securePrefs.edit().putString("control_token", it).apply() },
-                    clearToken = { securePrefs.edit().remove("control_token").apply() }
+                    readToken={ securePrefs.getString("control_token","") ?: "" },
+                    saveToken={ securePrefs.edit().putString("control_token",it).apply() },
+                    clearToken={ securePrefs.edit().remove("control_token").apply() }
                 )
             }
         }
     }
 }
 
-private data class PredictionRow(
-    val symbol: String,
-    val direction: String,
-    val outcome: String,
-    val time: String
+private data class Candle(val time:String,val open:Double,val high:Double,val low:Double,val close:Double)
+private data class Prediction(val id:Int,val symbol:String,val direction:String,val outcome:String,val created:String,val expiry:String,val confidence:String)
+private data class Notice(val id:Int,val title:String,val message:String,val category:String,val created:String,val read:Boolean)
+private data class Component(val name:String,val status:String,val detail:String)
+private data class AppState(
+    val connected:Boolean=false, val feed:String="NOT VERIFIED", val feedDetail:String="Waiting for authenticated Pocket Option OTC data.",
+    val signalStatus:String="UNKNOWN", val signalDetail:String="No verified signal status.",
+    val latestSignal:String="WAIT", val latestSignalDetail:String="No validated signal available.",
+    val modelStatus:String="UNKNOWN", val modelDetail:String="Model status unavailable.",
+    val learningStatus:String="UNAVAILABLE", val learningDetail:String="Learning report unavailable.",
+    val learningProgress:String="—", val total:String="—", val correct:String="—", val accuracy:String="—",
+    val predictions:List<Prediction> = emptyList(), val notifications:List<Notice> = emptyList(), val unread:Int=0,
+    val telegramStatus:String="UNKNOWN", val telegramDetail:String="Telegram status unavailable.", val telegramEnabled:Boolean=false,
+    val diagnostics:List<Component> = emptyList(), val diagnosticTime:String="Not checked",
+    val candles:List<Candle> = emptyList(), val timeframe:Int=900, val activity:String="Waiting for verified backend data.",
+    val error:String=""
 )
 
-private data class PhoenixState(
-    val connected: Boolean = false,
-    val engine: String = "Checking engine",
-    val engineDetail: String = "Connecting to canonical intelligence service",
-    val signal: String = "WAIT",
-    val signalDetail: String = "No verified signal loaded",
-    val learningStatus: String = "Awaiting report",
-    val learningDetail: String = "Learning report has not loaded",
-    val learningProgress: String = "—",
-    val total: String = "—",
-    val wins: String = "—",
-    val accuracy: String = "—",
-    val messages: List<String> = emptyList(),
-    val predictions: List<PredictionRow> = emptyList(),
-    val botStatus: String = "Checking",
-    val botDetail: String = "Telegram delivery status",
-    val error: String = ""
-)
-
-@Composable
-private fun PhoenixTheme(content: @Composable () -> Unit) {
-    MaterialTheme(
-        colorScheme = darkColorScheme(
-            primary = Gold, secondary = Green, background = Night,
-            surface = Navy, onPrimary = Night, onBackground = White,
-            onSurface = White, error = Red
-        ),
-        content = content
-    )
-}
-
-@Composable
-private fun PhoenixApp(
-    readToken: () -> String,
-    saveToken: (String) -> Unit,
-    clearToken: () -> Unit
-) {
-    var token by remember { mutableStateOf(readToken()) }
-    var page by remember { mutableStateOf("Home") }
-    var loading by remember { mutableStateOf(false) }
-    var loginError by remember { mutableStateOf("") }
-    var state by remember { mutableStateOf(PhoenixState()) }
-    val scope = rememberCoroutineScope()
-
-    suspend fun refreshAll(auth: String): Boolean {
-        return try {
-            val status = apiGet("/api/status", auth)
-            val sig = status.optJSONObject("signals") ?: JSONObject()
-            val direction = (sig.optString("direction").ifBlank { sig.optString("signal") }).uppercase()
-            state = state.copy(
-                connected = true,
-                engine = if (status.optJSONObject("model")?.optString("status") == "READY") "OneBrain Active" else "OneBrain status",
-                engineDetail = status.optJSONObject("model")?.optString("detail")?.takeIf { it.isNotBlank() }
-                    ?: status.optJSONObject("feed")?.optString("status") ?: "Backend connected",
-                signal = if (direction == "BUY" || direction == "SELL") direction else "WAIT",
-                signalDetail = sig.optString("detail").ifBlank { "No clear validated signal reported" },
-                error = ""
-            )
-            try {
-                val learning = apiGet("/api/learning/report", auth)
-                val rawMessages = learning.optJSONArray("messages") ?: JSONArray()
-                val messages = (0 until rawMessages.length()).mapNotNull { i ->
-                    rawMessages.optJSONObject(i)?.let { it.optString("title").ifBlank { it.optString("message") } }
-                }
-                state = state.copy(
-                    learningStatus = learning.optString("status").ifBlank { "Report received" },
-                    learningDetail = learning.optString("detail").ifBlank { "Latest canonical learning report" },
-                    learningProgress = learning.opt("progress")?.toString()?.takeIf { it != "null" && it != "0" }?.plus("%") ?: "—",
-                    messages = messages
-                )
-            } catch (_: Exception) {
-                state = state.copy(learningStatus = "Unavailable", learningDetail = "Learning report could not be loaded")
-            }
-            try {
-                val predictions = apiGet("/api/predictions", auth)
-                val array = predictions.optJSONArray("items") ?: predictions.optJSONArray("predictions") ?: JSONArray()
-                var wins = 0
-                val rows = (0 until array.length()).mapNotNull { i ->
-                    val item = array.optJSONObject(i) ?: return@mapNotNull null
-                    val outcome = item.optString("outcome").ifBlank { item.optString("result", "PENDING") }
-                    if (outcome.uppercase().contains("WIN") || outcome.uppercase() == "PASS") wins++
-                    PredictionRow(
-                        item.optString("symbol", "Market"),
-                        item.optString("direction", "—").uppercase(),
-                        outcome.uppercase(),
-                        item.optString("created_at", "")
-                    )
-                }
-                val settled = rows.count { it.outcome.contains("WIN") || it.outcome.contains("LOSS") || it.outcome == "PASS" || it.outcome == "FAIL" }
-                state = state.copy(
-                    total = rows.size.toString(), wins = wins.toString(),
-                    accuracy = if (settled > 0) "%.1f%%".format(wins * 100.0 / settled) else "—",
-                    predictions = rows
-                )
-            } catch (_: Exception) {
-                state = state.copy(total = "—", wins = "—", accuracy = "—")
-            }
-            try {
-                val bot = apiGet("/api/telegram/notifications", auth)
-                state = state.copy(
-                    botStatus = if (bot.optBoolean("predictions_enabled")) "DELIVERY ON" else "DELIVERY OFF",
-                    botDetail = bot.optString("detail").ifBlank { "Telegram notification status received" }
-                )
-            } catch (_: Exception) {
-                state = state.copy(botStatus = "Unavailable", botDetail = "Telegram status could not be loaded")
-            }
-            true
-        } catch (e: Exception) {
-            state = state.copy(connected = false, engine = "Unavailable", engineDetail = e.message ?: "Connection failed", signal = "WAIT", error = e.message ?: "Connection failed")
-            false
-        }
-    }
-
-    LaunchedEffect(Unit) {
-        if (token.isNotBlank()) {
-            loading = true
-            if (!refreshAll(token)) {
-                token = ""
-                clearToken()
-            }
-            loading = false
-        }
-    }
-
-    LaunchedEffect(token) {
-        while (token.isNotBlank()) {
-            delay(30_000)
-            refreshAll(token)
-        }
-    }
-
-    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF102747), Night, Color(0xFF030814))))) {
-        if (token.isBlank()) {
-            LoginScreen(
-                loading = loading,
-                error = loginError,
-                onLogin = { entered ->
-                    scope.launch {
-                        loading = true
-                        loginError = ""
-                        val ok = withContext(Dispatchers.IO) {
-                            try { apiGet("/api/status", entered); true } catch (e: Exception) {
-                                loginError = e.message ?: "Unable to connect"
-                                false
-                            }
-                        }
-                        if (ok) {
-                            saveToken(entered)
-                            token = entered
-                            state = state.copy(connected = true)
-                        }
-                        loading = false
-                    }
-                }
-            )
-        } else {
-            Scaffold(
-                containerColor = Color.Transparent,
-                bottomBar = { BottomBar(page) { page = it } }
-            ) { padding ->
-                when (page) {
-                    "OneBrain" -> OneBrainScreen(state, Modifier.padding(padding))
-                    "Predictions" -> PredictionsScreen(state, Modifier.padding(padding))
-                    "Bot" -> BotScreen(state, Modifier.padding(padding))
-                    "Settings" -> SettingsScreen(
-                        state, Modifier.padding(padding),
-                        onRefresh = { scope.launch { refreshAll(token) } },
-                        onDisconnect = { clearToken(); token = ""; page = "Home" }
-                    )
-                    else -> HomeScreen(state, Modifier.padding(padding), onSettings = { page = "Settings" })
-                }
-            }
-        }
-    }
-}
-
-private suspend fun apiGet(path: String, token: String): JSONObject = withContext(Dispatchers.IO) {
-    val connection = (URL(API_ROOT + path).openConnection() as HttpURLConnection).apply {
-        requestMethod = "GET"
-        connectTimeout = 12_000
-        readTimeout = 15_000
-        setRequestProperty("Authorization", "Bearer $token")
-        setRequestProperty("Accept", "application/json")
-        useCaches = false
-    }
+private suspend fun api(path:String, token:String, method:String="GET", body:JSONObject?=null):JSONObject = withContext(Dispatchers.IO) {
+    val conn=(URL(API_ROOT+path).openConnection() as HttpURLConnection)
     try {
-        val code = connection.responseCode
-        val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-        val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-        if (code !in 200..299) {
-            val message = try { JSONObject(body).optString("detail").ifBlank { "Backend HTTP $code" } }
-                catch (_: Exception) { "Backend HTTP $code" }
-            throw IllegalStateException(message)
-        }
-        JSONObject(body)
-    } finally {
-        connection.disconnect()
+        conn.requestMethod=method
+        conn.connectTimeout=10000
+        conn.readTimeout=15000
+        conn.setRequestProperty("Authorization","Bearer $token")
+        conn.setRequestProperty("Accept","application/json")
+        if(body!=null){ conn.doOutput=true; conn.setRequestProperty("Content-Type","application/json"); conn.outputStream.use{it.write(body.toString().toByteArray(Charsets.UTF_8))} }
+        val code=conn.responseCode
+        val stream=if(code in 200..299) conn.inputStream else conn.errorStream
+        val raw=stream?.bufferedReader()?.use{it.readText()} ?: "{}"
+        val result=JSONObject(raw)
+        if(code !in 200..299) throw IllegalStateException(result.optString("detail","Request failed (HTTP $code)"))
+        result
+    } finally { conn.disconnect() }
+}
+
+private fun JSONObject.str(key:String, fallback:String="—"):String = optString(key).takeIf{it.isNotBlank() && it!="null"} ?: fallback
+private fun parseRows(json:JSONObject):List<Prediction>{
+    val a=json.optJSONArray("items") ?: JSONArray()
+    return (0 until a.length()).mapNotNull { i ->
+        val x=a.optJSONObject(i) ?: return@mapNotNull null
+        Prediction(x.optInt("id"),x.str("symbol"),x.str("direction","WAIT").uppercase(),x.str("outcome","PENDING").uppercase(),x.str("created_at"),x.str("expiry_at"),x.opt("confidence")?.toString() ?: "—")
+    }
+}
+private fun parseNotices(json:JSONObject):List<Notice>{
+    val a=json.optJSONArray("items") ?: JSONArray()
+    return (0 until a.length()).mapNotNull { i -> val x=a.optJSONObject(i) ?: return@mapNotNull null
+        Notice(x.optInt("id"),x.str("title","PHOENIX MESSAGE"),x.str("message",""),x.str("category","SYSTEM"),x.str("created_at"),x.optInt("is_read")!=0 || x.optBoolean("is_read"))
     }
 }
 
 @Composable
-private fun LoginScreen(loading: Boolean, error: String, onLogin: (String) -> Unit) {
-    var key by remember { mutableStateOf("") }
-    var splash by remember { mutableStateOf(true) }
-    LaunchedEffect(Unit) { delay(1500); splash = false }
-    Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-            CrownMark(Modifier.size(82.dp))
-            Spacer(Modifier.height(20.dp))
-            Text("PHOENIX INTELLIGENCE", color = GoldLight, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 2.sp, textAlign = TextAlign.Center)
-            Text("3.0 PRO", color = White, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 4.sp)
-            Spacer(Modifier.height(12.dp))
-            Text("TRADE  •  PREDICT  •  WIN", color = Muted, fontSize = 9.sp, letterSpacing = 2.sp)
-            Spacer(Modifier.height(36.dp))
-            if (splash) {
-                CircularProgressIndicator(color = Gold, strokeWidth = 2.dp, modifier = Modifier.size(27.dp))
-                Spacer(Modifier.height(10.dp))
-                Text("Preparing your intelligence centre", color = Muted, fontSize = 10.sp)
-            } else {
-                Surface(
-                    color = Color(0xE6101F35), shape = RoundedCornerShape(26.dp),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, Edge.copy(alpha = .9f)),
-                    modifier = Modifier.fillMaxWidth().widthIn(max = 390.dp)
-                ) {
-                    Column(Modifier.padding(22.dp)) {
-                        Text("WELCOME BACK", color = GoldLight, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
-                        Spacer(Modifier.height(8.dp))
-                        Text("Your market command centre.", color = White, fontSize = 21.sp, fontWeight = FontWeight.Bold)
-                        Spacer(Modifier.height(7.dp))
-                        Text("Connect securely to your existing PHOENIX intelligence service.", color = Muted, fontSize = 11.sp, lineHeight = 17.sp)
-                        Spacer(Modifier.height(20.dp))
-                        OutlinedTextField(
-                            value = key, onValueChange = { key = it },
-                            modifier = Modifier.fillMaxWidth(),
-                            label = { Text("Private access key") },
-                            singleLine = true,
-                            visualTransformation = PasswordVisualTransformation(),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = Gold, unfocusedBorderColor = Edge,
-                                focusedLabelColor = GoldLight, unfocusedLabelColor = Muted,
-                                cursorColor = Gold, focusedTextColor = White, unfocusedTextColor = White
-                            )
-                        )
-                        Spacer(Modifier.height(13.dp))
-                        Button(
-                            onClick = { onLogin(key.trim()) },
-                            enabled = !loading && key.length >= 24,
-                            modifier = Modifier.fillMaxWidth().height(52.dp),
-                            shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Night)
-                        ) {
-                            if (loading) CircularProgressIndicator(Modifier.size(19.dp), color = Night, strokeWidth = 2.dp)
-                            else Text("SECURE LOGIN", fontWeight = FontWeight.ExtraBold, letterSpacing = 1.3.sp)
-                        }
-                        if (error.isNotBlank()) {
-                            Spacer(Modifier.height(10.dp))
-                            Text(error, color = Red, fontSize = 10.sp)
-                        }
-                    }
+private fun PhoenixApp(readToken:()->String,saveToken:(String)->Unit,clearToken:()->Unit){
+    var token by remember { mutableStateOf(readToken()) }
+    var page by remember { mutableStateOf(if(token.isBlank()) "Login" else "Home") }
+    var state by remember { mutableStateOf(AppState()) }
+    var busy by remember { mutableStateOf(false) }
+    var loginError by remember { mutableStateOf("") }
+    var showKeyDialog by remember { mutableStateOf(false) }
+    val scope= rememberCoroutineScope()
+
+    suspend fun refresh(auth:String, tf:Int=state.timeframe){
+        try {
+            val status=api("/api/status",auth)
+            val feed=status.optJSONObject("feed") ?: JSONObject()
+            val sig=status.optJSONObject("signals") ?: JSONObject()
+            val model=status.optJSONObject("model") ?: JSONObject()
+            val tg=status.optJSONObject("telegram") ?: JSONObject()
+            val learn=runCatching{api("/api/learning/report",auth)}.getOrNull() ?: JSONObject()
+            val preds=runCatching{api("/api/predictions",auth)}.getOrNull() ?: JSONObject()
+            val notifs=runCatching{api("/api/notifications",auth)}.getOrNull() ?: JSONObject()
+            val delivery=runCatching{api("/api/telegram/notifications",auth)}.getOrNull() ?: JSONObject()
+            val chart=runCatching{api("/api/market/candles?timeframe_s=$tf&limit=80",auth)}.getOrNull() ?: JSONObject()
+            val perf=learn.optJSONObject("performance") ?: JSONObject()
+            val direction=sig.str("direction",sig.str("signal","WAIT")).uppercase()
+            state=state.copy(
+                connected=true,feed=feed.str("status","UNKNOWN"),feedDetail=feed.str("detail",""),
+                signalStatus=sig.str("status","UNKNOWN"),signalDetail=sig.str("detail",""),
+                latestSignal=if(direction in listOf("BUY","SELL")) direction else "WAIT",
+                latestSignalDetail=sig.str("detail","No validated signal available."),
+                modelStatus=model.str("status","UNKNOWN"),modelDetail=model.str("detail",""),
+                learningStatus=learn.str("status","UNAVAILABLE"),learningDetail=learn.str("detail","Learning report unavailable."),
+                learningProgress=learn.opt("progress")?.toString()?.takeIf{it!="null" && it!="0"}?.plus("%") ?: "—",
+                total=perf.optInt("total",-1).takeIf{it>=0}?.toString() ?: "—",
+                correct=perf.optInt("correct",-1).takeIf{it>=0}?.toString() ?: "—",
+                accuracy=perf.opt("accuracy_percent")?.toString()?.takeIf{it!="null"}?.plus("%") ?: "—",
+                predictions=parseRows(preds),notifications=parseNotices(notifs),unread=notifs.optInt("unread_count"),
+                telegramStatus=tg.str("status","UNKNOWN"),telegramDetail=tg.str("detail",""),
+                telegramEnabled=delivery.optBoolean("predictions_enabled",false),
+                candles=parseCandles(chart),timeframe=tf,activity=status.str("activity","Backend connected."),error=""
+            )
+        } catch(e:Exception){ state=state.copy(connected=false,error=e.message ?: "Backend unavailable.") }
+    }
+    suspend fun checkDiagnostics(auth:String,run:Boolean){
+        val d=api(if(run) "/api/diagnostics/check" else "/api/diagnostics",auth,if(run) "POST" else "GET")
+        val a=d.optJSONArray("components") ?: JSONArray()
+        val rows=(0 until a.length()).mapNotNull{i->a.optJSONObject(i)?.let{x->Component(x.str("name"),x.str("status"),x.str("detail",""))}}
+        state=state.copy(diagnostics=rows,diagnosticTime=d.str("checked_at","Not available"),activity=if(run) "Diagnostic checks completed." else state.activity)
+    }
+    LaunchedEffect(token) {
+        if(token.isNotBlank()){
+            refresh(token)
+            while(true){ delay(15000); refresh(token) }
+        }
+    }
+    if(page=="Login"){
+        LoginScreen(loginError,busy,{key->
+            scope.launch { busy=true; loginError=""
+                try { api("/api/status",key); token=key; saveToken(key); page="Home"; refresh(key) }
+                catch(e:Exception){ loginError=e.message ?: "Login failed." }
+                busy=false
+            }
+        })
+    } else {
+        Scaffold(containerColor=Night,bottomBar={LuxuryBottomBar(page){page=it}}){insets->
+            Column(Modifier.fillMaxSize().padding(insets).background(Brush.verticalGradient(listOf(Night,Navy,Night)))){
+                TopHeader(state.unread,{page="Notifications"},{page="Settings"},{scope.launch{refresh(token)}})
+                when(page){
+                    "Home" -> HomeScreen(state,{page="Diagnostics"},{page="Bot"},{tf->scope.launch{refresh(token,tf)}})
+                    "OneBrain" -> OneBrainScreen(state)
+                    "Predictions" -> PredictionsScreen(state)
+                    "Bot" -> BotScreen(state,busy,{enable->scope.launch{busy=true;try{val r=api("/api/telegram/delivery",token,"POST",JSONObject().put("enabled",enable));state=state.copy(telegramEnabled=enable,activity=r.str("message"));refresh(token)}catch(e:Exception){state=state.copy(error=e.message ?: "Telegram update failed.")};busy=false}})
+                    "Diagnostics" -> DiagnosticsScreen(state,busy,{scope.launch{busy=true;try{checkDiagnostics(token,true)}catch(e:Exception){state=state.copy(error=e.message ?: "Diagnostic failed.")};busy=false}})
+                    "Notifications" -> NotificationsScreen(state,{n->scope.launch{try{api("/api/notifications/${n.id}/read",token,"POST");refresh(token)}catch(e:Exception){state=state.copy(error=e.message ?: "Could not mark message read.")}}},{n->scope.launch{try{api("/api/notifications/${n.id}",token,"DELETE");refresh(token)}catch(e:Exception){state=state.copy(error=e.message ?: "Could not delete message.")}}})
+                    else -> SettingsScreen(state,{showKeyDialog=true},{clearToken();token="";page="Login";state=AppState()})
                 }
-                Spacer(Modifier.height(20.dp))
-                Text("POWERED BY VIN", color = GoldLight.copy(alpha = .7f), fontSize = 9.sp, letterSpacing = 2.sp)
             }
         }
     }
-}
-
-@Composable
-private fun HomeScreen(state: PhoenixState, modifier: Modifier, onSettings: () -> Unit) {
-    LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 17.dp, end = 17.dp, top = 15.dp, bottom = 22.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("PHOENIX INTELLIGENCE", color = GoldLight, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.2.sp)
-                    Text("3.0 PRO  ·  POWERED BY VIN", color = Muted, fontSize = 8.sp, letterSpacing = 1.1.sp)
-                }
-                StatusPill(if (state.connected) "ONLINE" else "OFFLINE", state.connected)
-                Spacer(Modifier.width(8.dp))
-                Surface(color = Panel, shape = RoundedCornerShape(12.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Edge), modifier = Modifier.size(39.dp).clickable(onClick = onSettings)) {
-                    Box(contentAlignment = Alignment.Center) { Text("⚙", color = GoldLight, fontSize = 19.sp) }
-                }
-            }
-        }
-        item {
-            Column {
-                Text("WELCOME BACK,", color = Muted, fontSize = 9.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
-                Text("TRADER", color = White, fontSize = 30.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp)
-            }
-        }
-        item { HeroPanel() }
-        item {
-            SectionHeading("MARKET INTELLIGENCE CENTRE", "Smarter insights. Better decisions.")
-        }
-        item {
-            Row(horizontalArrangement = Arrangement.spacedBy(11.dp)) {
-                MarketStrength("BULL", "BUY SIDE", "🐂", Green, Modifier.weight(1f))
-                MarketStrength("BEAR", "SELL SIDE", "🐻", Red, Modifier.weight(1f))
-            }
-        }
-        item {
-            Row(horizontalArrangement = Arrangement.spacedBy(11.dp)) {
-                InfoPanel("ENGINE STATUS", state.engine, state.engineDetail, Modifier.weight(1f), state.connected)
-                InfoPanel("LATEST SIGNAL", state.signal, state.signalDetail, Modifier.weight(1f), state.signal == "BUY" || state.signal == "SELL")
-            }
-        }
-        item { ChartPanel() }
-        item {
-            Surface(
-                color = Color(0xFF1A2332), shape = RoundedCornerShape(18.dp),
-                border = androidx.compose.foundation.BorderStroke(1.dp, Gold.copy(alpha = .48f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(Modifier.padding(17.dp), verticalAlignment = Alignment.CenterVertically) {
-                    CrownMark(Modifier.size(42.dp))
-                    Spacer(Modifier.width(13.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text("PHOENIX POWER", color = GoldLight, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.2.sp)
-                        Text("Your trading advantage begins with disciplined intelligence.", color = Muted, fontSize = 9.sp, lineHeight = 14.sp)
-                    }
-                }
-            }
-        }
-        item { Text("PAPER / DEMO MONITORING ONLY  ·  NO AUTOMATIC TRADE EXECUTION", color = Muted, fontSize = 8.sp, letterSpacing = .6.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()) }
+    if(showKeyDialog){
+        var key by remember { mutableStateOf("") }
+        AlertDialog(onDismissRequest={showKeyDialog=false},containerColor=Panel,
+            title={Text("Update secure access key",color=GoldLight,fontWeight=FontWeight.Bold)},
+            text={Column{Text("Enter the new existing PHOENIX access key. It is stored encrypted on this device.",color=Muted,fontSize=12.sp);Spacer(Modifier.height(10.dp));OutlinedTextField(value=key,onValueChange={key=it},label={Text("Access key")},visualTransformation=PasswordVisualTransformation(),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Password))}},
+            confirmButton={TextButton(onClick={if(key.length>=24){saveToken(key);token=key;showKeyDialog=false;scope.launch{refresh(key)}}}){Text("SAVE",color=GoldLight)}},
+            dismissButton={TextButton(onClick={showKeyDialog=false}){Text("CANCEL",color=Muted)}})
     }
 }
 
+private fun parseCandles(json:JSONObject):List<Candle>{
+    val a=json.optJSONArray("items") ?: JSONArray()
+    return (0 until a.length()).mapNotNull{i->a.optJSONObject(i)?.let{x->
+        Candle(x.str("time",x.optLong("timestamp_s").toString()),x.optDouble("open",Double.NaN),x.optDouble("high",Double.NaN),x.optDouble("low",Double.NaN),x.optDouble("close",Double.NaN))
+    }}.filter{it.open.isFinite()&&it.high.isFinite()&&it.low.isFinite()&&it.close.isFinite()}
+}
+
 @Composable
-private fun HeroPanel() {
-    Surface(
-        shape = RoundedCornerShape(23.dp),
-        color = Color.Transparent,
-        border = androidx.compose.foundation.BorderStroke(1.dp, Gold.copy(alpha = .55f)),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Box(Modifier.background(Brush.linearGradient(listOf(Color(0xFF1B3455), Color(0xFF111C31), Color(0xFF241D25))))) {
-            Canvas(Modifier.matchParentSize()) {
-                drawCircle(Gold.copy(alpha = .07f), radius = size.width * .44f, center = Offset(size.width * .88f, size.height * .48f))
-                drawCircle(Gold.copy(alpha = .22f), radius = size.width * .30f, center = Offset(size.width * .88f, size.height * .48f), style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
-                drawCircle(Gold.copy(alpha = .13f), radius = size.width * .23f, center = Offset(size.width * .88f, size.height * .48f), style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
-            }
-            Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("PHOENIX INTELLIGENCE 3.0 PRO", color = GoldLight, fontSize = 7.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.1.sp)
-                    Spacer(Modifier.height(9.dp))
-                    Text("TRADE WITH", color = White, fontSize = 17.sp, fontWeight = FontWeight.Black, letterSpacing = .5.sp)
-                    Text("INTELLIGENCE.", color = GoldLight, fontSize = 18.sp, fontWeight = FontWeight.Black, letterSpacing = .3.sp)
-                    Spacer(Modifier.height(8.dp))
-                    Text("Precision insights. Disciplined decisions. One unified intelligence core.", color = Muted, fontSize = 9.sp, lineHeight = 14.sp)
-                    Spacer(Modifier.height(13.dp))
-                    Text("♛  POWERED BY VIN", color = GoldLight, fontSize = 8.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-                }
-                Box(Modifier.size(83.dp), contentAlignment = Alignment.Center) {
-                    Canvas(Modifier.fillMaxSize()) {
-                        drawCircle(Gold.copy(alpha = .5f), style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
-                        drawCircle(Gold.copy(alpha = .22f), radius = size.minDimension * .36f, style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
-                    }
-                    CrownMark(Modifier.size(45.dp))
-                }
-            }
+private fun LoginScreen(error:String,busy:Boolean,onLogin:(String)->Unit){
+    var key by remember{mutableStateOf("")}
+    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF08182C),Night,Color(0xFF1B160F)))),contentAlignment=Alignment.Center){
+        Column(Modifier.fillMaxWidth().padding(24.dp),horizontalAlignment=Alignment.CenterHorizontally){
+            Crown(Modifier.size(78.dp));Spacer(Modifier.height(18.dp))
+            Text("PHOENIX INTELLIGENCE",color=GoldLight,fontSize=19.sp,fontWeight=FontWeight.Black,letterSpacing=1.2.sp)
+            Text("3.0 PRO  ·  POWERED BY VIN",color=Muted,fontSize=9.sp,letterSpacing=2.sp)
+            Spacer(Modifier.height(30.dp))
+            LuxuryCard { Column(Modifier.padding(20.dp)){
+                Text("SECURE ACCESS",color=GoldLight,fontSize=12.sp,fontWeight=FontWeight.ExtraBold,letterSpacing=1.sp)
+                Spacer(Modifier.height(8.dp));Text("Sign in to your private intelligence control centre.",color=Muted,fontSize=11.sp)
+                Spacer(Modifier.height(17.dp))
+                OutlinedTextField(value=key,onValueChange={key=it},modifier=Modifier.fillMaxWidth(),singleLine=true,label={Text("Private access key")},visualTransformation=PasswordVisualTransformation(),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Password))
+                Spacer(Modifier.height(17.dp))
+                LuxuryButton("SECURE LOGIN","♛",Modifier.fillMaxWidth(),enabled=!busy&&key.length>=24,onClick={onLogin(key.trim())})
+                if(error.isNotBlank()){Spacer(Modifier.height(12.dp));Text(error,color=Red,fontSize=10.sp)}
+            }}
         }
     }
 }
 
 @Composable
-private fun MarketStrength(name: String, sub: String, animal: String, accent: Color, modifier: Modifier) {
-    Surface(
-        modifier = modifier.height(151.dp),
-        shape = RoundedCornerShape(19.dp),
-        color = Panel,
-        border = androidx.compose.foundation.BorderStroke(1.dp, accent.copy(alpha = .55f))
-    ) {
-        Box(Modifier.background(Brush.linearGradient(listOf(accent.copy(alpha = .12f), Navy, Night)))) {
-            Column(Modifier.padding(13.dp)) {
-                Text(animal, fontSize = 28.sp)
-                Text(name, color = accent, fontSize = 15.sp, fontWeight = FontWeight.Black, letterSpacing = 1.2.sp)
-                Text(sub, color = Muted, fontSize = 8.sp, letterSpacing = 1.sp)
-                Spacer(Modifier.weight(1f))
-                Text("DATA NOT AVAILABLE", color = White.copy(alpha = .8f), fontSize = 8.sp, fontWeight = FontWeight.Bold, letterSpacing = .5.sp)
-                Spacer(Modifier.height(7.dp))
-                Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(accent.copy(alpha = .18f)))
-            }
+private fun TopHeader(unread:Int,onNotifications:()->Unit,onSettings:()->Unit,onRefresh:()->Unit){
+    Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically){
+        Crown(Modifier.size(33.dp));Spacer(Modifier.width(9.dp))
+        Column(Modifier.weight(1f)){Text("PHOENIX INTELLIGENCE",color=GoldLight,fontSize=10.sp,fontWeight=FontWeight.Black,letterSpacing=.8.sp);Text("3.0 PRO  ·  POWERED BY VIN",color=Muted,fontSize=7.sp,letterSpacing=1.sp)}
+        IconTile("↻",onRefresh);Spacer(Modifier.width(7.dp));IconTile("♧",onNotifications,unread);Spacer(Modifier.width(7.dp));IconTile("⚙",onSettings)
+    }
+}
+@Composable
+private fun IconTile(icon:String,onClick:()->Unit,count:Int=0){
+    Box(Modifier.size(38.dp),contentAlignment=Alignment.Center){
+        Surface(shape=RoundedCornerShape(12.dp),color=Panel,border=androidx.compose.foundation.BorderStroke(1.dp,Gold.copy(alpha=.38f)),shadowElevation=5.dp,modifier=Modifier.fillMaxSize().clickable{onClick()}){Box(contentAlignment=Alignment.Center){Text(icon,color=GoldLight,fontSize=17.sp,fontWeight=FontWeight.Bold)}}
+        if(count>0) Box(Modifier.align(Alignment.TopEnd).size(15.dp).clip(CircleShape).background(Red),contentAlignment=Alignment.Center){Text(if(count>9)"9+" else count.toString(),fontSize=7.sp,color=White,fontWeight=FontWeight.Bold)}
+    }
+}
+
+@Composable
+private fun HomeScreen(s:AppState,onDiagnostics:()->Unit,onBot:()->Unit,onTimeframe:(Int)->Unit){
+    LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(16.dp,8.dp,16.dp,24.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
+        item{Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text("WELCOME BACK,",color=Muted,fontSize=9.sp,letterSpacing=2.sp);Text("TRADER",color=White,fontSize=29.sp,fontWeight=FontWeight.Black)};StatusPill(if(s.connected)"ONLINE" else "OFFLINE",s.connected)}}
+        item{LuxuryCard{Row(Modifier.padding(17.dp),verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text("PHOENIX INTELLIGENCE 3.0 PRO",color=GoldLight,fontSize=8.sp,fontWeight=FontWeight.Bold,letterSpacing=1.sp);Spacer(Modifier.height(8.dp));Text("TRADE WITH\nINTELLIGENCE.",color=White,fontSize=20.sp,fontWeight=FontWeight.Black,lineHeight=24.sp);Text("Smarter insights. Disciplined decisions.",color=Muted,fontSize=9.sp)};Crown(Modifier.size(65.dp))}}}
+        item{SectionTitle("MARKET INTELLIGENCE CENTRE","Smarter insights. Better decisions.")}
+        item{Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){StrengthCard("BULL","BUY SIDE","🐂",Green,Modifier.weight(1f));StrengthCard("BEAR","SELL SIDE","🐻",Red,Modifier.weight(1f))}}
+        item{Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){DataCard("ENGINE STATUS",s.modelStatus,s.modelDetail,Modifier.weight(1f),Green);DataCard("LATEST SIGNAL",s.latestSignal,s.latestSignalDetail,Modifier.weight(1f),if(s.latestSignal=="BUY")Green else if(s.latestSignal=="SELL")Red else GoldLight)}}
+        item{ChartCard(s.candles,s.timeframe,onTimeframe)}
+        item{LuxuryCard{Column(Modifier.padding(15.dp)){Text("PHOENIX POWER",color=GoldLight,fontSize=12.sp,fontWeight=FontWeight.Black,letterSpacing=1.sp);Text("Your trading advantage begins with disciplined intelligence.",color=Muted,fontSize=10.sp);Spacer(Modifier.height(8.dp));Text("FEED  ·  ${s.feed}",color=if(s.feed=="CONNECTED")Green else GoldLight,fontSize=9.sp,fontWeight=FontWeight.Bold)}}}
+        item{Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){LuxuryButton("SYSTEM DIAGNOSTICS","⌁",Modifier.weight(1f),onClick=onDiagnostics);LuxuryButton("TELEGRAM BOT","✉",Modifier.weight(1f),onClick=onBot)}}
+        if(s.error.isNotBlank()) item{Text(s.error,color=Red,fontSize=10.sp)}
+        item{Text("PAPER / DEMO ONLY  ·  NO BROKER ORDER EXECUTION",color=Muted,fontSize=8.sp,textAlign=TextAlign.Center,modifier=Modifier.fillMaxWidth())}
+    }
+}
+
+@Composable
+private fun StrengthCard(title:String,sub:String,animal:String,accent:Color,modifier:Modifier){
+    LuxuryCard(modifier){Column(Modifier.padding(13.dp)){Text(animal,fontSize=26.sp);Text(title,color=accent,fontSize=15.sp,fontWeight=FontWeight.Black,letterSpacing=1.sp);Text(sub,color=Muted,fontSize=8.sp);Spacer(Modifier.height(18.dp));Text("DATA UNAVAILABLE",color=White,fontSize=9.sp,fontWeight=FontWeight.Bold);Text("Waiting for verified market metrics",color=Muted,fontSize=8.sp)}}
+}
+@Composable
+private fun DataCard(title:String,value:String,detail:String,modifier:Modifier,accent:Color){
+    LuxuryCard(modifier){Column(Modifier.padding(13.dp)){Text(title,color=Muted,fontSize=8.sp,fontWeight=FontWeight.Bold,letterSpacing=.8.sp);Spacer(Modifier.height(9.dp));Text(value,color=accent,fontSize=13.sp,fontWeight=FontWeight.Black);Text(detail,color=Muted,fontSize=8.sp,lineHeight=12.sp,maxLines=4)}}
+}
+@Composable
+private fun ChartCard(candles:List<Candle>,timeframe:Int,onTimeframe:(Int)->Unit){
+    LuxuryCard{Column(Modifier.padding(14.dp)){Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text("LIVE EUR/USD OTC CHART",color=White,fontSize=11.sp,fontWeight=FontWeight.ExtraBold);Text("Authenticated Pocket Option data only",color=Muted,fontSize=8.sp)};StatusPill(if(candles.isEmpty())"NO DATA" else "SOURCE DATA",candles.isNotEmpty())}
+        Spacer(Modifier.height(10.dp))
+        if(candles.isEmpty()) Box(Modifier.fillMaxWidth().height(135.dp),contentAlignment=Alignment.Center){Text("Live candles unavailable\nNo illustrative prices are displayed.",color=GoldLight,fontSize=10.sp,textAlign=TextAlign.Center)}
+        else Canvas(Modifier.fillMaxWidth().height(150.dp)){val maxV=candles.maxOf{it.high};val minV=candles.minOf{it.low};val span=(maxV-minV).coerceAtLeast(.00001);val w=size.width/candles.size; candles.forEachIndexed{i,c->val x=(i+.5f)*w;val yHigh=size.height-((c.high-minV)/span).toFloat()*size.height;val yLow=size.height-((c.low-minV)/span).toFloat()*size.height;val yOpen=size.height-((c.open-minV)/span).toFloat()*size.height;val yClose=size.height-((c.close-minV)/span).toFloat()*size.height;val color=if(c.close>=c.open)Green else Red;drawLine(color,Offset(x,yHigh),Offset(x,yLow),strokeWidth=1.5.dp.toPx());drawRect(color,Offset(x-w*.28f,minOf(yOpen,yClose)),Size(w*.56f,(kotlin.math.abs(yClose-yOpen)).coerceAtLeast(2f)))}}
+        Spacer(Modifier.height(10.dp));Row(horizontalArrangement=Arrangement.SpaceBetween,modifier=Modifier.fillMaxWidth()){listOf(60 to "1m",300 to "5m",900 to "15m",3600 to "1h",14400 to "4h",86400 to "1D").forEach{(sec,label)->LuxuryChip(label,timeframe==sec){onTimeframe(sec)}}}
+    }}
+}
+
+@Composable
+private fun OneBrainScreen(s:AppState){
+    LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(13.dp)){
+        item{PageHeading("ONEBRAIN","AI LEARNING CORE  ·  VIEW ONLY")}
+        item{LuxuryCard{Column(Modifier.padding(16.dp)){Text("LEARNING STATUS",color=Muted,fontSize=9.sp,fontWeight=FontWeight.Bold);Text(s.learningStatus,color=GoldLight,fontSize=19.sp,fontWeight=FontWeight.Black);Text(s.learningDetail,color=Muted,fontSize=10.sp);Spacer(Modifier.height(13.dp));Text("PROGRESS  ${s.learningProgress}",color=White,fontSize=10.sp,fontWeight=FontWeight.Bold)}}}
+        item{SectionTitle("PERFORMANCE OVERVIEW","Measured from settled canonical journal records")}
+        item{Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){Metric("PREDICTIONS",s.total,Modifier.weight(1f));Metric("CORRECT",s.correct,Modifier.weight(1f));Metric("ACCURACY",s.accuracy,Modifier.weight(1f))}}
+        item{SectionTitle("MODEL STATUS","Read-only intelligence core")}
+        item{LuxuryCard{Column(Modifier.padding(15.dp)){Text(s.modelStatus,color=GoldLight,fontSize=15.sp,fontWeight=FontWeight.Bold);Text(s.modelDetail,color=Muted,fontSize=10.sp)}}}
+        item{SectionTitle("IMPORTANT MESSAGES","System and learning updates")}
+        if(s.notifications.isEmpty()) item{LuxuryCard{Text("No messages have been recorded.",color=Muted,modifier=Modifier.padding(14.dp),fontSize=10.sp)}}
+        else items(s.notifications.take(8)){n->LuxuryCard{Column(Modifier.padding(13.dp)){Text(n.title,color=GoldLight,fontSize=11.sp,fontWeight=FontWeight.Bold);Text(n.message,color=White,fontSize=10.sp);Text(n.created,color=Muted,fontSize=8.sp)}}}
+        item{Text("OneBrain controls are intentionally view-only.",color=Muted,fontSize=9.sp)}
+    }
+}
+
+@Composable
+private fun PredictionsScreen(s:AppState){
+    val settled=s.predictions.filter{it.outcome in listOf("PASS","FAIL","DRAW")}
+    val wins=settled.count{it.outcome=="PASS"}
+    val accuracy=if(settled.isEmpty())"—" else "%.1f%%".format(wins*100.0/settled.size)
+    LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+        item{PageHeading("PREDICTIONS & JOURNAL","CANONICAL PAPER RECORDS")}
+        item{Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){Metric("RECORDED",s.predictions.size.toString(),Modifier.weight(1f));Metric("SETTLED",settled.size.toString(),Modifier.weight(1f));Metric("ACCURACY",accuracy,Modifier.weight(1f))}}
+        item{SectionTitle("PREDICTION HISTORY","Pending records are not counted as wins")}
+        if(s.predictions.isEmpty())item{LuxuryCard{Text("No canonical predictions recorded yet.",color=Muted,modifier=Modifier.padding(14.dp),fontSize=10.sp)}}
+        else items(s.predictions){p->LuxuryCard{Column(Modifier.padding(13.dp)){Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text(p.symbol,color=White,fontWeight=FontWeight.Bold,fontSize=12.sp);Text(p.created,color=Muted,fontSize=8.sp)};Text(p.direction,color=when(p.direction){"BUY"->Green;"SELL"->Red;else->GoldLight},fontWeight=FontWeight.Black,fontSize=12.sp);Spacer(Modifier.width(10.dp));StatusPill(p.outcome,p.outcome=="PASS")};Spacer(Modifier.height(7.dp));Text("Expiry: ${p.expiry}  ·  Confidence: ${p.confidence}",color=Muted,fontSize=8.sp)}}}
+    }
+}
+
+@Composable
+private fun BotScreen(s:AppState,busy:Boolean,onToggle:(Boolean)->Unit){
+    LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
+        item{PageHeading("TELEGRAM BOT","DELIVERY CONTROL")}
+        item{LuxuryCard{Column(Modifier.padding(16.dp)){Text("BOT CONNECTION",color=Muted,fontSize=9.sp,fontWeight=FontWeight.Bold);Text(s.telegramStatus,color=if(s.telegramStatus=="CONNECTED")Green else GoldLight,fontSize=19.sp,fontWeight=FontWeight.Black);Text(s.telegramDetail,color=Muted,fontSize=10.sp);Spacer(Modifier.height(13.dp));Text("PREDICTION ALERT DELIVERY",color=White,fontSize=10.sp,fontWeight=FontWeight.Bold);Text(if(s.telegramEnabled)"Enabled" else "Disabled",color=if(s.telegramEnabled)Green else Muted,fontSize=12.sp);Spacer(Modifier.height(12.dp));LuxuryButton(if(s.telegramEnabled)"DISABLE TELEGRAM ALERTS" else "ENABLE TELEGRAM ALERTS",if(s.telegramEnabled)"◉" else "✉",Modifier.fillMaxWidth(),enabled=!busy,onClick={onToggle(!s.telegramEnabled)},danger=s.telegramEnabled)}}}
+        item{LuxuryCard{Column(Modifier.padding(15.dp)){Text("INDEPENDENT CONTROL",color=GoldLight,fontWeight=FontWeight.Bold,fontSize=10.sp);Text("Telegram delivery settings do not start, stop or modify OneBrain. The prediction engine remains view-only.",color=Muted,fontSize=10.sp,lineHeight=15.sp)}}}
+    }
+}
+
+@Composable
+private fun DiagnosticsScreen(s:AppState,busy:Boolean,onRun:()->Unit){
+    LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+        item{PageHeading("SYSTEM DIAGNOSTICS","READ-ONLY CHECKS · CONTROLLED RUN")}
+        item{LuxuryCard{Column(Modifier.padding(15.dp)){Text("DIAGNOSTIC CENTRE",color=GoldLight,fontWeight=FontWeight.Black,fontSize=14.sp);Text("Last check: ${s.diagnosticTime}",color=Muted,fontSize=9.sp);Spacer(Modifier.height(12.dp));LuxuryButton(if(busy)"CHECKING…" else "RUN FULL SYSTEM CHECK","⌁",Modifier.fillMaxWidth(),enabled=!busy,onClick=onRun)}}}
+        if(s.diagnostics.isEmpty())item{LuxuryCard{Text("Run a check to inspect the gateway, database, OTC feed, bridge, OneBrain, model, learning engine and Telegram.",color=Muted,fontSize=10.sp,modifier=Modifier.padding(14.dp))}}
+        else items(s.diagnostics){c->LuxuryCard{Column(Modifier.padding(13.dp)){Row(verticalAlignment=Alignment.CenterVertically){Text(c.name,color=White,fontSize=11.sp,fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f));StatusPill(c.status,c.status in listOf("ONLINE","HEALTHY","CONNECTED","READY","RUNNING"))};Spacer(Modifier.height(6.dp));Text(c.detail,color=Muted,fontSize=9.sp,lineHeight=14.sp)}}}
+        item{Text("Diagnostics do not alter prediction, learning or trading-safety settings.",color=Muted,fontSize=9.sp)}
+    }
+}
+
+@Composable
+private fun NotificationsScreen(s:AppState,onRead:(Notice)->Unit,onDelete:(Notice)->Unit){
+    LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+        item{PageHeading("IMPORTANT MESSAGES","NOTIFICATION INBOX")}
+        item{Text("${s.unread} unread messages",color=GoldLight,fontSize=10.sp,fontWeight=FontWeight.Bold)}
+        if(s.notifications.isEmpty())item{LuxuryCard{Text("Your inbox is empty.",color=Muted,modifier=Modifier.padding(14.dp))}}
+        else items(s.notifications){n->LuxuryCard{Column(Modifier.padding(13.dp)){Row(verticalAlignment=Alignment.CenterVertically){Text(n.title,color=GoldLight,fontWeight=FontWeight.Bold,fontSize=11.sp,modifier=Modifier.weight(1f));StatusPill(if(n.read)"READ" else "UNREAD",n.read)};Spacer(Modifier.height(7.dp));Text(n.message,color=White,fontSize=10.sp,lineHeight=15.sp);Text("${n.category}  ·  ${n.created}",color=Muted,fontSize=8.sp);Spacer(Modifier.height(9.dp));Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){if(!n.read)LuxuryButton("MARK READ","✓",Modifier.weight(1f),onClick={onRead(n)});LuxuryButton("DELETE","×",Modifier.weight(1f),danger=true,onClick={onDelete(n)})}}}}
+    }
+}
+
+@Composable
+private fun SettingsScreen(s:AppState,onKey:()->Unit,onDisconnect:()->Unit){
+    LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(13.dp)){
+        item{PageHeading("SETTINGS & SECURITY","ACCOUNT CONTROL")}
+        item{LuxuryCard{Column(Modifier.padding(15.dp)){Text("BACKEND CONNECTION",color=Muted,fontSize=9.sp,fontWeight=FontWeight.Bold);Text(if(s.connected)"CONNECTED" else "NOT CONNECTED",color=if(s.connected)Green else Red,fontSize=16.sp,fontWeight=FontWeight.Black);Text(s.feedDetail,color=Muted,fontSize=9.sp)}}}
+        item{LuxuryCard{Column(Modifier.padding(15.dp)){Text("ACCOUNT SECURITY",color=GoldLight,fontSize=12.sp,fontWeight=FontWeight.Bold);Text("Access key is stored encrypted on this device. You can replace the locally stored key or disconnect.",color=Muted,fontSize=10.sp);Spacer(Modifier.height(12.dp));LuxuryButton("UPDATE ACCESS KEY","♙",Modifier.fillMaxWidth(),onClick=onKey);Spacer(Modifier.height(8.dp));LuxuryButton("SECURE DISCONNECT","⌑",Modifier.fillMaxWidth(),danger=true,onClick=onDisconnect)}}}
+        item{LuxuryCard{Column(Modifier.padding(15.dp)){Text("PERMISSION PROFILE",color=GoldLight,fontSize=11.sp,fontWeight=FontWeight.Bold);listOf("OneBrain — VIEW ONLY","Market data — VIEW ONLY","Learning — VIEW ONLY","Trading safety — VIEW ONLY","Telegram — CONTROL","Diagnostics — CONTROL","Notifications — CONTROL","Account security — CONTROL").forEach{Text("• $it",color=Muted,fontSize=9.sp,modifier=Modifier.padding(top=6.dp))}}}}
+        item{Text("PHOENIX INTELLIGENCE 3.0 PRO  ·  POWERED BY VIN",color=Muted,fontSize=8.sp,textAlign=TextAlign.Center,modifier=Modifier.fillMaxWidth())}
+    }
+}
+
+@Composable
+private fun PageHeading(title:String,subtitle:String){Column{Text("PHOENIX INTELLIGENCE 3.0 PRO",color=GoldLight,fontSize=8.sp,fontWeight=FontWeight.Bold,letterSpacing=1.sp);Spacer(Modifier.height(9.dp));Text(title,color=White,fontSize=23.sp,fontWeight=FontWeight.Black);Text(subtitle,color=Muted,fontSize=8.sp,letterSpacing=.8.sp)}}
+@Composable
+private fun SectionTitle(title:String,subtitle:String){Column{Text(title,color=White,fontSize=11.sp,fontWeight=FontWeight.ExtraBold,letterSpacing=.6.sp);Text(subtitle,color=Muted,fontSize=8.sp)}}
+@Composable
+private fun Metric(label:String,value:String,modifier:Modifier){LuxuryCard(modifier){Column(Modifier.padding(11.dp)){Text(label,color=Muted,fontSize=7.sp,fontWeight=FontWeight.Bold);Spacer(Modifier.height(7.dp));Text(value,color=GoldLight,fontSize=15.sp,fontWeight=FontWeight.Black)}}}
+@Composable
+private fun StatusPill(label:String,good:Boolean){Surface(color=if(good)Color(0xFF123B2B) else Color(0xFF382A1B),shape=CircleShape,border=androidx.compose.foundation.BorderStroke(1.dp,if(good)Green.copy(alpha=.55f) else Gold.copy(alpha=.5f))){Text(label,color=if(good)Green else GoldLight,fontSize=7.sp,fontWeight=FontWeight.ExtraBold,modifier=Modifier.padding(horizontal=9.dp,vertical=6.dp))}}
+@Composable
+private fun LuxuryChip(label:String,selected:Boolean,onClick:()->Unit){Surface(color=if(selected)Color(0xFF59401E) else PanelHi,shape=RoundedCornerShape(8.dp),border=androidx.compose.foundation.BorderStroke(1.dp,if(selected)Gold else Edge),shadowElevation=if(selected)4.dp else 1.dp,modifier=Modifier.clickable{onClick()}){Text(label,color=if(selected)GoldLight else Muted,fontSize=8.sp,fontWeight=FontWeight.Bold,modifier=Modifier.padding(horizontal=7.dp,vertical=7.dp))}}
+
+@Composable
+private fun LuxuryCard(modifier:Modifier=Modifier,content:@Composable ColumnScope.()->Unit){
+    Surface(modifier=modifier.fillMaxWidth(),shape=RoundedCornerShape(19.dp),color=Panel,shadowElevation=8.dp,border=androidx.compose.foundation.BorderStroke(1.dp,Gold.copy(alpha=.22f))){
+        Box(Modifier.background(Brush.linearGradient(listOf(Color(0xFF1A2B43),Panel,Color(0xFF0D1829))))){
+            Column(content=content)
         }
     }
 }
 
 @Composable
-private fun InfoPanel(title: String, value: String, detail: String, modifier: Modifier, positive: Boolean) {
-    Surface(modifier = modifier.heightIn(min = 103.dp), color = Panel, shape = RoundedCornerShape(17.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Edge)) {
-        Column(Modifier.padding(13.dp)) {
-            Text(title, color = Muted, fontSize = 8.sp, fontWeight = FontWeight.Bold, letterSpacing = .8.sp)
-            Spacer(Modifier.height(9.dp))
-            Text(value, color = if (title == "LATEST SIGNAL" && value == "SELL") Red else if (positive) Green else GoldLight, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
-            Spacer(Modifier.height(5.dp))
-            Text(detail, color = Muted, fontSize = 8.sp, lineHeight = 12.sp, maxLines = 3)
+private fun LuxuryButton(label:String,icon:String,modifier:Modifier=Modifier,enabled:Boolean=true,danger:Boolean=false,onClick:()->Unit){
+    val interaction= remember{MutableInteractionSource()}
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(if(pressed).985f else 1f,label="luxuryButtonScale")
+    val top=if(danger)Color(0xFF8C2936) else Color(0xFF8C682D)
+    val mid=if(danger)Color(0xFF5B1D2B) else Color(0xFF5C421F)
+    val bottom=if(danger)Color(0xFF35131E) else Color(0xFF332313)
+    Box(modifier.heightIn(min=54.dp).scale(scale)){
+        Box(Modifier.matchParentSize().padding(top=5.dp).clip(RoundedCornerShape(15.dp)).background(bottom))
+        Box(Modifier.fillMaxWidth().padding(bottom=5.dp).heightIn(min=49.dp)
+            .shadow(if(pressed)2.dp else 9.dp,RoundedCornerShape(15.dp))
+            .clip(RoundedCornerShape(15.dp))
+            .background(Brush.verticalGradient(listOf(top,mid,Color(0xFF3A2A19))))
+            .border(1.dp,Brush.verticalGradient(listOf(Color(0xFFFFE8B0).copy(alpha=.8f),Gold.copy(alpha=.38f),GoldDeep)),RoundedCornerShape(15.dp))
+            .clickable(interactionSource=interaction,indication=null,enabled=enabled){onClick()}
+            .padding(horizontal=13.dp,vertical=13.dp),
+            contentAlignment=Alignment.Center){
+            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.Center){
+                Text(icon,color=if(enabled)GoldLight else Muted,fontSize=15.sp,fontWeight=FontWeight.Black);Spacer(Modifier.width(8.dp))
+                Text(label,color=if(enabled)White else Muted,fontSize=9.sp,fontWeight=FontWeight.ExtraBold,letterSpacing=.5.sp,textAlign=TextAlign.Center)
+            }
         }
+        if(!enabled) Box(Modifier.matchParentSize().padding(bottom=5.dp).clip(RoundedCornerShape(15.dp)).background(Night.copy(alpha=.48f)))
     }
 }
 
 @Composable
-private fun ChartPanel() {
-    var timeframe by remember { mutableStateOf("15m") }
-    Surface(color = Panel, shape = RoundedCornerShape(20.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Edge), modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(14.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("LIVE MARKET CHART", color = White, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = .8.sp)
-                    Text("EUR/USD  ·  MARKET FEED REQUIRED", color = Muted, fontSize = 8.sp)
-                }
-                StatusPill("PREVIEW", false)
-            }
-            Spacer(Modifier.height(10.dp))
-            Text("Live price unavailable", color = GoldLight, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-            Text("Chart illustration only — no live candles are being fabricated.", color = Muted, fontSize = 8.sp)
-            Spacer(Modifier.height(8.dp))
-            Canvas(Modifier.fillMaxWidth().height(140.dp)) {
-                val rows = 4
-                for (i in 0..rows) {
-                    val y = size.height * i / rows
-                    drawLine(Edge.copy(alpha = .6f), Offset(0f, y), Offset(size.width, y), strokeWidth = 1.dp.toPx())
-                }
-                val mid = size.height * .52f
-                drawLine(Gold.copy(alpha = .35f), Offset(0f, mid), Offset(size.width, mid), strokeWidth = 1.dp.toPx())
-                val barWidth = size.width / 25f
-                for (i in 0 until 18) {
-                    val x = (i + 1) * size.width / 20f
-                    val up = i % 3 != 0
-                    val h = size.height * (.12f + (i % 4) * .035f)
-                    val y = mid + if (up) -h * .45f else h * .35f
-                    val color = if (up) Green.copy(alpha = .7f) else Red.copy(alpha = .7f)
-                    drawLine(color, Offset(x, y - h), Offset(x, y + h), strokeWidth = 1.2.dp.toPx())
-                    drawRect(color, topLeft = Offset(x - barWidth * .32f, y - h * .35f), size = Size(barWidth * .64f, h * .7f))
-                }
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                listOf("1m", "5m", "15m", "1h", "4h", "1D").forEach { tf ->
-                    Surface(
-                        color = if (timeframe == tf) Color(0xFF49371C) else Color.Transparent,
-                        shape = RoundedCornerShape(8.dp),
-                        border = if (timeframe == tf) androidx.compose.foundation.BorderStroke(1.dp, Gold.copy(alpha = .7f)) else null,
-                        modifier = Modifier.clickable { timeframe = tf }
-                    ) { Text(tf, color = if (timeframe == tf) GoldLight else Muted, fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp)) }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun OneBrainScreen(state: PhoenixState, modifier: Modifier) {
-    LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(17.dp, 18.dp, 17.dp, 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        item { PageHeader("ONEBRAIN", "AI LEARNING CORE") }
-        item {
-            PremiumCard {
-                Text("LEARNING STATUS", color = Muted, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-                Spacer(Modifier.height(9.dp))
-                Text(state.learningStatus.uppercase(), color = GoldLight, fontSize = 19.sp, fontWeight = FontWeight.Black)
-                Text(state.learningDetail, color = Muted, fontSize = 10.sp)
-                Spacer(Modifier.height(16.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Progress", color = Muted, fontSize = 9.sp, modifier = Modifier.weight(1f))
-                    Text(state.learningProgress, color = White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                }
-            }
-        }
-        item { SectionHeading("PERFORMANCE OVERVIEW", "Calculated from backend prediction records") }
-        item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                MetricTile("PREDICTIONS", state.total, Modifier.weight(1f))
-                MetricTile("CORRECT", state.wins, Modifier.weight(1f))
-                MetricTile("ACCURACY", state.accuracy, Modifier.weight(1f))
-            }
-        }
-        item { SectionHeading("IMPORTANT MESSAGES", "Verified learning updates") }
-        if (state.messages.isEmpty()) item { PremiumCard { Text("No new verified messages.", color = Muted, fontSize = 11.sp) } }
-        else items(state.messages) { msg -> PremiumCard { Text(msg, color = White, fontSize = 11.sp, lineHeight = 17.sp) } }
-    }
-}
-
-@Composable
-private fun PredictionsScreen(state: PhoenixState, modifier: Modifier) {
-    LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(17.dp, 18.dp, 17.dp, 24.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
-        item { PageHeader("PREDICTIONS", "VERIFIED SIGNAL JOURNAL") }
-        item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                MetricTile("RECORDED", state.total, Modifier.weight(1f))
-                MetricTile("CORRECT", state.wins, Modifier.weight(1f))
-                MetricTile("ACCURACY", state.accuracy, Modifier.weight(1f))
-            }
-        }
-        item { SectionHeading("RECENT RECORDS", "Pending results are not counted as wins") }
-        if (state.predictions.isEmpty()) item { PremiumCard { Text("No prediction records available.", color = Muted, fontSize = 11.sp) } }
-        else items(state.predictions) { row ->
-            PremiumCard {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(row.symbol, color = White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                        Text(row.time, color = Muted, fontSize = 8.sp)
-                    }
-                    Text(row.direction, color = if (row.direction == "BUY") Green else if (row.direction == "SELL") Red else GoldLight, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
-                    Spacer(Modifier.width(10.dp))
-                    Text(row.outcome, color = Muted, fontSize = 8.sp, fontWeight = FontWeight.Bold)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun BotScreen(state: PhoenixState, modifier: Modifier) {
-    Column(modifier.fillMaxSize().padding(17.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        PageHeader("BOT CONTROL", "TELEGRAM DELIVERY")
-        PremiumCard {
-            Text("TELEGRAM DELIVERY", color = Muted, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-            Spacer(Modifier.height(12.dp))
-            Text(state.botStatus, color = if (state.botStatus == "DELIVERY ON") Green else GoldLight, fontSize = 20.sp, fontWeight = FontWeight.Black)
-            Spacer(Modifier.height(8.dp))
-            Text(state.botDetail, color = Muted, fontSize = 10.sp, lineHeight = 16.sp)
-        }
-        PremiumCard {
-            Text("ENGINE INDEPENDENCE", color = GoldLight, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(7.dp))
-            Text("Telegram delivery reporting does not switch off or modify the OneBrain prediction engine. This screen is read-only.", color = Muted, fontSize = 10.sp, lineHeight = 16.sp)
-        }
-    }
-}
-
-@Composable
-private fun SettingsScreen(state: PhoenixState, modifier: Modifier, onRefresh: () -> Unit, onDisconnect: () -> Unit) {
-    Column(modifier.fillMaxSize().padding(17.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        PageHeader("SETTINGS", "DEVICE & CONNECTION")
-        PremiumCard {
-            Text("BACKEND CONNECTION", color = Muted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(8.dp))
-            Text(if (state.connected) "CONNECTED" else "NOT CONNECTED", color = if (state.connected) Green else Red, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
-            Text(state.engineDetail, color = Muted, fontSize = 9.sp)
-        }
-        Button(onClick = onRefresh, modifier = Modifier.fillMaxWidth().height(49.dp), colors = ButtonDefaults.buttonColors(containerColor = Panel, contentColor = GoldLight), shape = RoundedCornerShape(13.dp)) { Text("REFRESH STATUS", fontWeight = FontWeight.Bold) }
-        OutlinedButton(onClick = onDisconnect, modifier = Modifier.fillMaxWidth().height(49.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Red.copy(alpha = .7f)), colors = ButtonDefaults.outlinedButtonColors(contentColor = Red), shape = RoundedCornerShape(13.dp)) { Text("SECURE DISCONNECT", fontWeight = FontWeight.Bold) }
-        Text("PHOENIX INTELLIGENCE 3.0 PRO  ·  POWERED BY VIN", color = Muted, fontSize = 8.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
-    }
-}
-
-@Composable
-private fun BottomBar(selected: String, onSelect: (String) -> Unit) {
-    Surface(color = Color(0xF8071020), border = androidx.compose.foundation.BorderStroke(1.dp, Edge.copy(alpha = .8f))) {
-        Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 8.dp, vertical = 8.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-            listOf("Home" to "⌂", "OneBrain" to "◈", "Predictions" to "▤", "Bot" to "◎").forEach { (name, glyph) ->
-                val active = selected == name
-                Column(
-                    Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
-                        .background(if (active) Color(0xFF352B1B) else Color.Transparent)
-                        .clickable { onSelect(name) }.padding(vertical = 7.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(glyph, color = if (active) GoldLight else Muted, fontSize = 19.sp)
-                    Text(name, color = if (active) GoldLight else Muted, fontSize = 8.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium)
+private fun LuxuryBottomBar(page:String,onSelect:(String)->Unit){
+    Surface(color=Color(0xFF0A1424),shadowElevation=13.dp,border=androidx.compose.foundation.BorderStroke(1.dp,Gold.copy(alpha=.22f))){
+        Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal=5.dp,vertical=7.dp),horizontalArrangement=Arrangement.SpaceEvenly){
+            listOf("Home" to "⌂","OneBrain" to "◈","Predictions" to "▤","Bot" to "✉","Diagnostics" to "⌁").forEach{(name,icon)->
+                val selected=page==name
+                Column(Modifier.weight(1f).clip(RoundedCornerShape(11.dp)).background(if(selected)Color(0xFF3C2B18) else Color.Transparent).clickable{onSelect(name)}.padding(vertical=6.dp),horizontalAlignment=Alignment.CenterHorizontally){
+                    Text(icon,color=if(selected)GoldLight else Muted,fontSize=17.sp,fontWeight=FontWeight.Bold)
+                    Text(name,color=if(selected)GoldLight else Muted,fontSize=7.sp,fontWeight=if(selected)FontWeight.Bold else FontWeight.Medium)
                 }
             }
         }
@@ -656,68 +434,12 @@ private fun BottomBar(selected: String, onSelect: (String) -> Unit) {
 }
 
 @Composable
-private fun PageHeader(title: String, subtitle: String) {
-    Column {
-        Text("PHOENIX INTELLIGENCE 3.0 PRO", color = GoldLight, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-        Spacer(Modifier.height(16.dp))
-        Text(title, color = White, fontSize = 23.sp, fontWeight = FontWeight.Black, letterSpacing = .5.sp)
-        Text(subtitle, color = Muted, fontSize = 9.sp, letterSpacing = 1.sp)
-    }
-}
-
-@Composable
-private fun SectionHeading(title: String, subtitle: String) {
-    Column {
-        Text(title, color = White, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = .9.sp)
-        Spacer(Modifier.height(4.dp))
-        Text(subtitle, color = Muted, fontSize = 9.sp)
-    }
-}
-
-@Composable
-private fun PremiumCard(content: @Composable ColumnScope.() -> Unit) {
-    Surface(
-        color = Panel, shape = RoundedCornerShape(18.dp),
-        border = androidx.compose.foundation.BorderStroke(1.dp, Edge),
-        modifier = Modifier.fillMaxWidth()
-    ) { Column(Modifier.padding(15.dp), content = content) }
-}
-
-@Composable
-private fun MetricTile(label: String, value: String, modifier: Modifier) {
-    Surface(color = Panel, shape = RoundedCornerShape(14.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Edge), modifier = modifier) {
-        Column(Modifier.padding(11.dp)) {
-            Text(label, color = Muted, fontSize = 7.sp, fontWeight = FontWeight.Bold, letterSpacing = .5.sp)
-            Spacer(Modifier.height(8.dp))
-            Text(value, color = GoldLight, fontSize = 16.sp, fontWeight = FontWeight.Black)
-        }
-    }
-}
-
-@Composable
-private fun StatusPill(label: String, good: Boolean) {
-    Surface(color = if (good) Color(0xFF103526) else Color(0xFF33291C), shape = CircleShape, border = androidx.compose.foundation.BorderStroke(1.dp, if (good) Green.copy(alpha = .4f) else Gold.copy(alpha = .35f))) {
-        Text(label, color = if (good) Green else GoldLight, fontSize = 7.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = .8.sp, modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp))
-    }
-}
-
-@Composable
-private fun CrownMark(modifier: Modifier = Modifier) {
-    Canvas(modifier) {
-        val w = size.width
-        val h = size.height
-        val path = androidx.compose.ui.graphics.Path().apply {
-            moveTo(w * .13f, h * .30f)
-            lineTo(w * .34f, h * .48f)
-            lineTo(w * .50f, h * .13f)
-            lineTo(w * .67f, h * .48f)
-            lineTo(w * .88f, h * .29f)
-            lineTo(w * .80f, h * .76f)
-            lineTo(w * .20f, h * .76f)
-            close()
-        }
-        drawPath(path, Brush.linearGradient(listOf(GoldLight, Gold, Color(0xFF9C6B25))))
-        drawLine(Color(0xFFFFE9B9), Offset(w * .2f, h * .84f), Offset(w * .8f, h * .84f), strokeWidth = h * .07f)
-        drawCircle(Color(0xFFFFF0C7), radius = w * .045f, center = Offset(w * .50f, h * .12f))
+private fun Crown(modifier:Modifier=Modifier){
+    Canvas(modifier){
+        val w=size.width;val h=size.height
+        val p=androidx.compose.ui.graphics.Path().apply{moveTo(w*.1f,h*.31f);lineTo(w*.31f,h*.5f);lineTo(w*.48f,h*.12f);lineTo(w*.67f,h*.49f);lineTo(w*.9f,h*.28f);lineTo(w*.8f,h*.78f);lineTo(w*.2f,h*.78f);close()}
+        drawPath(p,Brush.linearGradient(listOf(Color(0xFFFFF0C5),Gold,GoldDeep)))
+        drawLine(Color(0xFFFFEFC7),Offset(w*.19f,h*.86f),Offset(w*.81f,h*.86f),strokeWidth=h*.06f)
+        drawCircle(Color(0xFFFFF2CC),w*.045f,Offset(w*.48f,h*.12f))
     }
 }

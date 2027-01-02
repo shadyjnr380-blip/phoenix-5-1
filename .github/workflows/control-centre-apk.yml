@@ -1,7 +1,7 @@
 name: Build PHOENIX Intelligence 3.0 PRO Android APK - Native Rebuild
 on:
   push:
-    branches: [control-centre-live-dashboard, nexus-premium-rebuild, phoenix-premium-native-rebuild-2027]
+    branches: [control-centre-live-dashboard, nexus-premium-rebuild, phoenix-premium-native-rebuild-2027, phoenix-luxury-3d-final-2027]
     paths:
       - 'pocket-bridge-android/**'
       - '.github/workflows/control-centre-apk.yml'
