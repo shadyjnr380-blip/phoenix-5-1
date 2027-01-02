@@ -403,16 +403,8 @@ private fun LoginScreen(loading: Boolean, error: String, onLogin: (String) -> Un
                             )
                         )
                         Spacer(Modifier.height(13.dp))
-                        Button(
-                            onClick = { onLogin(key.trim()) },
-                            enabled = !loading && key.length >= 24,
-                            modifier = Modifier.fillMaxWidth().height(52.dp),
-                            shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Night)
-                        ) {
-                            if (loading) CircularProgressIndicator(Modifier.size(19.dp), color = Night, strokeWidth = 2.dp)
-                            else Text("SECURE LOGIN", fontWeight = FontWeight.ExtraBold, letterSpacing = 1.3.sp)
-                        }
+                        LuxuryButton("SECURE LOGIN", onClick = { if (!loading && key.length >= 24) onLogin(key.trim()) }, modifier = Modifier.fillMaxWidth().height(52.dp))
+                if (loading) CircularProgressIndicator(Modifier.size(19.dp), color = Gold, strokeWidth = 2.dp)
                         if (error.isNotBlank()) {
                             Spacer(Modifier.height(10.dp))
                             Text(error, color = Red, fontSize = 10.sp)
@@ -536,7 +528,7 @@ private fun MarketStrength(name: String, sub: String, animal: String, accent: Co
     ) {
         Box(Modifier.background(Brush.linearGradient(listOf(accent.copy(alpha = .12f), Navy, Night)))) {
             Column(Modifier.padding(13.dp)) {
-                Text(animal, fontSize = 28.sp)
+                AnimalMark(accent, Modifier.size(52.dp))
                 Text(name, color = accent, fontSize = 15.sp, fontWeight = FontWeight.Black, letterSpacing = 1.2.sp)
                 Text(sub, color = Muted, fontSize = 8.sp, letterSpacing = 1.sp)
                 Spacer(Modifier.weight(1f))
@@ -704,7 +696,7 @@ private fun SettingsScreen(state: PhoenixState, modifier: Modifier, onRefresh: (
             Text(if (state.connected) "CONNECTED" else "NOT CONNECTED", color = if (state.connected) Green else Red, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
             Text(state.engineDetail, color = Muted, fontSize = 9.sp)
         }
-        Button(onClick = onRefresh, modifier = Modifier.fillMaxWidth().height(49.dp), colors = ButtonDefaults.buttonColors(containerColor = Panel, contentColor = GoldLight), shape = RoundedCornerShape(13.dp)) { Text("REFRESH STATUS", fontWeight = FontWeight.Bold) }
+        LuxuryButton("REFRESH STATUS", onRefresh, Modifier.fillMaxWidth().height(49.dp))
         OutlinedButton(onClick = onDisconnect, modifier = Modifier.fillMaxWidth().height(49.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Red.copy(alpha = .7f)), colors = ButtonDefaults.outlinedButtonColors(contentColor = Red), shape = RoundedCornerShape(13.dp)) { Text("SECURE DISCONNECT", fontWeight = FontWeight.Bold) }
         Text("PHOENIX INTELLIGENCE 3.0 PRO  ·  POWERED BY VIN", color = Muted, fontSize = 8.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
     }
@@ -716,14 +708,17 @@ private fun BottomBar(selected: String, onSelect: (String) -> Unit) {
         Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 8.dp, vertical = 8.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
             listOf("Home" to "⌂", "OneBrain" to "◈", "Predictions" to "▤", "Bot" to "◎", "More" to "⋯").forEach { (name, glyph) ->
                 val active = selected == name
-                Column(
-                    Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
-                        .background(if (active) Color(0xFF352B1B) else Color.Transparent)
-                        .clickable { onSelect(name) }.padding(vertical = 7.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
+                    Surface(
+                    modifier = Modifier.weight(1f).padding(horizontal = 3.dp).shadow(if (active) 7.dp else 2.dp, RoundedCornerShape(12.dp)).clickable { onSelect(name) },
+                    color = if (active) Color(0xFF493820) else Color(0xFF0E1A2A),
+                    shape = RoundedCornerShape(12.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, if (active) Gold.copy(alpha=.8f) else Edge),
+                    shadowElevation = if (active) 6.dp else 2.dp
                 ) {
-                    Text(glyph, color = if (active) GoldLight else Muted, fontSize = 19.sp)
-                    Text(name, color = if (active) GoldLight else Muted, fontSize = 8.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium)
+                    Column(Modifier.padding(vertical = 7.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(glyph, color = if (active) GoldLight else Muted, fontSize = 19.sp)
+                        Text(name, color = if (active) GoldLight else Muted, fontSize = 7.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium)
+                    }
                 }
             }
         }
@@ -928,5 +923,22 @@ private fun LuxuryButton(label: String, onClick: () -> Unit, modifier: Modifier 
         Box(Modifier.background(Brush.verticalGradient(listOf(Color(0xFFFFE7A5), Color(0xFFE4B45B), Color(0xFF9E6B2D)))).padding(vertical = 15.dp, horizontal = 17.dp), contentAlignment = Alignment.Center) {
             Text(label, color = Night, fontSize = 10.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp)
         }
+    }
+}
+
+@Composable
+private fun AnimalMark(accent: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val w = size.width; val h = size.height
+        val p = androidx.compose.ui.graphics.Path().apply {
+            moveTo(w*.18f,h*.68f); lineTo(w*.27f,h*.42f); lineTo(w*.43f,h*.40f)
+            lineTo(w*.50f,h*.25f); lineTo(w*.58f,h*.40f); lineTo(w*.74f,h*.43f)
+            lineTo(w*.83f,h*.68f); lineTo(w*.72f,h*.76f); lineTo(w*.62f,h*.68f)
+            lineTo(w*.59f,h*.88f); lineTo(w*.51f,h*.88f); lineTo(w*.49f,h*.67f)
+            lineTo(w*.36f,h*.68f); lineTo(w*.33f,h*.88f); lineTo(w*.25f,h*.88f); close()
+        }
+        drawPath(p,Brush.linearGradient(listOf(accent.copy(alpha=.95f),accent.copy(alpha=.3f))))
+        drawLine(accent,Offset(w*.42f,h*.42f),Offset(w*.25f,h*.16f),strokeWidth=3.dp.toPx())
+        drawLine(accent,Offset(w*.59f,h*.42f),Offset(w*.77f,h*.16f),strokeWidth=3.dp.toPx())
     }
 }
