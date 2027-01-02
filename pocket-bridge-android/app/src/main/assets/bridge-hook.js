@@ -10,6 +10,39 @@
   };
   let outboundDiagnostics = 0;
   const observedSockets = new WeakSet();
+  function selectedContext(frame) {
+    const result = {accountMode: '', timeframeSeconds: 0};
+    try {
+      const start = frame.indexOf('[');
+      if (start < 0) return result;
+      const packet = JSON.parse(frame.slice(start));
+      const visit = (value, depth) => {
+        if (!value || typeof value !== 'object' || depth > 8) return;
+        if (Array.isArray(value)) { value.slice(0, 80).forEach(item => visit(item, depth + 1)); return; }
+        for (const [rawKey, item] of Object.entries(value)) {
+          const key = rawKey.toLowerCase().replace(/[^a-z]/g, '');
+          if (!result.accountMode) {
+            if ((key === 'isdemo' || key === 'demoaccount') && typeof item === 'boolean')
+              result.accountMode = item ? 'DEMO' : 'LIVE';
+            else if (['accountmode','accounttype','balancetype','mode'].includes(key) && typeof item === 'string') {
+              const mode = item.trim().toUpperCase();
+              if (mode === 'DEMO' || mode === 'LIVE') result.accountMode = mode;
+            }
+          }
+          if (!result.timeframeSeconds && ['period','timeframe','timeframes','timeframesec','interval','intervalseconds'].includes(key)) {
+            const n = Number(item);
+            if (Number.isFinite(n)) {
+              const seconds = n >= 60 ? n : n * 60;
+              if ([60, 300, 900, 1800, 3600, 14400, 86400].includes(seconds)) result.timeframeSeconds = seconds;
+            }
+          }
+          visit(item, depth + 1);
+        }
+      };
+      visit(packet, 0);
+    } catch (_) {}
+    return result;
+  }
   const originalSend = NativeWebSocket.prototype.send;
   NativeWebSocket.prototype.send = function(data) {
     if (observedSockets.has(this) && outboundDiagnostics < 30 && typeof data === 'string') {
@@ -18,8 +51,10 @@
         const start = data.indexOf('["');
         const end = start >= 0 ? data.indexOf(',', start) : -1;
         const eventName = start >= 0 ? data.slice(start + 2, end > start ? end : data.indexOf(']', start)).replace(/["']/g, '') : 'unclassified';
-        const assets = Array.from(new Set((data.match(/EURUSD(?:_otc|-OTC)?|[A-Z]{3,8}_otc/g) || []))).slice(0, 8);
-        notify('onSocketSend', JSON.stringify({event: eventName, assets: assets}));
+        const assets = Array.from(new Set((data.match(/[A-Z]{6}(?:_otc)?/gi) || []).map(v => v.toUpperCase()))).slice(0, 12);
+        const context = selectedContext(data);
+        notify('onSocketSend', JSON.stringify({event: eventName, assets: assets,
+          accountMode: context.accountMode, timeframeSeconds: context.timeframeSeconds}));
       } catch (_) {}
     }
     return originalSend.apply(this, arguments);
