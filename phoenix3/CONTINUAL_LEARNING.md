@@ -32,3 +32,17 @@ If only M15 archive candles exist, PHOENIX still produces an archive-pattern rev
 - No silent model promotion.
 - No broker order execution in this research engine.
 - Dukascopy FX history cannot establish Pocket Option OTC performance. A separate, legally and technically reliable OTC feed is required before OTC-specific learning can begin.
+
+## Independent public historical research archive
+
+The OneBrain server also runs an independent Dukascopy historical FX archive worker. It resumes monthly M15 downloads into a persistent SQLite database under `/data/phoenix3_external_fx_history.sqlite3`, starting at `PHOENIX_EXTERNAL_HISTORY_START` (default `2020-01-01`). The initial instrument set is EURUSD, GBPUSD, USDJPY, AUDUSD, USDCAD, USDCHF, NZDUSD, EURJPY, GBPJPY and EURGBP. It advances one bounded month per request, uses a conservative request pause, retains completed chunks across restarts, and refreshes recent history at most daily after catching up.
+
+For each instrument it produces descriptive candlestick and market-structure research, including doji/engulfing counts, next-M15-bar conditional direction observations, candle shape, relative volatility and directional efficiency. This lets OneBrain continue studying a broad historical reference archive even when the Pocket Bridge is disconnected. Archive status and per-instrument research summaries are exposed through `/api/learning/report`.
+
+**Strict provenance boundary:** this archive is Dukascopy BID reference history, not Pocket Option OTC or the user's selected bridge feed. Its pattern studies are research-only and cannot create current BUY/SELL signals, settle OTC forecasts, contribute to OTC win-rate claims, or authorize model promotion. OTC-specific research continues to require matching authenticated Pocket Option OTC data, including M1 execution history for the scheduled entry/expiry. The archive worker is independent of Telegram and Android foreground state.
+
+Configuration:
+- `PHOENIX_EXTERNAL_HISTORY_DB` — persistent archive database path (default under `/data`).
+- `PHOENIX_EXTERNAL_HISTORY_START` — first UTC date to backfill (default `2020-01-01`).
+- `PHOENIX_EXTERNAL_HISTORY_REQUEST_PAUSE` — minimum seconds between provider requests (default 15).
+- `PHOENIX_EXTERNAL_HISTORY_RETRY_SECONDS` — retry delay after provider errors (default 300).
