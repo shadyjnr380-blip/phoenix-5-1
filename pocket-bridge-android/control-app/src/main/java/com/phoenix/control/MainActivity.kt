@@ -753,53 +753,14 @@ private fun OneBrainScreen(state: PhoenixState, modifier: Modifier) {
         }
         item {
             PremiumCard {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("ONEBRAIN STATUS", color = Muted, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = .8.sp)
-                        Spacer(Modifier.height(7.dp))
-                        Text(if (state.archiveConnection.startsWith("ONLINE")) "ONLINE · LEARNING" else "OFFLINE", color = if (state.archiveConnection.startsWith("ONLINE")) Green else Red,
-                            fontSize = 15.sp, fontWeight = FontWeight.Black)
-                    }
-                    StatusPill(if (state.archiveConnection.startsWith("ONLINE")) "BRAIN ACTIVE" else "BRAIN OFFLINE",
-                        state.archiveConnection.startsWith("ONLINE"))
-                }
+                Text("ONEBRAIN STATUS", color = GoldLight, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(9.dp))
+                Text(if (state.archiveConnection.startsWith("ONLINE")) "HISTORICAL RESEARCH: ONLINE · LEARNING" else "HISTORICAL RESEARCH: OFFLINE",
+                    color = if (state.archiveConnection.startsWith("ONLINE")) Green else Red,
+                    fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(7.dp))
-                Text(state.archiveDetail, color = Muted, fontSize = 9.sp, lineHeight = 14.sp)
-                Spacer(Modifier.height(13.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                    MetricTile("HISTORICAL CANDLES", state.archiveBars, Modifier.weight(1f))
-                    MetricTile("PAIRS POPULATED", state.archivePairs, Modifier.weight(1f))
-                }
-                Spacer(Modifier.height(7.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                    MetricTile("RESEARCH REPORTS", state.archiveReports, Modifier.weight(1f))
-                    MetricTile("RESEARCH MODELS", state.archiveModels, Modifier.weight(1f))
-                }
-                Spacer(Modifier.height(11.dp))
-                Text("LAST ARCHIVE ACTIVITY", color = Muted, fontSize = 8.sp, fontWeight = FontWeight.Bold)
-                Text(state.archiveLastActivity, color = White, fontSize = 9.sp)
-            }
-        }
-        item {
-            PremiumCard {
-                Text("WHAT ONEBRAIN IS PROCESSING", color = GoldLight, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(8.dp))
-                if (state.archivePairActivity.isEmpty()) {
-                    Text("No per-pair archive activity has been returned by the server yet.", color = Muted, fontSize = 9.sp)
-                } else {
-                    state.archivePairActivity.forEach { line ->
-                        Text(line, color = Muted, fontSize = 8.sp, lineHeight = 13.sp)
-                        Spacer(Modifier.height(5.dp))
-                    }
-                }
-                Spacer(Modifier.height(5.dp))
-                Text("HISTORICAL RESEARCH: " + if (state.archiveConnection.startsWith("ONLINE")) "ONLINE · LEARNING FROM STORED REFERENCE DATA" else "OFFLINE · ARCHIVE STATUS UNREACHABLE",
-                    color = if (state.archiveConnection.startsWith("ONLINE")) Green else Red, fontSize = 8.sp, lineHeight = 13.sp)
-                Spacer(Modifier.height(5.dp))
-                Text("LIVE POCKET OPTION LEARNING: NOT CONNECTED · FINAL POCKET BRIDGE INTEGRATION IS STILL PENDING",
-                    color = Red, fontSize = 8.sp, lineHeight = 13.sp)
-                Text("These are separate learning paths. Historical research uses archived reference candles only; it is not live Pocket Option learning, cannot generate current BUY/SELL signals, and is excluded from Pocket Option execution results.",
-                    color = Muted, fontSize = 8.sp, lineHeight = 13.sp)
+                Text("LIVE POCKET OPTION LEARNING: NOT CONNECTED",
+                    color = Red, fontSize = 11.sp, fontWeight = FontWeight.Bold)
             }
         }
         item { SectionHeading("PERFORMANCE OVERVIEW", "Calculated from backend prediction records") }
