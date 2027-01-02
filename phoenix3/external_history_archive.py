@@ -35,6 +35,7 @@ MODEL_DIR = Path(os.environ.get("PHOENIX_EXTERNAL_HISTORY_MODEL_DIR", "/data/pho
 START_DATE = date.fromisoformat(os.environ.get("PHOENIX_EXTERNAL_HISTORY_START", "2020-01-01"))
 REQUEST_PAUSE_SECONDS = max(5, int(os.environ.get("PHOENIX_EXTERNAL_HISTORY_REQUEST_PAUSE", "15")))
 RETRY_SECONDS = max(60, int(os.environ.get("PHOENIX_EXTERNAL_HISTORY_RETRY_SECONDS", "300")))
+RESEARCH_INTERVAL_SECONDS = max(3600, int(os.environ.get("PHOENIX_EXTERNAL_HISTORY_RESEARCH_INTERVAL_SECONDS", "21600")))
 CHUNK_DAYS_MAX = 31
 
 # Start with major liquid FX pairs plus selected crosses. Expand only when the
@@ -430,6 +431,30 @@ def _research_symbol(symbol: str) -> dict[str, Any]:
     return report
 
 
+def _review_if_due(symbol: str) -> dict[str, Any] | None:
+    now = datetime.now(timezone.utc)
+    with _connect() as db:
+        row = db.execute(
+            "SELECT MAX(created_at) AS reviewed_at FROM external_fx_research WHERE feed_id=? AND symbol=?",
+            (FEED_ID, symbol),
+        ).fetchone()
+    last = row["reviewed_at"] if row else None
+    if last:
+        try:
+            if (now - datetime.fromisoformat(last)).total_seconds() < RESEARCH_INTERVAL_SECONDS:
+                return None
+        except ValueError:
+            pass
+    report = _research_symbol(symbol)
+    if report.get("status") == "HISTORICAL_PATTERN_RESEARCH":
+        with _lock:
+            _runtime["last_review_at"] = report.get("reviewed_at")
+        log.info("Re-reviewed archived history symbol=%s bars=%s model_status=%s",
+                 symbol, report.get("bars"), (report.get("model_research") or {}).get("status"))
+        return report
+    return None
+
+
 def archive_status() -> dict[str, Any]:
     _init_db()
     with _connect() as db:
@@ -486,6 +511,10 @@ def _worker_loop():
                 except ValueError:
                     refreshed_recently = False
                 if refreshed_recently:
+                    # Do not hammer the source when caught up. Still revisit
+                    # the saved archive on a six-hour cadence so the brain
+                    # continues historical research during live-feed outages.
+                    _review_if_due(symbol)
                     _stop.wait(REQUEST_PAUSE_SECONDS)
                     continue
                 # Once fully caught up, refresh a rolling 35-day window once
@@ -516,8 +545,14 @@ def _worker_loop():
                      symbol, len(frame), inserted, next_start, archive_status()["total_bars"])
         except Exception as exc:
             _record_error(symbol, exc)
+            # Provider outages must not make the brain idle: if the saved
+            # archive is due for review, retrain/evaluate from that history.
+            try:
+                _review_if_due(symbol)
+            except Exception:
+                log.exception("Historical archive re-review failed symbol=%s", symbol)
             with _lock:
-                _runtime.update(status="RETRYING", detail=f"Historical archive request failed for {symbol}; saved data remains intact.")
+                _runtime.update(status="RETRYING", detail=f"Historical archive request failed for {symbol}; saved data remains intact and scheduled archive research continues.")
             log.warning("External history archive failed symbol=%s error=%s detail=%s", symbol, type(exc).__name__, str(exc)[:300])
             _stop.wait(RETRY_SECONDS)
             continue
