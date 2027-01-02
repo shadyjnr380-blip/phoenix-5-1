@@ -1,5 +1,6 @@
 from datetime import date, datetime, timezone
 from types import SimpleNamespace
+import numpy as np
 import pandas as pd
 
 from phoenix3 import external_history_archive as archive
@@ -59,6 +60,30 @@ def test_archive_status_never_authorizes_live_or_execution(tmp_path, monkeypatch
     assert status["live_signal_allowed"] is False
     assert status["execution_validation_allowed"] is False
     assert status["feed_id"] == "DUKASCOPY_FX_BID_M15_ARCHIVE_V1"
+
+
+
+def test_external_research_model_is_chronological_and_never_live(tmp_path, monkeypatch):
+    monkeypatch.setattr(archive, "MODEL_DIR", tmp_path / "models")
+    index = pd.date_range("2020-01-01", periods=1400, freq="15min", tz="UTC")
+    rng = np.random.default_rng(19)
+    changes = np.sin(np.arange(len(index)) / 7.0) * 0.00015 + rng.normal(0, 0.00012, len(index))
+    close = pd.Series(1.1 + np.cumsum(changes), index=index)
+    open_ = close.shift(1).fillna(close.iloc[0])
+    frame = pd.DataFrame({
+        "open": open_,
+        "high": pd.concat([open_, close], axis=1).max(axis=1) + 0.0002,
+        "low": pd.concat([open_, close], axis=1).min(axis=1) - 0.0002,
+        "close": close,
+        "volume": 1.0,
+    }, index=index)
+    report = archive._train_historical_research_model("EURUSD", frame)
+    assert report["status"] == "RESEARCH_ONLY_MODEL_TRAINED"
+    assert report["model_used_for_signals"] is False
+    assert report["model_promotion_allowed"] is False
+    assert report["locked_chronological_test"]["rows"] > 50
+    assert (tmp_path / "models" / "EURUSD_historical_research.joblib").exists()
+    assert report["test_start"] > report["validation_end"] > report["train_end"]
 
 
 def test_research_report_is_explicitly_external_and_descriptive(tmp_path, monkeypatch):
