@@ -464,8 +464,9 @@ async def ingest_market_feed(request: Request, x_feed_key: str | None = Header(d
         raise HTTPException(status_code=400, detail="Feed batch must be valid JSON.")
     if not isinstance(payload, dict):
         raise HTTPException(status_code=400, detail="Feed batch must be an object.")
+    import re, math
     host = str(payload.get("websocket_host", "")).lower()
-    if not __import__("re").fullmatch(r"(?:demo-)?api-[a-z0-9-]+\.po\.market", host):
+    if not re.fullmatch(r"(?:demo-)?api-[a-z0-9-]+\.po\.market", host):
         raise HTTPException(status_code=422, detail="WebSocket host is not an approved Pocket Option market host.")
     inferred_mode = "DEMO" if host.startswith("demo-") else "LIVE"
     mode = str(payload.get("market_mode", "")).upper()
@@ -478,17 +479,30 @@ async def ingest_market_feed(request: Request, x_feed_key: str | None = Header(d
     except (TypeError, ValueError):
         selected_period = 0
     allowed_periods = {60,300,900,1800,3600,14400,86400}
-    if selected_period not in allowed_periods:
-        raise HTTPException(status_code=422, detail="The selected candle timeframe is not verified.")
     history_batches, ticks = payload.get("history", []), payload.get("ticks")
     selected_symbol = str(payload.get("selected_symbol", "")).upper()
     if not re.fullmatch(r"[A-Z]{6}(?:_OTC)?", selected_symbol):
-        raise HTTPException(status_code=422, detail="The currently selected Pocket Option pair has not been identified.")
+        candidates = {str(item.get("symbol","")).upper() for item in (ticks if isinstance(ticks,list) else []) if isinstance(item,dict)}
+        candidates.update(str(item.get("symbol","")).upper() for item in (history_batches if isinstance(history_batches,list) else []) if isinstance(item,dict))
+        candidates = {item for item in candidates if re.fullmatch(r"[A-Z]{6}(?:_OTC)?",item)}
+        if len(candidates)==1:
+            selected_symbol=next(iter(candidates))
+        else:
+            raise HTTPException(status_code=422, detail="The currently selected Pocket Option pair has not been identified.")
+    if selected_period not in allowed_periods:
+        history_periods=set()
+        if isinstance(history_batches,list):
+            for item in history_batches:
+                if isinstance(item,dict):
+                    try: history_periods.add(int(item.get("period")))
+                    except (TypeError,ValueError): pass
+        selected_period=next(iter(history_periods)) if len(history_periods)==1 else 0
+    if selected_period not in allowed_periods and selected_period != 0:
+        raise HTTPException(status_code=422, detail="The selected candle timeframe is not verified; timeframe remains UNKNOWN until the Bridge observes it.")
     if not isinstance(history_batches, list) or len(history_batches) > 8:
         raise HTTPException(status_code=422, detail="History batch must contain at most 8 candle events.")
     if not isinstance(ticks, list) or len(ticks) > 100:
         raise HTTPException(status_code=422, detail="Tick batch must contain at most 100 ticks.")
-    import re, math
     symbol_re = re.compile(r"^[A-Z]{6}(?:_OTC)?$", re.I)
     now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
     accepted = accepted_history = 0
