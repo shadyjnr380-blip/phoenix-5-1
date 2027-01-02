@@ -75,63 +75,101 @@ def _state_set(key, value):
         )
 
 
-def feed_status():
+def feed_status(account_mode="DEMO", symbol="EURUSD_OTC"):
+    mode = str(account_mode).upper()
+    market = str(symbol).upper()
+    if mode not in {"DEMO", "LIVE"} or not __import__("re").fullmatch(r"[A-Z]{6}(_OTC)?", market):
+        return {"status": "REJECTED", "detail": "Invalid market feed selector."}
     now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
     with _db() as con:
-        heartbeat = con.execute(
-            "SELECT authenticated,websocket_connected,websocket_host,last_seen_at FROM otc_feed_heartbeat WHERE id=1"
-        ).fetchone()
+        try:
+            heartbeat = con.execute(
+                "SELECT authenticated,websocket_connected,websocket_host,last_seen_at FROM market_feed_heartbeats WHERE account_mode=? AND symbol=?",
+                (mode, market),
+            ).fetchone()
+            latest = con.execute(
+                "SELECT MAX(timestamp_ms) AS latest_ms FROM market_feed_ticks WHERE account_mode=? AND symbol=?",
+                (mode, market),
+            ).fetchone()
+            if heartbeat is not None and latest is not None and latest["latest_ms"] is not None:
+                tick_age = now_ms - int(latest["latest_ms"])
+                heartbeat_age = now_ms - int(datetime.fromisoformat(heartbeat["last_seen_at"]).timestamp() * 1000)
+                host = str(heartbeat["websocket_host"]).lower()
+                if not (host == "po.market" or host.endswith(".po.market") or host == "pocketoption.com" or host.endswith(".pocketoption.com")):
+                    return {"status":"REJECTED","detail":"Pocket Option host is not allow-listed."}
+                if not heartbeat["authenticated"] or not heartbeat["websocket_connected"] or tick_age < -5000 or tick_age > 20000 or heartbeat_age > 30000:
+                    return {"status":"STALE / OFFLINE","detail":f"{mode} {market} feed is stale or unauthenticated ({tick_age} ms)."}
+                return {"status":"CONNECTED","detail":f"Verified {mode} {market} feed fresh ({tick_age} ms old)."}
+        except sqlite3.OperationalError:
+            pass
+        if mode != "DEMO" or market != "EURUSD_OTC":
+            return {"status":"NOT CONNECTED","detail":f"No verified {mode} {market} feed has reached the cloud."}
+        heartbeat = con.execute("SELECT authenticated,websocket_connected,websocket_host,last_seen_at FROM otc_feed_heartbeat WHERE id=1").fetchone()
         latest = con.execute("SELECT MAX(timestamp_ms) AS latest_ms FROM otc_ticks WHERE symbol='EURUSD_otc'").fetchone()
     if heartbeat is None or latest is None or latest["latest_ms"] is None:
-        return {"status": "NOT CONNECTED", "detail": "No authenticated Pocket Option EUR/USD OTC feed has reached the cloud."}
-    tick_age = now_ms - int(latest["latest_ms"])
+        return {"status":"NOT CONNECTED","detail":f"No authenticated {mode} {market} feed has reached the cloud."}
+    tick_age = now_ms-int(latest["latest_ms"])
     try:
-        heartbeat_age = now_ms - int(datetime.fromisoformat(heartbeat["last_seen_at"]).timestamp() * 1000)
+        heartbeat_age = now_ms-int(datetime.fromisoformat(heartbeat["last_seen_at"]).timestamp()*1000)
+    except (TypeError,ValueError):
+        return {"status":"STALE / OFFLINE","detail":"Feed heartbeat timestamp is invalid."}
+    host = str(heartbeat["websocket_host"]).lower()
+    if not (host == "po.market" or host.endswith(".po.market") or host == "pocketoption.com" or host.endswith(".pocketoption.com")):
+        return {"status":"REJECTED","detail":"Unexpected Pocket Option WebSocket host."}
+    if not heartbeat["authenticated"] or not heartbeat["websocket_connected"] or tick_age < -5000 or tick_age > 20000 or heartbeat_age > 30000:
+        return {"status":"STALE / OFFLINE","detail":f"{mode} {market} feed is stale or unauthenticated."}
+    return {"status":"CONNECTED","detail":f"Pocket Option {mode} {market} feed fresh ({tick_age} ms old)."}
+
+
+def load_verified_candles(account_mode="DEMO", symbol="EURUSD_OTC", timeframe_s=900):
+    """Return M1 execution bars and the selected chart timeframe for one isolated feed."""
+    mode, market = str(account_mode).upper(), str(symbol).upper()
+    try:
+        selected_period = int(timeframe_s)
     except (TypeError, ValueError):
-        return {"status": "STALE / OFFLINE", "detail": "Feed heartbeat timestamp is invalid."}
-    if not heartbeat["authenticated"] or not heartbeat["websocket_connected"]:
-        return {"status": "STALE / OFFLINE", "detail": "Pocket Option DEMO session is not authenticated and connected."}
-    if heartbeat["websocket_host"] != "demo-api-eu.po.market":
-        return {"status": "REJECTED", "detail": "Unexpected Pocket Option WebSocket host."}
-    if tick_age < -5000 or tick_age > 20000 or heartbeat_age > 30000:
-        return {"status": "STALE / OFFLINE", "detail": f"Latest OTC tick age {tick_age} ms; fresh ticks are required."}
-    return {"status": "CONNECTED", "detail": f"Pocket Option EUR/USD OTC DEMO feed fresh ({tick_age} ms old)."}
-
-
-def load_verified_candles():
-    """Return M1 bars (bar-start index) and M15 bars (bar-close index), sourced only from Pocket Option."""
+        return pd.DataFrame(), pd.DataFrame()
+    if (mode not in {"DEMO","LIVE"} or not __import__("re").fullmatch(r"[A-Z]{6}(_OTC)?", market)
+            or selected_period not in {60,300,900,1800,3600,14400,86400}):
+        return pd.DataFrame(), pd.DataFrame()
     with _db() as con:
-        ticks = con.execute(
-            """SELECT timestamp_ms,price FROM otc_ticks
-            WHERE symbol='EURUSD_otc' AND source='Pocket Option EUR/USD OTC'
-              AND websocket_host='demo-api-eu.po.market' ORDER BY timestamp_ms"""
-        ).fetchall()
         try:
+            ticks = con.execute(
+                """SELECT timestamp_ms,price FROM market_feed_ticks
+                WHERE account_mode=? AND symbol=? ORDER BY timestamp_ms""", (mode,market)
+            ).fetchall()
+            history = con.execute(
+                """SELECT timeframe_s,timestamp_s,open,high,low,close FROM market_feed_candles
+                WHERE account_mode=? AND symbol=? ORDER BY timeframe_s,timestamp_s""", (mode,market)
+            ).fetchall()
+            if not ticks and not history and mode == "DEMO" and market == "EURUSD_OTC":
+                raise sqlite3.OperationalError("legacy archive fallback")
+        except sqlite3.OperationalError:
+            ticks = con.execute(
+                """SELECT timestamp_ms,price FROM otc_ticks
+                WHERE symbol='EURUSD_otc' AND source='Pocket Option EUR/USD OTC'
+                ORDER BY timestamp_ms"""
+            ).fetchall()
             history = con.execute(
                 """SELECT timeframe_s,timestamp_s,open,high,low,close FROM otc_history_candles
                 WHERE symbol='EURUSD_otc' AND source='Pocket Option EUR/USD OTC'
-                  AND websocket_host='demo-api-eu.po.market'
                 ORDER BY timeframe_s,timestamp_s"""
             ).fetchall()
-        except sqlite3.OperationalError:
-            history = []
     current_minute = pd.Timestamp.now(tz="UTC").floor("min")
     m1_parts = []
     history_m15_parts = []
     if history:
         hdf = pd.DataFrame([dict(row) for row in history])
-        for period in (60, 900):
+        for period in {60, selected_period}:
             part = hdf[hdf["timeframe_s"] == period].copy()
             if part.empty:
                 continue
             part["timestamp"] = pd.to_datetime(part["timestamp_s"], unit="s", utc=True)
             part = part.set_index("timestamp")[["open", "high", "low", "close"]].sort_index()
+            part = part[(part.index + pd.Timedelta(seconds=period)) <= current_minute]
             if period == 60:
-                part = part[(part.index + pd.Timedelta(seconds=60)) <= current_minute]
                 m1_parts.append(part)
             else:
-                part.index = part.index + pd.Timedelta(seconds=900)
-                part = part[part.index <= current_minute]
+                part.index = part.index + pd.Timedelta(seconds=period)
                 history_m15_parts.append(part)
     if ticks:
         frame = pd.DataFrame([(int(row["timestamp_ms"]), float(row["price"])) for row in ticks], columns=["timestamp_ms", "price"])
@@ -160,16 +198,17 @@ def load_verified_candles():
     m1 = m1[["open", "high", "low", "close"]].dropna()
     if m1.empty:
         return m1, pd.DataFrame()
-    m15_live = m1.resample("15min", label="right", closed="left").agg(
+    rule = f"{selected_period}s"
+    chart_live = m1.resample(rule, label="right", closed="left").agg(
         {"open": "first", "high": "max", "low": "min", "close": "last"}
     )
-    counts = m1["close"].resample("15min", label="right", closed="left").count()
-    m15_live = m15_live[counts == 15].dropna()
-    m15_parts = history_m15_parts + ([m15_live] if not m15_live.empty else [])
-    m15 = pd.concat(m15_parts).sort_index() if m15_parts else pd.DataFrame()
-    if not m15.empty:
-        m15 = m15[~m15.index.duplicated(keep="last")].dropna()
-    return m1, m15
+    counts = m1["close"].resample(rule, label="right", closed="left").count()
+    chart_live = chart_live[counts == selected_period // 60].dropna()
+    chart_parts = history_m15_parts + ([chart_live] if not chart_live.empty else [])
+    chart = pd.concat(chart_parts).sort_index() if chart_parts else pd.DataFrame()
+    if not chart.empty:
+        chart = chart[~chart.index.duplicated(keep="last")].dropna()
+    return m1, chart
 
 
 def _has_champion():
@@ -246,6 +285,34 @@ def training_status():
     return status
 
 
+def selected_feed():
+    """Return the most recently relayed, explicitly selected Pocket Option feed."""
+    with _db() as con:
+        try:
+            row = con.execute(
+                "SELECT account_mode,symbol,timeframe_s,last_seen_at FROM market_feed_heartbeats ORDER BY last_seen_at DESC LIMIT 1"
+            ).fetchone()
+        except sqlite3.OperationalError:
+            row = None
+    if row is None:
+        return {"account_mode":"DEMO","symbol":"EURUSD_OTC","timeframe_s":900,"legacy":True}
+    return {"account_mode":row["account_mode"],"symbol":row["symbol"],
+            "timeframe_s":int(row["timeframe_s"]),"legacy":False}
+
+
+def prediction_route_status(account_mode, symbol, timeframe_s):
+    mode, market = str(account_mode).upper(), str(symbol).upper()
+    try:
+        period = int(timeframe_s)
+    except (TypeError, ValueError):
+        period = 0
+    if (mode, market, period) != ("DEMO", "EURUSD_OTC", 900):
+        return {"status":"BLOCKED","detail":"No separately trained and promoted OneBrain champion exists for this exact account mode, pair and candle timeframe."}
+    model = model_status()
+    return {"status":"READY" if model.get("status") == "READY" else "BLOCKED",
+            "detail":model.get("detail","Matching model is not ready.")}
+
+
 def _signal_loop():
     from .engine import predict_latest
     last_candle = _state_get("last_signal_candle", "")
@@ -257,7 +324,14 @@ def _signal_loop():
             if time.time() - last_settlement_check >= 30:
                 resolve_expired_predictions()
                 last_settlement_check = time.time()
-            feed = feed_status()
+            selected = selected_feed()
+            route = prediction_route_status(selected["account_mode"], selected["symbol"], selected["timeframe_s"])
+            if route["status"] != "READY":
+                with _lock:
+                    _runtime["signals"] = {"status": "WAITING FOR MATCHING MODEL", "detail": route["detail"]}
+                _signal_stop.wait(2)
+                continue
+            feed = feed_status(selected["account_mode"], selected["symbol"])
             if feed["status"] != "CONNECTED":
                 with _lock:
                     _runtime["signals"] = {"status": "PAUSED", "detail": feed["detail"]}
@@ -268,7 +342,7 @@ def _signal_loop():
                     _runtime["signals"] = {"status": "WAITING FOR OTC MODEL", "detail": "No promoted OTC-only champion exists. Start Learning and wait for validated training data."}
                 _signal_stop.wait(5)
                 continue
-            m1, m15 = load_verified_candles()
+            m1, m15 = load_verified_candles(selected["account_mode"], selected["symbol"], selected["timeframe_s"])
             if m15.empty or m1.empty:
                 _signal_stop.wait(2)
                 continue

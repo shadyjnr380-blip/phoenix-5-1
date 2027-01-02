@@ -84,7 +84,7 @@ public class MainActivity extends Activity {
         root.addView(title);
 
         status = new TextView(this);
-        status.setText("Open Pocket Option DEMO and sign in normally.");
+        status.setText("Open Pocket Option and sign in to DEMO or LIVE normally.");
         status.setTextColor(Color.rgb(180, 200, 225));
         status.setTextSize(12);
         status.setPadding(16, 4, 16, 4);
@@ -126,7 +126,7 @@ public class MainActivity extends Activity {
         web.setWebChromeClient(new WebChromeClient());
         web.setWebViewClient(new WebViewClient() {
             @Override public void onPageFinished(WebView view, String url) {
-                status.setText("Pocket Option loaded. Sign in to DEMO and open EUR/USD OTC.");
+                status.setText("Pocket Option loaded. Select your market, account mode and candle timeframe.");
                 try {
                     String hook = readAsset("bridge-hook.js");
                     view.evaluateJavascript(hook, ignored -> {});
@@ -166,7 +166,9 @@ public class MainActivity extends Activity {
     }
 
     @Override protected void onPause() {
-        if (web != null) web.onPause();
+        // Do not pause WebView JavaScript timers: the foreground relay service
+        // keeps the authenticated market socket active while the user backgrounds
+        // the Bridge. The OS may still terminate the process under extreme pressure.
         super.onPause();
     }
 
@@ -252,7 +254,9 @@ public class MainActivity extends Activity {
         JSONObject health = store.health();
         try {
             JSONObject diagnostic = new JSONObject(health.toString());
-            diagnostic.put("symbol", "EURUSD_otc");
+            diagnostic.put("symbol", health.optString("latestSymbol", ""));
+            diagnostic.put("accountMode", health.optString("accountMode", "UNKNOWN"));
+            diagnostic.put("timeframeSeconds", health.optInt("selectedTimeframeSeconds", 0));
             diagnostic.put("diagnosticDetail", "frames=" + health.optInt("textFrameCount") + "/" + health.optInt("binaryFrameCount")
                 + "; namespace=" + health.optString("lastParserNamespace", "/")
                 + "; parser_event=" + health.optString("lastParserEvent", "none"));
@@ -276,12 +280,20 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> cloudStatus.setText("Cloud diagnostics retrying · " + diagnosticError.getClass().getSimpleName()));
             return;
         }
+        String selectedSymbol = health.optString("latestSymbol", "").trim().toUpperCase(java.util.Locale.US);
+        String accountMode = health.optString("accountMode", "UNKNOWN").trim().toUpperCase(java.util.Locale.US);
+        String socketHost = health.optString("websocketHost", "").toLowerCase(java.util.Locale.US);
+        boolean supportedHost = socketHost.endsWith(".po.market") || socketHost.equals("po.market")
+                || socketHost.endsWith(".pocketoption.com") || socketHost.equals("pocketoption.com");
         if (!health.optBoolean("authenticated") || !health.optBoolean("websocketConnected")
-                || !"demo-api-eu.po.market".equals(health.optString("websocketHost"))) {
+                || !supportedHost || !selectedSymbol.matches("[A-Z]{6}(_OTC)?")
+                || !("DEMO".equals(accountMode) || "LIVE".equals(accountMode))) {
             String detail = !health.optBoolean("hookInstalled") ? "WebSocket hook not installed"
                 : !health.optBoolean("websocketSeen") ? "Waiting for Pocket Option market socket"
                 : !health.optBoolean("websocketConnected") ? "Pocket Option socket is not open"
-                : !("demo-api-eu.po.market".equals(health.optString("websocketHost"))) ? "Unexpected Pocket Option socket host: " + health.optString("websocketHost")
+                : !supportedHost ? "Unverified Pocket Option socket host: " + health.optString("websocketHost")
+                : !selectedSymbol.matches("[A-Z]{6}(_OTC)?") ? "Waiting for selected market identification"
+                : !("DEMO".equals(accountMode) || "LIVE".equals(accountMode)) ? "Waiting for verified DEMO/LIVE account mode"
                 : "Waiting for Pocket Option success-auth confirmation";
             runOnUiThread(() -> cloudStatus.setText("Cloud relay: " + detail + " · diagnostics sent"));
             return;
@@ -296,19 +308,24 @@ public class MainActivity extends Activity {
                 maxId = Math.max(maxId, event.optLong("id", maxId));
                 if ("price_tick".equals(event.optString("type"))) {
                     JSONObject data = event.optJSONObject("data");
-                    if (data == null || !"EURUSD_otc".equalsIgnoreCase(data.optString("symbol"))) continue;
+                    if (data == null || !selectedSymbol.equalsIgnoreCase(data.optString("symbol"))
+                            || !accountMode.equalsIgnoreCase(data.optString("accountMode"))) continue;
                     JSONObject tick = new JSONObject();
+                    tick.put("symbol", selectedSymbol);
                     tick.put("timestamp", data.optDouble("timestamp"));
                     tick.put("price", data.optDouble("price"));
                     ticks.put(tick);
                 } else if ("history_candles".equals(event.optString("type"))) {
                     JSONObject data = event.optJSONObject("data");
-                    if (data != null && "EURUSD_otc".equals(data.optString("symbol")) && history.length() < 2) history.put(data);
+                    if (data != null && selectedSymbol.equalsIgnoreCase(data.optString("symbol"))
+                            && accountMode.equalsIgnoreCase(data.optString("accountMode")) && history.length() < 8) history.put(data);
                 }
             }
             JSONObject payload = new JSONObject();
-            payload.put("symbol", "EURUSD_otc");
-            payload.put("source", "Pocket Option EUR/USD OTC");
+            payload.put("symbol", selectedSymbol);
+            payload.put("account_mode", accountMode);
+            payload.put("timeframe_s", health.optInt("selectedTimeframeSeconds", 0));
+            payload.put("source", "Pocket Option " + accountMode + " " + selectedSymbol);
             payload.put("websocket_host", health.optString("websocketHost"));
             payload.put("authenticated", health.optBoolean("authenticated"));
             payload.put("websocket_connected", health.optBoolean("websocketConnected"));
@@ -337,8 +354,12 @@ public class MainActivity extends Activity {
                 lastRelayedId = maxId;
                 int accepted = response.optInt("accepted", 0);
                 int acceptedHistory = response.optInt("accepted_history", 0);
-                runOnUiThread(() -> cloudStatus.setText("Cloud relay: connected · ticks " + accepted
-                    + " · historical candles " + acceptedHistory + " · authenticated"));
+                boolean cloudAccepted = response.optBoolean("ok") && response.optJSONObject("feed") != null
+                        && (accepted > 0 || acceptedHistory > 0);
+                String result = cloudAccepted ? "Cloud relay: accepted " + selectedSymbol + " " + accountMode
+                    + " · ticks " + accepted + " · candles " + acceptedHistory
+                    : "Cloud relay: connected to API, waiting for fresh accepted market data";
+                runOnUiThread(() -> cloudStatus.setText(result));
             } else if (code == 401) {
                 runOnUiThread(() -> cloudStatus.setText("Cloud relay key rejected. Tap Connect cloud to re-enter your key."));
             } else {
@@ -398,8 +419,8 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void onSocketError(String value) { String[] p = value.split("\\|", 2); if (p.length == 2) store.addMeta("socket_error", p[0] + ":" + p[1]); }
         @JavascriptInterface public void onBinaryError(String value) { store.addMeta("binary_error", value); }
         @JavascriptInterface public void onSocketSend(String value) { store.outboundSummary(value); }
-        @JavascriptInterface public void onTextFrame(String value) { int at = value.indexOf('|'); if (at > 0) store.acceptText(value.substring(at + 1)); activity.runOnUiThread(activity::refreshStatus); }
-        @JavascriptInterface public void onBinaryFrame(String value) { int at = value.indexOf('|'); if (at > 0) store.acceptBinary(value.substring(at + 1)); }
+        @JavascriptInterface public void onTextFrame(String value) { int at = value.indexOf('|'); if (at > 0) store.acceptText(value.substring(0, at), value.substring(at + 1)); activity.runOnUiThread(activity::refreshStatus); }
+        @JavascriptInterface public void onBinaryFrame(String value) { int at = value.indexOf('|'); if (at > 0) store.acceptBinary(value.substring(0, at), value.substring(at + 1)); }
     }
 
     static class Store {
@@ -414,6 +435,9 @@ public class MainActivity extends Activity {
         private String lastParserNamespace = "/";
         private int parsedPriceTickCount, rejectedStreamCount, outboundFrameCount;
         private String lastStreamShape = "none", lastOutboundEvent = "none";
+        private String accountMode = "UNKNOWN";
+        private int selectedTimeframeSeconds = 0;
+        private String latestSymbol = "";
 
         synchronized void outboundSummary(String value) {
             outboundFrameCount++;
@@ -422,6 +446,17 @@ public class MainActivity extends Activity {
                 String event = summary.optString("event", "unclassified");
                 JSONArray assets = summary.optJSONArray("assets");
                 lastOutboundEvent = event + (assets == null ? "" : " " + assets.toString());
+                String observedMode = summary.optString("accountMode", "").trim().toUpperCase(java.util.Locale.US);
+                if ("DEMO".equals(observedMode) || "LIVE".equals(observedMode)) {
+                    if (!accountMode.equals(observedMode)) { latestSymbol = ""; latest = null; }
+                    accountMode = observedMode;
+                }
+                int observedTimeframe = summary.optInt("timeframeSeconds", 0);
+                if (observedTimeframe == 60 || observedTimeframe == 300 || observedTimeframe == 900
+                        || observedTimeframe == 1800 || observedTimeframe == 3600
+                        || observedTimeframe == 14400 || observedTimeframe == 86400) {
+                    selectedTimeframeSeconds = observedTimeframe;
+                }
                 if (outboundFrameCount <= 30) addMeta("outbound_socket_event", lastOutboundEvent);
             } catch (Exception ignored) { lastOutboundEvent = "unclassified"; }
         }
@@ -443,7 +478,7 @@ public class MainActivity extends Activity {
             }
             if (node instanceof String) {
                 String value = (String) node;
-                if (value.matches("(?i)EURUSD(_otc|-OTC)?")) return "asset:" + value;
+                if (isSupportedSymbol(value)) return "asset:" + value.toUpperCase(java.util.Locale.US);
                 return "string_length:" + value.length();
             }
             if (node instanceof Number) return "number";
@@ -463,9 +498,39 @@ public class MainActivity extends Activity {
             while (events.size() > 40) events.removeFirst();
         }
         synchronized void addMeta(String type, String value) { add(type, one("value", value)); }
-        synchronized void socketConnecting(String value) { if ("demo-api-eu.po.market".equals(value)) { host = value; websocketSeen = true; websocketConnected = false; authenticated = false; addMeta("socket_connecting", value); } else { addMeta("other_socket_host", value); } }
-        synchronized void socketOpen(String value) { host = value; websocketSeen = true; websocketConnected = true; authenticated = false; addMeta("socket_open", value); }
-        synchronized void socketClose(String socketHost, String code) { if ("demo-api-eu.po.market".equals(socketHost)) { websocketConnected = false; authenticated = false; } addMeta("socket_close", socketHost + ":" + code); }
+        private boolean isPocketOptionHost(String value) {
+            if (value == null) return false;
+            String h = value.toLowerCase(java.util.Locale.US);
+            return h.equals("po.market") || h.endsWith(".po.market")
+                || h.equals("pocketoption.com") || h.endsWith(".pocketoption.com");
+        }
+        synchronized void socketConnecting(String value) {
+            if (isPocketOptionHost(value)) {
+                host = value; websocketSeen = true; websocketConnected = false; authenticated = false;
+                accountMode = "UNKNOWN"; latestSymbol = ""; latest = null;
+                addMeta("socket_connecting", value);
+            } else addMeta("other_socket_host", value);
+        }
+        synchronized void socketOpen(String value) {
+            if (!isPocketOptionHost(value)) { addMeta("rejected_socket_open", value); return; }
+            host = value; websocketSeen = true; websocketConnected = true; authenticated = false;
+            accountMode = "UNKNOWN"; latestSymbol = ""; latest = null;
+            addMeta("socket_open", value);
+        }
+        synchronized void socketClose(String socketHost, String code) {
+            if (isPocketOptionHost(socketHost) && socketHost.equals(host)) {
+                websocketConnected = false; authenticated = false;
+            }
+            addMeta("socket_close", socketHost + ":" + code);
+        }
+
+        private boolean isSupportedSymbol(String raw) {
+            if (raw == null) return false;
+            String symbol = raw.trim().toUpperCase(java.util.Locale.US);
+            // Pocket Option forex symbols are six-letter currency pairs, optionally
+            // suffixed with _OTC. Accept only a bounded, unambiguous symbol token.
+            return symbol.matches("[A-Z]{6}(_OTC)?");
+        }
 
         private JSONObject extractTick(Object node, int depth) {
             if (node == null || depth > 9) return null;
@@ -475,10 +540,10 @@ public class MainActivity extends Activity {
                     String symbol = a.optString(0, "");
                     double ts = a.optDouble(1, 0);
                     double price = a.optDouble(2, Double.NaN);
-                    if ("EURUSD_otc".equalsIgnoreCase(symbol) && ts > 0
+                    if (isSupportedSymbol(symbol) && ts > 0
                             && !Double.isNaN(price) && !Double.isInfinite(price) && price > 0) {
                         JSONObject tick = new JSONObject();
-                        try { tick.put("symbol", "EURUSD_otc").put("timestamp", ts).put("price", price); }
+                        try { tick.put("symbol", symbol.trim().toUpperCase(java.util.Locale.US)).put("timestamp", ts).put("price", price); }
                         catch (JSONException ignored) { return null; }
                         return tick;
                     }
@@ -492,10 +557,10 @@ public class MainActivity extends Activity {
                 String symbol = o.optString("symbol", o.optString("asset", ""));
                 double ts = o.optDouble("timestamp", o.optDouble("time", o.optDouble("ts", 0)));
                 double price = o.optDouble("price", o.optDouble("rate", Double.NaN));
-                if ("EURUSD_otc".equalsIgnoreCase(symbol) && ts > 0
+                if (isSupportedSymbol(symbol) && ts > 0
                         && !Double.isNaN(price) && !Double.isInfinite(price) && price > 0) {
                     JSONObject tick = new JSONObject();
-                    try { tick.put("symbol", "EURUSD_otc").put("timestamp", ts).put("price", price); }
+                    try { tick.put("symbol", symbol.trim().toUpperCase(java.util.Locale.US)).put("timestamp", ts).put("price", price); }
                     catch (JSONException ignored) { return null; }
                     return tick;
                 }
@@ -515,30 +580,26 @@ public class MainActivity extends Activity {
                 if (timestamp > 1e15) timestamp /= 1000.0;
                 if (timestamp > 0 && !Double.isNaN(price) && !Double.isInfinite(price) && price > 0) {
                     latest = new JSONObject();
-                    latest.put("symbol", "EURUSD_otc");
+                    latestSymbol = tick.optString("symbol", "").trim().toUpperCase(java.util.Locale.US);
+                    latest.put("symbol", latestSymbol);
                     latest.put("timestamp", timestamp);
                     latest.put("price", price);
+                    latest.put("accountMode", accountMode);
                     latest.put("receivedAt", System.currentTimeMillis());
-                    latest.put("source", "Pocket Option DEMO WebSocket");
+                    latest.put("source", "Pocket Option WebSocket; account mode unverified");
                     parsedPriceTickCount++;
-                    if (!authenticated && websocketConnected && "demo-api-eu.po.market".equals(host)) {
-                        authenticated = true;
-                        JSONObject proof = new JSONObject();
-                        proof.put("method", "verified_demo_market_stream");
-                        proof.put("symbol", "EURUSD_otc");
-                        add("auth_confirmed", proof);
-                    }
                     add("price_tick", latest);
                 }
             } catch (JSONException ignored) {}
         }
 
         private void addHistory(JSONObject data) {
-            if (data == null || !"EURUSD_otc".equalsIgnoreCase(data.optString("asset"))) return;
+            if (data == null || !isSupportedSymbol(data.optString("asset", data.optString("symbol", "")))) return;
             int period = data.optInt("period", 0);
             JSONArray raw = data.optJSONArray("candles");
             if (raw == null) raw = data.optJSONArray("history");
-            if ((period != 60 && period != 900) || raw == null) return;
+            if ((period != 60 && period != 300 && period != 900 && period != 1800
+                    && period != 3600 && period != 14400 && period != 86400) || raw == null) return;
             JSONArray candles = new JSONArray();
             for (int i = 0; i < raw.length() && i < 1500; i++) {
                 JSONArray row = raw.optJSONArray(i);
@@ -563,13 +624,15 @@ public class MainActivity extends Activity {
             if (candles.length() > 0) {
                 JSONObject history = new JSONObject();
                 try {
-                    history.put("symbol", "EURUSD_otc").put("period", period).put("candles", candles);
+                    history.put("symbol", data.optString("asset", data.optString("symbol", "")).trim().toUpperCase(java.util.Locale.US))
+                           .put("accountMode", accountMode).put("period", period).put("candles", candles);
                     add("history_candles", history);
                 } catch (JSONException ignored) {}
             }
         }
 
-        synchronized void acceptText(String frame) {
+        synchronized void acceptText(String socketHost, String frame) {
+            if (!isPocketOptionHost(socketHost) || !socketHost.equalsIgnoreCase(host) || !websocketConnected) return;
             lastFrameAt = System.currentTimeMillis(); textFrameCount++;
             if (frame == null || frame.length() > 250000) return;
             try {
@@ -610,7 +673,8 @@ public class MainActivity extends Activity {
             }
         }
 
-        synchronized void acceptBinary(String base64) {
+        synchronized void acceptBinary(String socketHost, String base64) {
+            if (!isPocketOptionHost(socketHost) || !socketHost.equalsIgnoreCase(host) || !websocketConnected) return;
             lastFrameAt = System.currentTimeMillis(); binaryFrameCount++;
             if (base64 == null || base64.isEmpty()) return;
             String eventName = pendingBinaryEvent;
@@ -652,6 +716,8 @@ public class MainActivity extends Activity {
                  .put("hookSupported", hookSupported).put("hookInstalled", hookInstalled)
                  .put("websocketSeen", websocketSeen).put("websocketConnected", websocketConnected)
                  .put("websocketHost", host).put("authenticated", authenticated)
+                 .put("accountMode", accountMode).put("selectedTimeframeSeconds", selectedTimeframeSeconds)
+                 .put("latestSymbol", latestSymbol)
                  .put("streamEventCount", streamEventCount).put("textFrameCount", textFrameCount)
                  .put("binaryFrameCount", binaryFrameCount).put("lastFrameAt", lastFrameAt)
                  .put("lastParserEvent", lastParserEvent).put("lastParserNamespace", lastParserNamespace)

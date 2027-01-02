@@ -19,7 +19,7 @@ public final class BridgeKeepAliveService extends Service {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             NotificationChannel channel = new NotificationChannel(
                 CHANNEL, "PHOENIX OTC feed relay", NotificationManager.IMPORTANCE_LOW);
-            channel.setDescription("Keeps the user-requested read-only Pocket Option DEMO relay active.");
+            channel.setDescription("Keeps the user-requested read-only Pocket Option market relay active.");
             NotificationManager manager = getSystemService(NotificationManager.class);
             if (manager != null) manager.createNotificationChannel(channel);
         }
@@ -31,8 +31,8 @@ public final class BridgeKeepAliveService extends Service {
         }
         Notification notification = new Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setContentTitle("PHOENIX 3.0 PRO • OTC bridge active")
-            .setContentText("Read-only Pocket Option DEMO relay is running.")
+            .setContentTitle("PHOENIX 3.0 PRO • Pocket Bridge active")
+            .setContentText("Read-only Pocket Option market relay is running.")
             .setCategory(Notification.CATEGORY_SERVICE)
             .setOngoing(true)
             .build();

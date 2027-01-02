@@ -135,6 +135,46 @@ def _init_db():
             )
         """)
         con.execute("""
+            CREATE TABLE IF NOT EXISTS market_feed_ticks (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                account_mode TEXT NOT NULL CHECK(account_mode IN ('DEMO','LIVE')),
+                symbol TEXT NOT NULL,
+                timestamp_ms INTEGER NOT NULL,
+                price REAL NOT NULL CHECK(price > 0),
+                received_at TEXT NOT NULL,
+                source TEXT NOT NULL,
+                websocket_host TEXT NOT NULL,
+                UNIQUE(account_mode,symbol,timestamp_ms,price)
+            )
+        """)
+        con.execute("CREATE INDEX IF NOT EXISTS idx_market_ticks_feed_time ON market_feed_ticks(account_mode,symbol,timestamp_ms)")
+        con.execute("""
+            CREATE TABLE IF NOT EXISTS market_feed_candles (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                account_mode TEXT NOT NULL CHECK(account_mode IN ('DEMO','LIVE')),
+                symbol TEXT NOT NULL,
+                timeframe_s INTEGER NOT NULL,
+                timestamp_s INTEGER NOT NULL,
+                open REAL NOT NULL, high REAL NOT NULL, low REAL NOT NULL, close REAL NOT NULL,
+                received_at TEXT NOT NULL, source TEXT NOT NULL, websocket_host TEXT NOT NULL,
+                UNIQUE(account_mode,symbol,timeframe_s,timestamp_s)
+            )
+        """)
+        con.execute("CREATE INDEX IF NOT EXISTS idx_market_candles_feed_time ON market_feed_candles(account_mode,symbol,timeframe_s,timestamp_s)")
+        con.execute("""
+            CREATE TABLE IF NOT EXISTS market_feed_heartbeats (
+                account_mode TEXT NOT NULL CHECK(account_mode IN ('DEMO','LIVE')),
+                symbol TEXT NOT NULL,
+                timeframe_s INTEGER NOT NULL DEFAULT 0,
+                authenticated INTEGER NOT NULL,
+                websocket_connected INTEGER NOT NULL,
+                websocket_host TEXT NOT NULL,
+                last_seen_at TEXT NOT NULL,
+                last_tick_at_ms INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY(account_mode,symbol)
+            )
+        """)
+        con.execute("""
             CREATE TABLE IF NOT EXISTS telegram_heartbeat (
                 id INTEGER PRIMARY KEY CHECK(id=1),
                 bot_username TEXT NOT NULL,
@@ -245,35 +285,29 @@ async def ingest_feed_diagnostic(request: Request, x_feed_key: str | None = Head
         payload = await request.json()
     except Exception:
         raise HTTPException(status_code=400, detail="Diagnostic must be valid JSON.")
-    if not isinstance(payload, dict) or payload.get("symbol") != "EURUSD_otc":
-        raise HTTPException(status_code=422, detail="Only EUR/USD OTC bridge diagnostics are accepted.")
-    host = str(payload.get("websocketHost", ""))[:160]
-    if host and host != "demo-api-eu.po.market":
-        host = "REJECTED:" + host
-    def flag(key):
-        return 1 if payload.get(key) is True else 0
-    values = (
-        _utc(), flag("hookSupported"), flag("hookInstalled"), flag("websocketSeen"),
-        flag("websocketConnected"), flag("authenticated"), host,
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=422, detail="Diagnostic must be an object.")
+    host = str(payload.get("websocketHost", ""))[:160].lower()
+    supported_host = host == "po.market" or host.endswith(".po.market") or host == "pocketoption.com" or host.endswith(".pocketoption.com")
+    values = (_utc(), int(payload.get("hookSupported") is True), int(payload.get("hookInstalled") is True),
+        int(payload.get("websocketSeen") is True), int(payload.get("websocketConnected") is True),
+        int(payload.get("authenticated") is True), host if supported_host else "REJECTED:" + host,
         max(0, min(int(payload.get("streamEventCount", 0) or 0), 2147483647)),
         max(0, min(int(payload.get("textFrameCount", 0) or 0), 2147483647)),
         max(0, min(int(payload.get("binaryFrameCount", 0) or 0), 2147483647)),
         max(0, min(int(payload.get("lastFrameAt", 0) or 0), 9223372036854775807)),
-        str(payload.get("diagnosticDetail", ""))[:500],
-    )
+        str(payload.get("diagnosticDetail", ""))[:500])
     with _db() as con:
         con.execute("""INSERT INTO otc_bridge_diagnostic
-            (id,reported_at,hook_supported,hook_installed,websocket_seen,websocket_connected,
-             authenticated,websocket_host,stream_event_count,text_frame_count,binary_frame_count,
-             last_frame_at_ms,diagnostic_detail)
-            VALUES(1,?,?,?,?,?,?,?,?,?,?,?,?)
-            ON CONFLICT(id) DO UPDATE SET reported_at=excluded.reported_at,
-             hook_supported=excluded.hook_supported,hook_installed=excluded.hook_installed,
-             websocket_seen=excluded.websocket_seen,websocket_connected=excluded.websocket_connected,
-             authenticated=excluded.authenticated,websocket_host=excluded.websocket_host,
-             stream_event_count=excluded.stream_event_count,text_frame_count=excluded.text_frame_count,
-             binary_frame_count=excluded.binary_frame_count,last_frame_at_ms=excluded.last_frame_at_ms,
-             diagnostic_detail=excluded.diagnostic_detail""", values)
+            (id,reported_at,hook_supported,hook_installed,websocket_seen,websocket_connected,authenticated,
+             websocket_host,stream_event_count,text_frame_count,binary_frame_count,last_frame_at_ms,diagnostic_detail)
+            VALUES(1,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
+            reported_at=excluded.reported_at,hook_supported=excluded.hook_supported,hook_installed=excluded.hook_installed,
+            websocket_seen=excluded.websocket_seen,websocket_connected=excluded.websocket_connected,
+            authenticated=excluded.authenticated,websocket_host=excluded.websocket_host,
+            stream_event_count=excluded.stream_event_count,text_frame_count=excluded.text_frame_count,
+            binary_frame_count=excluded.binary_frame_count,last_frame_at_ms=excluded.last_frame_at_ms,
+            diagnostic_detail=excluded.diagnostic_detail""", values)
     return {"ok": True, "diagnostic_received": True, "reported_at": values[0]}
 
 
@@ -283,11 +317,7 @@ async def ingest_feed(request: Request, x_feed_key: str | None = Header(default=
     if not expected:
         control_key = os.getenv("ENGINE30_CONTROL_TOKEN", "")
         if control_key:
-            expected = hmac.new(
-                control_key.encode("utf-8"),
-                b"phoenix3-feed-ingest-v1",
-                hashlib.sha256,
-            ).hexdigest()
+            expected = hmac.new(control_key.encode("utf-8"), b"phoenix3-feed-ingest-v1", hashlib.sha256).hexdigest()
     if not expected or not x_feed_key or not hmac.compare_digest(x_feed_key, expected):
         raise HTTPException(status_code=401, detail="Feed relay key is missing or invalid.")
     content_length = request.headers.get("content-length")
@@ -299,31 +329,44 @@ async def ingest_feed(request: Request, x_feed_key: str | None = Header(default=
         raise HTTPException(status_code=400, detail="Feed batch must be valid JSON.")
     if not isinstance(payload, dict):
         raise HTTPException(status_code=400, detail="Feed batch must be an object.")
-    if payload.get("symbol") != "EURUSD_otc" or payload.get("source") != "Pocket Option EUR/USD OTC":
-        raise HTTPException(status_code=422, detail="Only Pocket Option EUR/USD OTC data is accepted.")
-    host = str(payload.get("websocket_host", ""))
-    if host != "demo-api-eu.po.market":
-        raise HTTPException(status_code=422, detail="WebSocket host is not on the Pocket Option demo allow-list.")
+    symbol = str(payload.get("symbol", "")).strip().upper()
+    mode = str(payload.get("account_mode", "")).strip().upper()
+    source = str(payload.get("source", "")).strip()
+    host = str(payload.get("websocket_host", "")).strip().lower()
+    if not __import__("re").fullmatch(r"[A-Z]{6}(_OTC)?", symbol) or mode not in {"DEMO", "LIVE"}:
+        raise HTTPException(status_code=422, detail="A supported currency pair and explicitly verified DEMO/LIVE mode are required.")
+    if source != f"Pocket Option {mode} {symbol}":
+        raise HTTPException(status_code=422, detail="Feed source does not match the selected pair and account mode.")
+    if not (host == "po.market" or host.endswith(".po.market") or host == "pocketoption.com" or host.endswith(".pocketoption.com")):
+        raise HTTPException(status_code=422, detail="WebSocket host is not a verified Pocket Option domain.")
     if payload.get("authenticated") is not True or payload.get("websocket_connected") is not True:
-        raise HTTPException(status_code=409, detail="The bridge must confirm an authenticated connected Pocket Option session.")
+        raise HTTPException(status_code=409, detail="An authenticated connected Pocket Option session is required.")
+    timeframe = payload.get("timeframe_s")
+    try:
+        timeframe = int(timeframe)
+    except (TypeError, ValueError):
+        timeframe = 0
+    allowed_periods = {60, 300, 900, 1800, 3600, 14400, 86400}
+    if timeframe not in allowed_periods:
+        raise HTTPException(status_code=422, detail="Selected chart timeframe is not verified.")
     history_batches = payload.get("history", [])
-    if not isinstance(history_batches, list) or len(history_batches) > 8:
-        raise HTTPException(status_code=422, detail="History batch must contain at most 8 chart-history events.")
     ticks = payload.get("ticks")
+    if not isinstance(history_batches, list) or len(history_batches) > 8:
+        raise HTTPException(status_code=422, detail="History batch must contain at most 8 events.")
     if not isinstance(ticks, list) or len(ticks) > 100:
-        raise HTTPException(status_code=422, detail="A batch may contain between 0 and 100 ticks; an empty batch is a heartbeat.")
+        raise HTTPException(status_code=422, detail="Tick batch must contain at most 100 ticks.")
     now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
-    accepted = 0
-    accepted_history = 0
+    accepted = accepted_history = 0
+    last_tick_ms = 0
     with _db() as con:
         for batch in history_batches:
-            if not isinstance(batch, dict) or batch.get("symbol") != "EURUSD_otc":
+            if not isinstance(batch, dict) or str(batch.get("symbol", "")).upper() != symbol:
                 continue
             try:
                 period = int(batch.get("period"))
             except (TypeError, ValueError):
                 continue
-            if period not in {60, 900}:
+            if period not in allowed_periods:
                 continue
             candles = batch.get("candles")
             if not isinstance(candles, list) or len(candles) > 1500:
@@ -333,56 +376,67 @@ async def ingest_feed(request: Request, x_feed_key: str | None = Header(default=
                     continue
                 try:
                     raw_ts = float(candle.get("timestamp"))
-                    timestamp_s = int(raw_ts / 1000.0 if raw_ts > 1e12 else raw_ts)
-                    open_price = float(candle.get("open"))
-                    high_price = float(candle.get("high"))
-                    low_price = float(candle.get("low"))
-                    close_price = float(candle.get("close"))
-                except (TypeError, ValueError, OverflowError):
+                    timestamp_s = int(raw_ts / 1000 if raw_ts > 1e12 else raw_ts)
+                    o,h,l,cl = (float(candle[k]) for k in ("open","high","low","close"))
+                except (TypeError, ValueError, KeyError, OverflowError):
                     continue
-                if timestamp_s < int(now_ms / 1000) - 90 * 86400 or timestamp_s > int(now_ms / 1000) + 300:
+                vals = (o,h,l,cl)
+                if not all(__import__("math").isfinite(v) and v > 0 for v in vals):
                     continue
-                values = (open_price, high_price, low_price, close_price)
-                if not all(0.5 <= value <= 2.0 for value in values):
+                if timestamp_s < now_ms // 1000 - 90*86400 or timestamp_s > now_ms // 1000 + 300:
                     continue
-                if high_price < max(open_price, close_price, low_price) or low_price > min(open_price, close_price, high_price):
+                if h < max(o,cl,l) or l > min(o,cl,h):
                     continue
-                cur = con.execute(
-                    """INSERT OR IGNORE INTO otc_history_candles
-                    (symbol,timeframe_s,timestamp_s,open,high,low,close,received_at,source,websocket_host)
-                    VALUES(?,?,?,?,?,?,?,?,?,?)""",
-                    ("EURUSD_otc", period, timestamp_s, open_price, high_price, low_price, close_price,
-                     _utc(), "Pocket Option EUR/USD OTC", host),
-                )
+                cur = con.execute("""INSERT OR IGNORE INTO market_feed_candles
+                    (account_mode,symbol,timeframe_s,timestamp_s,open,high,low,close,received_at,source,websocket_host)
+                    VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+                    (mode,symbol,period,timestamp_s,o,h,l,cl,_utc(),source,host))
                 accepted_history += int(cur.rowcount > 0)
         for tick in ticks:
-            if not isinstance(tick, dict):
+            if not isinstance(tick, dict) or str(tick.get("symbol", "")).upper() != symbol:
                 continue
             try:
-                timestamp = float(tick.get("timestamp"))
-                timestamp_ms = int(timestamp if timestamp > 1e12 else timestamp * 1000)
-                price = float(tick.get("price"))
+                raw_ts, price = float(tick.get("timestamp")), float(tick.get("price"))
+                timestamp_ms = int(raw_ts if raw_ts > 1e12 else raw_ts*1000)
             except (TypeError, ValueError, OverflowError):
                 continue
-            if not (0.5 <= price <= 2.0) or abs(now_ms - timestamp_ms) > 30000:
+            if not __import__("math").isfinite(price) or price <= 0 or timestamp_ms < now_ms-30000 or timestamp_ms > now_ms+5000:
                 continue
-            cur = con.execute(
-                """INSERT OR IGNORE INTO otc_ticks
-                (symbol,timestamp_ms,price,received_at,source,websocket_host)
-                VALUES(?,?,?,?,?,?)""",
-                ("EURUSD_otc", timestamp_ms, price, _utc(),
-                 "Pocket Option EUR/USD OTC", host),
-            )
+            cur = con.execute("""INSERT OR IGNORE INTO market_feed_ticks
+                (account_mode,symbol,timestamp_ms,price,received_at,source,websocket_host)
+                VALUES(?,?,?,?,?,?,?)""", (mode,symbol,timestamp_ms,price,_utc(),source,host))
             accepted += int(cur.rowcount > 0)
-        con.execute(
-            """INSERT INTO otc_feed_heartbeat
-            (id,authenticated,websocket_connected,websocket_host,last_seen_at)
-            VALUES(1,1,1,?,?)
-            ON CONFLICT(id) DO UPDATE SET authenticated=1,websocket_connected=1,
-            websocket_host=excluded.websocket_host,last_seen_at=excluded.last_seen_at""",
-            (host, _utc()),
-        )
-    return {"ok": True, "accepted": accepted, "accepted_history": accepted_history, "feed": _feed_status()}
+            last_tick_ms = max(last_tick_ms, timestamp_ms)
+        if accepted == 0 and accepted_history == 0:
+            raise HTTPException(status_code=409, detail="No fresh, valid, non-duplicate market data was accepted.")
+        con.execute("""INSERT INTO market_feed_heartbeats
+            (account_mode,symbol,timeframe_s,authenticated,websocket_connected,websocket_host,last_seen_at,last_tick_at_ms)
+            VALUES(?,?,?,1,1,?,?,?) ON CONFLICT(account_mode,symbol) DO UPDATE SET
+            timeframe_s=excluded.timeframe_s,authenticated=1,websocket_connected=1,
+            websocket_host=excluded.websocket_host,last_seen_at=excluded.last_seen_at,
+            last_tick_at_ms=MAX(market_feed_heartbeats.last_tick_at_ms,excluded.last_tick_at_ms)""",
+            (mode,symbol,timeframe,host,_utc(),last_tick_ms))
+    return {"ok": True, "accepted": accepted, "accepted_history": accepted_history,
+            "symbol": symbol, "account_mode": mode, "timeframe_s": timeframe,
+            "feed": _market_feed_status(mode, symbol)}
+
+
+def _market_feed_status(mode: str, symbol: str) -> dict[str, Any]:
+    now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+    with _db() as con:
+        row = con.execute("""SELECT h.*, (SELECT MAX(timestamp_ms) FROM market_feed_ticks t
+            WHERE t.account_mode=h.account_mode AND t.symbol=h.symbol) AS latest_ms
+            FROM market_feed_heartbeats h WHERE h.account_mode=? AND h.symbol=?""", (mode,symbol)).fetchone()
+    if row is None or not row["latest_ms"]:
+        return {"status":"NOT CONNECTED","account_mode":mode,"symbol":symbol,"timeframe_s":0,"detail":f"No accepted fresh {mode} {symbol} ticks yet."}
+    age = now_ms-int(row["latest_ms"])
+    try:
+        heartbeat_age = (datetime.now(timezone.utc)-datetime.fromisoformat(row["last_seen_at"])).total_seconds()*1000
+    except (TypeError,ValueError):
+        return {"status":"STALE / OFFLINE","account_mode":mode,"symbol":symbol,"timeframe_s":int(row["timeframe_s"]),"detail":"Feed heartbeat timestamp is invalid."}
+    if not row["authenticated"] or not row["websocket_connected"] or age < -5000 or age > 20000 or heartbeat_age > 30000:
+        return {"status":"STALE / OFFLINE","account_mode":mode,"symbol":symbol,"timeframe_s":int(row["timeframe_s"]),"detail":f"{mode} {symbol} feed is not fresh and authenticated (tick age {age} ms)."}
+    return {"status":"CONNECTED","account_mode":mode,"symbol":symbol,"timeframe_s":int(row["timeframe_s"]),"detail":f"Verified {mode} {symbol} feed accepted; latest tick {age} ms old."}
 
 def _adapter(name: str):
     try:
@@ -393,6 +447,13 @@ def _adapter(name: str):
         return None
 
 def _feed_status() -> dict[str, str]:
+    with _db() as con:
+        try:
+            latest_feed = con.execute("SELECT account_mode,symbol FROM market_feed_heartbeats ORDER BY last_seen_at DESC LIMIT 1").fetchone()
+        except sqlite3.OperationalError:
+            latest_feed = None
+    if latest_feed is not None:
+        return _market_feed_status(latest_feed["account_mode"], latest_feed["symbol"])
     now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
     with _db() as con:
         heartbeat = con.execute(
@@ -470,9 +531,23 @@ def status(_: None = Depends(require_read_access)):
     stop_signal_adapter = _adapter("phoenix3.pocket_option_runtime:stop_signal_loop")
     train_adapter = _adapter("phoenix3.pocket_option_runtime:start_training_job")
     stop_train_adapter = _adapter("phoenix3.pocket_option_runtime:stop_training_job")
-    feed_ready = feed["status"] == "CONNECTED"
+    # The currently validated champion is DEMO EURUSD OTC M15 only.
+    # Never route LIVE or another pair into that model until a separately
+    # trained and promoted matching model exists.
+    feed_ready = (feed["status"] == "CONNECTED"
+                  and feed.get("account_mode") == "DEMO"
+                  and feed.get("symbol") == "EURUSD_OTC"
+                  and feed.get("timeframe_s") == 900)
     return {
         "feed": feed,
+        "prediction_route": {
+            "status": "READY" if feed_ready and model.get("status") == "READY" else "BLOCKED",
+            "detail": ("Matching validated DEMO EURUSD OTC model route available." if feed_ready and model.get("status") == "READY"
+                       else "No validated model for this exact pair/account-mode/timeframe. Feed ingestion remains isolated; predictions are blocked until that model is trained and promoted."),
+            "account_mode": feed.get("account_mode", "UNKNOWN"),
+            "symbol": feed.get("symbol", "UNKNOWN"),
+            "timeframe_s": feed.get("timeframe_s"),
+        },
         "signals": signals,
         "training": training,
         "model": model,

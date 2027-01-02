@@ -6,6 +6,10 @@ on:
     paths:
       - 'pocket-bridge-android/**'
       - '.github/workflows/phoenix30pro-pocket-bridge.yml'
+  pull_request:
+    paths:
+      - 'pocket-bridge-android/**'
+      - '.github/workflows/phoenix30pro-pocket-bridge.yml'
   workflow_dispatch:
 
 permissions:
