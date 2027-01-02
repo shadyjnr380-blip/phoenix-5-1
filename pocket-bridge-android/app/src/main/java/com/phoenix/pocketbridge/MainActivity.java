@@ -416,6 +416,7 @@ public class MainActivity extends Activity {
         private int parsedPriceTickCount, rejectedStreamCount, outboundFrameCount;
         private int selectedTimeframeSeconds = 0;
         private String selectedSymbol = "";
+        private boolean selectedSymbolLocked = false;
         private String lastStreamShape = "none", lastOutboundEvent = "none";
 
         synchronized void outboundSummary(String value) {
@@ -429,6 +430,7 @@ public class MainActivity extends Activity {
                     String candidate = assets.optString(0, "").trim().toUpperCase(java.util.Locale.US);
                     if (isValidSymbol(candidate) && !candidate.equals(selectedSymbol)) {
                         selectedSymbol = candidate;
+                        selectedSymbolLocked = true;
                         latest = null;
                     }
                 }
@@ -476,7 +478,7 @@ public class MainActivity extends Activity {
             while (events.size() > 40) events.removeFirst();
         }
         synchronized void addMeta(String type, String value) { add(type, one("value", value)); }
-        synchronized void socketConnecting(String value) { if (isMarketHost(value)) { host = value; websocketSeen = true; websocketConnected = false; authenticated = false; selectedSymbol = ""; selectedTimeframeSeconds = 0; latest = null; addMeta("socket_connecting", value); } else { addMeta("other_socket_host", value); } }
+        synchronized void socketConnecting(String value) { if (isMarketHost(value)) { host = value; websocketSeen = true; websocketConnected = false; authenticated = false; selectedSymbol = ""; selectedSymbolLocked = false; selectedTimeframeSeconds = 0; latest = null; addMeta("socket_connecting", value); } else { addMeta("other_socket_host", value); } }
         synchronized void socketOpen(String value) { if (isMarketHost(value)) { host = value; websocketSeen = true; websocketConnected = true; authenticated = false; selectedSymbol = ""; selectedTimeframeSeconds = 0; latest = null; addMeta("socket_open", value); } }
         synchronized void socketClose(String socketHost, String code) { if (isMarketHost(socketHost) && socketHost.equals(host)) { websocketConnected = false; authenticated = false; } addMeta("socket_close", socketHost + ":" + code); }
         private boolean isMarketHost(String value) { return value != null && value.matches("(?i)(demo-)?api-[a-z0-9-]+\\.po\\.market"); }
@@ -530,9 +532,9 @@ public class MainActivity extends Activity {
                 double price = tick.optDouble("price", Double.NaN);
                 if (timestamp > 1e15) timestamp /= 1000.0;
                 String tickSymbol = tick.optString("symbol", "").trim().toUpperCase(java.util.Locale.US);
-                if (selectedSymbol.length() > 0 && !selectedSymbol.equals(tickSymbol)) return;
+                if (selectedSymbolLocked && selectedSymbol.length() > 0 && !selectedSymbol.equals(tickSymbol)) return;
                 if (timestamp > 0 && !Double.isNaN(price) && !Double.isInfinite(price) && price > 0) {
-                    selectedSymbol = tickSymbol;
+                    if (!selectedSymbolLocked) selectedSymbol = tickSymbol;
                     latest = new JSONObject();
                     latest.put("symbol", tickSymbol);
                     latest.put("timestamp", timestamp);
@@ -581,6 +583,7 @@ public class MainActivity extends Activity {
                 JSONObject history = new JSONObject();
                 try {
                     selectedSymbol = historySymbol;
+                    selectedSymbolLocked = true;
                     history.put("symbol", historySymbol)
                            .put("marketMode", marketMode()).put("period", period).put("candles", candles);
                     add("history_candles", history);
