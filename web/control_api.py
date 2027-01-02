@@ -145,12 +145,29 @@ def _init_db():
             CREATE TABLE IF NOT EXISTS telegram_delivery_settings (
                 id INTEGER PRIMARY KEY CHECK(id=1),
                 predictions_enabled INTEGER NOT NULL DEFAULT 0,
+                telegram_delivery_enabled INTEGER NOT NULL DEFAULT 0,
+                updated_at TEXT NOT NULL
+            )
+        """)
+        delivery_columns = {row["name"] for row in con.execute("PRAGMA table_info(telegram_delivery_settings)").fetchall()}
+        if "telegram_delivery_enabled" not in delivery_columns:
+            con.execute("ALTER TABLE telegram_delivery_settings ADD COLUMN telegram_delivery_enabled INTEGER NOT NULL DEFAULT 0")
+        con.execute("""
+            CREATE TABLE IF NOT EXISTS notification_preferences (
+                id INTEGER PRIMARY KEY CHECK(id=1),
+                important_messages INTEGER NOT NULL DEFAULT 1,
+                system_alerts INTEGER NOT NULL DEFAULT 1,
+                prediction_updates INTEGER NOT NULL DEFAULT 1,
                 updated_at TEXT NOT NULL
             )
         """)
         con.execute("""
-            INSERT OR IGNORE INTO telegram_delivery_settings(id,predictions_enabled,updated_at)
-            VALUES(1,0,?)
+            INSERT OR IGNORE INTO telegram_delivery_settings(id,predictions_enabled,telegram_delivery_enabled,updated_at)
+            VALUES(1,0,0,?)
+        """, (datetime.now(timezone.utc).isoformat(),))
+        con.execute("""
+            INSERT OR IGNORE INTO notification_preferences(id,important_messages,system_alerts,prediction_updates,updated_at)
+            VALUES(1,1,1,1,?)
         """, (datetime.now(timezone.utc).isoformat(),))
 _init_db()
 
@@ -636,8 +653,11 @@ def get_telegram_notifications(_: None = Depends(require_read_access)):
     enabled = bool(row["predictions_enabled"]) if row else False
     signal_status_adapter = _adapter("phoenix3.pocket_option_runtime:signal_status")
     signals = signal_status_adapter() if signal_status_adapter else {"status": "UNAVAILABLE", "detail": "Prediction runtime unavailable."}
-    return {"ok": True, "predictions_enabled": enabled, "signals": signals,
-            "updated_at": row["updated_at"] if row else None}
+    with _db() as con:
+        delivery = con.execute("SELECT telegram_delivery_enabled FROM telegram_delivery_settings WHERE id=1").fetchone()
+    return {"ok": True, "predictions_enabled": enabled,
+            "telegram_delivery_enabled": bool(delivery["telegram_delivery_enabled"]) if delivery else False,
+            "signals": signals, "updated_at": row["updated_at"] if row else None}
 
 
 @app.post("/api/telegram/notifications")
@@ -680,6 +700,88 @@ async def set_telegram_notifications(request: Request, _: None = Depends(require
     return {"ok": True, "predictions_enabled": enabled, "signals": signals,
             "message": ("Brain prediction worker activated; waiting for verified OTC data/model if needed."
                         if enabled else "Brain prediction worker stopped; Telegram prediction delivery disabled.")}
+
+
+@app.post("/api/telegram/delivery")
+async def set_telegram_delivery(request: Request, _: None = Depends(require_control_token)):
+    """Control Telegram delivery only; never starts or stops the prediction brain."""
+    try:
+        payload = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Telegram delivery setting must be valid JSON.")
+    if not isinstance(payload, dict) or not isinstance(payload.get("enabled"), bool):
+        raise HTTPException(status_code=422, detail="A boolean enabled value is required.")
+    enabled = payload["enabled"]
+    telegram = _telegram_status()
+    if enabled and telegram.get("status") != "CONNECTED":
+        raise HTTPException(status_code=503, detail="Telegram delivery cannot be enabled until the bot heartbeat is verified.")
+    with _db() as con:
+        con.execute("""UPDATE telegram_delivery_settings SET telegram_delivery_enabled=?,updated_at=? WHERE id=1""",
+                    (1 if enabled else 0, _utc()))
+    with _lock:
+        _state["activity"] = ("Telegram delivery enabled by user." if enabled
+                              else "Telegram delivery disabled by user; prediction brain unchanged.")
+    return {"ok": True, "telegram_delivery_enabled": enabled,
+            "signals": _state.get("signals", {}),
+            "message": "Telegram delivery updated; prediction worker was not changed."}
+
+
+@app.get("/api/notifications/preferences")
+def get_notification_preferences(_: None = Depends(require_read_access)):
+    with _db() as con:
+        row = con.execute("SELECT important_messages,system_alerts,prediction_updates,updated_at FROM notification_preferences WHERE id=1").fetchone()
+    return {"ok": True, "preferences": {
+        "important_messages": bool(row["important_messages"]) if row else True,
+        "system_alerts": bool(row["system_alerts"]) if row else True,
+        "prediction_updates": bool(row["prediction_updates"]) if row else True,
+    }, "updated_at": row["updated_at"] if row else None}
+
+
+@app.post("/api/notifications/preferences")
+async def set_notification_preferences(request: Request, _: None = Depends(require_control_token)):
+    try:
+        payload = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Notification preferences must be valid JSON.")
+    allowed = {"important_messages", "system_alerts", "prediction_updates"}
+    if not isinstance(payload, dict) or not payload or any(k not in allowed or not isinstance(v, bool) for k, v in payload.items()):
+        raise HTTPException(status_code=422, detail="Provide one or more supported boolean notification preferences.")
+    with _db() as con:
+        current = con.execute("SELECT important_messages,system_alerts,prediction_updates FROM notification_preferences WHERE id=1").fetchone()
+        values = {k: int(bool(current[k])) if current else 1 for k in allowed}
+        values.update({k: int(v) for k, v in payload.items()})
+        con.execute("""INSERT INTO notification_preferences(id,important_messages,system_alerts,prediction_updates,updated_at)
+            VALUES(1,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
+            important_messages=excluded.important_messages,system_alerts=excluded.system_alerts,
+            prediction_updates=excluded.prediction_updates,updated_at=excluded.updated_at""",
+            (values["important_messages"], values["system_alerts"], values["prediction_updates"], _utc()))
+    return {"ok": True, "preferences": {k: bool(v) for k,v in values.items()}}
+
+
+@app.get("/api/diagnostics")
+def diagnostics(_: None = Depends(require_read_access)):
+    current = status(None)
+    feed = current.get("feed", {})
+    model = current.get("model", {})
+    telegram = current.get("telegram", {})
+    checks = [
+        {"name": "Control gateway", "status": "PASS", "detail": "Authenticated API responded."},
+        {"name": "Pocket Option OTC feed", "status": "PASS" if feed.get("status") == "CONNECTED" else "ATTENTION",
+         "detail": str(feed.get("detail", feed.get("status", "No feed detail")))},
+        {"name": "Prediction Brain", "status": "PASS" if model.get("status") == "READY" else "ATTENTION",
+         "detail": str(model.get("detail", model.get("status", "No model detail")))},
+        {"name": "Telegram heartbeat", "status": "PASS" if telegram.get("status") == "CONNECTED" else "ATTENTION",
+         "detail": str(telegram.get("detail", telegram.get("status", "No Telegram detail")))},
+    ]
+    with _db() as con:
+        con.execute("SELECT 1").fetchone()
+        checks.append({"name": "Journal database", "status": "PASS", "detail": "Read query completed."})
+    return {"ok": True, "generated_at": _utc(), "checks": checks, "activity": current.get("activity", "")}
+
+
+@app.post("/api/diagnostics/run")
+def run_diagnostics(_: None = Depends(require_control_token)):
+    return diagnostics(None)
 
 
 @app.post("/api/telegram/verify")
