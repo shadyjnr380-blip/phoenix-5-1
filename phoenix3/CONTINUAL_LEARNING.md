@@ -46,3 +46,5 @@ Configuration:
 - `PHOENIX_EXTERNAL_HISTORY_START` — first UTC date to backfill (default `2020-01-01`).
 - `PHOENIX_EXTERNAL_HISTORY_REQUEST_PAUSE` — minimum seconds between provider requests (default 15).
 - `PHOENIX_EXTERNAL_HISTORY_RETRY_SECONDS` — retry delay after provider errors (default 300).
+- `PHOENIX_EXTERNAL_HISTORY_RESEARCH_INTERVAL_SECONDS` — re-review and retrain from the saved archive while no fresh bars arrive (default 21600 seconds / six hours; minimum one hour).
+- `PHOENIX_EXTERNAL_HISTORY_MODEL_DIR` — persistent directory for the separate per-pair historical research model artifacts (default under `/data`).
