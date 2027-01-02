@@ -1,4 +1,6 @@
 import importlib
+import hashlib
+import hmac
 import sys
 
 from fastapi.testclient import TestClient
@@ -13,21 +15,39 @@ def _load_app(monkeypatch, tmp_path):
     return api, TestClient(api.app)
 
 
-def test_telegram_setting_never_starts_or_stops_onebrain(monkeypatch, tmp_path):
+def test_master_prediction_switch_starts_and_stops_canonical_worker(monkeypatch, tmp_path):
     api, client = _load_app(monkeypatch, tmp_path)
     calls = []
     def adapter(name):
-        if name in ("phoenix3.pocket_option_runtime:start_signal_loop", "phoenix3.pocket_option_runtime:stop_signal_loop"):
-            return lambda: calls.append(name)
+        if name == "phoenix3.pocket_option_runtime:start_signal_loop":
+            return lambda: calls.append("start")
+        if name == "phoenix3.pocket_option_runtime:stop_signal_loop":
+            return lambda: calls.append("stop")
         if name == "phoenix3.pocket_option_runtime:signal_status":
-            return lambda: {"status":"STOPPED","detail":"test state"}
+            return lambda: {"status":"RUNNING" if calls[-1:] == ["start"] else "STOPPED","detail":"test state"}
         return None
     monkeypatch.setattr(api, "_adapter", adapter)
     headers = {"Authorization":"Bearer test-control-token-12345678901234567890"}
-    response = client.post("/api/telegram/notifications", json={"enabled":True}, headers=headers)
-    assert response.status_code == 200
-    assert response.json()["predictions_enabled"] is True
-    assert calls == []
+    on = client.post("/api/telegram/notifications", json={"enabled":True}, headers=headers)
+    assert on.status_code == 200
+    assert on.json()["predictions_enabled"] is True
+    assert calls == ["start"]
+    off = client.post("/api/telegram/notifications", json={"enabled":False}, headers=headers)
+    assert off.status_code == 200
+    assert off.json()["predictions_enabled"] is False
+    assert calls == ["start", "stop"]
+    read_key = hmac.new(
+        b"test-control-token-12345678901234567890",
+        b"phoenix3-telegram-client-v1",
+        hashlib.sha256,
+    ).hexdigest()
+    bot_switch = client.post(
+        "/api/telegram/predictions-switch", json={"enabled":True},
+        headers={"X-Phoenix-Telegram-Key":read_key},
+    )
+    assert bot_switch.status_code == 200
+    assert bot_switch.json()["predictions_enabled"] is True
+    assert calls == ["start", "stop", "start"]
 
 
 def test_notifications_and_diagnostics_are_authenticated(monkeypatch, tmp_path):
