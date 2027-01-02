@@ -31,7 +31,26 @@ def learning_report(_: None = Depends(require_read_access)):
         stats = con.execute("SELECT COUNT(*) total,SUM(CASE WHEN outcome='PASS' THEN 1 ELSE 0 END) correct,SUM(CASE WHEN outcome IN ('PASS','FAIL','DRAW') THEN 1 ELSE 0 END) settled FROM predictions").fetchone()
         messages = [dict(x) for x in con.execute("SELECT id,title,message,category,created_at,is_read FROM phoenix_notifications ORDER BY created_at DESC LIMIT 30").fetchall()]
     total, correct, settled = int(stats['total'] or 0), int(stats['correct'] or 0), int(stats['settled'] or 0)
-    return {"status":training.get("status","UNAVAILABLE"),"detail":training.get("detail","No learning detail available."),"progress":training.get("progress"),"candidate":training.get("candidate","Not available"),"model":model,"performance":{"total":total,"correct":correct,"settled":settled,"accuracy_percent":round(correct*100.0/settled,2) if settled else None},"messages":messages}
+    return {
+        "status": training.get("status", "UNAVAILABLE"),
+        "detail": training.get("detail", "No learning detail available."),
+        "progress": training.get("progress"),
+        "candidate": training.get("candidate", "Not available"),
+        "data_mode": training.get("data_mode"),
+        "feed": training.get("feed"),
+        "verified_m1_bars": training.get("verified_m1_bars"),
+        "verified_m15_bars": training.get("verified_m15_bars"),
+        "minimum_m15_bars_for_training": training.get("minimum_m15_bars_for_training"),
+        "last_training_at": training.get("last_training_at"),
+        "last_archive_review": training.get("last_archive_review"),
+        "last_candidate_report": training.get("last_candidate_report"),
+        "model": model,
+        "performance": {
+            "total": total, "correct": correct, "settled": settled,
+            "accuracy_percent": round(correct * 100.0 / settled, 2) if settled else None,
+        },
+        "messages": messages,
+    }
 
 @router.get("/api/notifications")
 def notifications(_: None = Depends(require_read_access)):
