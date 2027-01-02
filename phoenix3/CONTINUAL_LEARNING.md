@@ -19,7 +19,11 @@ Candidate retraining is a fresh chronological research run over the accumulated 
 10. Keep rollback-ready champion versions and complete audit history.
 
 ## Online/offline behavior
-The analysis service must run on an always-on server/worker, not the user's phone. The phone can be offline while the server continues to collect data and journal forecasts. When the phone reconnects, it receives stored summaries and alerts. If the server/feed is unavailable, PHOENIX must mark data stale and issue WAIT.
+The analysis service runs on the always-on server, not the user's phone. The phone can be offline while the server continues to collect data and journal forecasts. When the phone reconnects, it receives stored summaries and alerts.
+
+The Pocket Option OTC training worker starts independently of Telegram and does not pause simply because the live feed is disconnected. It reads the verified OTC candles already persisted on the server volume and performs historical archive reviews while the feed is stale or offline. When enough matching M1 execution history and M15 history are available, it runs the same OTC-only chronological candidate research against that archive. Research runs at startup and on a six-hour cadence by default; configure `PHOENIX_OTC_RESEARCH_INTERVAL_SECONDS` (minimum one hour) to change it.
+
+If only M15 archive candles exist, PHOENIX still produces an archive-pattern review and flags that the exact +60-second entry / +15-minute expiry cannot be validated without M1 execution candles. Historical prices are never represented as live prices, and no historical-only review creates a current BUY/SELL signal. Live predictions remain fail-closed until the fresh authenticated Pocket Option feed and validated champion are available.
 
 ## Strict boundaries
 - No learning from unverified or synthetic outcomes.
