@@ -30,10 +30,14 @@
             }
           }
           if (!result.timeframeSeconds && ['period','timeframe','timeframes','timeframesec','interval','intervalseconds'].includes(key)) {
-            const n = Number(item);
-            if (Number.isFinite(n)) {
-              const seconds = n >= 60 ? n : n * 60;
-              if ([60, 300, 900, 1800, 3600, 14400, 86400].includes(seconds)) result.timeframeSeconds = seconds;
+            const label = typeof item === 'string' ? item.trim().toUpperCase() : '';
+            const labelMatch = /^M(1|5|15|30)$/.exec(label);
+            const hourMatch = /^H(1|4)$/.exec(label);
+            const seconds = labelMatch ? Number(labelMatch[1]) * 60
+              : hourMatch ? Number(hourMatch[1]) * 3600 : Number(item);
+            if (Number.isFinite(seconds)) {
+              const normalized = typeof item === 'number' && seconds < 60 ? seconds * 60 : seconds;
+              if ([60, 300, 900, 1800, 3600, 14400, 86400].includes(normalized)) result.timeframeSeconds = normalized;
             }
           }
           visit(item, depth + 1);
