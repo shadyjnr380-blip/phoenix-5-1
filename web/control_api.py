@@ -344,7 +344,7 @@ async def ingest_bridge_diagnostic(request: Request, x_feed_key: str | None = He
     bool_fields = ("hookSupported","hookInstalled","websocketSeen","websocketConnected","authenticated")
     int_fields = ("streamEventCount","textFrameCount","binaryFrameCount","lastFrameAt",
                   "parsedPriceTickCount","rejectedStreamCount","outboundFrameCount")
-    str_fields = ("lastParserEvent","lastParserNamespace","lastOutboundEvent","lastStreamShape")
+    str_fields = ("lastParserEvent","lastParserNamespace","lastOutboundEvent","lastStreamShape","lastRelayResult")
     for key in bool_fields:
         safe[key] = payload.get(key) is True
     for key in int_fields:
