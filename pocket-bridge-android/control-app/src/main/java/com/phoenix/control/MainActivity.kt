@@ -6,6 +6,9 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -21,6 +24,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -104,6 +108,10 @@ private data class PhoenixState(
     val predictions: List<PredictionRow> = emptyList(),
     val botStatus: String = "Checking",
     val botDetail: String = "Telegram delivery status",
+    val telegramDeliveryEnabled: Boolean = false,
+    val diagnostics: List<String> = emptyList(),
+    val notificationPrefs: Map<String, Boolean> = mapOf("important_messages" to true, "system_alerts" to true, "prediction_updates" to true),
+    val diagnosticsAt: String = "Not run yet",
     val error: String = ""
 )
 
@@ -188,12 +196,21 @@ private fun PhoenixApp(
             try {
                 val bot = apiGet("/api/telegram/notifications", auth)
                 state = state.copy(
-                    botStatus = if (bot.optBoolean("predictions_enabled")) "DELIVERY ON" else "DELIVERY OFF",
-                    botDetail = bot.optString("detail").ifBlank { "Telegram notification status received" }
+                    telegramDeliveryEnabled = bot.optBoolean("telegram_delivery_enabled"),
+                    botStatus = if (bot.optBoolean("telegram_delivery_enabled")) "DELIVERY ON" else "DELIVERY OFF",
+                    botDetail = "Independent Telegram delivery setting loaded"
                 )
             } catch (_: Exception) {
                 state = state.copy(botStatus = "Unavailable", botDetail = "Telegram status could not be loaded")
             }
+            try {
+                val prefs = apiGet("/api/notifications/preferences", auth).optJSONObject("preferences") ?: JSONObject()
+                state = state.copy(notificationPrefs = mapOf(
+                    "important_messages" to prefs.optBoolean("important_messages", true),
+                    "system_alerts" to prefs.optBoolean("system_alerts", true),
+                    "prediction_updates" to prefs.optBoolean("prediction_updates", true)
+                ))
+            } catch (_: Exception) { }
             true
         } catch (e: Exception) {
             state = state.copy(connected = false, engine = "Unavailable", engineDetail = e.message ?: "Connection failed", signal = "WAIT", error = e.message ?: "Connection failed")
@@ -251,7 +268,37 @@ private fun PhoenixApp(
                 when (page) {
                     "OneBrain" -> OneBrainScreen(state, Modifier.padding(padding))
                     "Predictions" -> PredictionsScreen(state, Modifier.padding(padding))
-                    "Bot" -> BotScreen(state, Modifier.padding(padding))
+                    "Bot" -> BotScreen(state, Modifier.padding(padding), onToggle = { enabled ->
+                        scope.launch {
+                            try {
+                                val result = apiPost("/api/telegram/delivery", token, JSONObject().put("enabled", enabled))
+                                state = state.copy(telegramDeliveryEnabled = result.optBoolean("telegram_delivery_enabled"),
+                                    botStatus = if (result.optBoolean("telegram_delivery_enabled")) "DELIVERY ON" else "DELIVERY OFF",
+                                    botDetail = result.optString("message", "Telegram delivery updated independently."))
+                            } catch (e: Exception) { state = state.copy(botDetail = e.message ?: "Telegram setting could not be changed.") }
+                        }
+                    })
+                    "Diagnostics" -> DiagnosticsScreen(state, Modifier.padding(padding), onRun = {
+                        scope.launch {
+                            try {
+                                val result = apiPost("/api/diagnostics/run", token, JSONObject())
+                                val checks = result.optJSONArray("checks") ?: JSONArray()
+                                val items = (0 until checks.length()).mapNotNull { i -> checks.optJSONObject(i)?.let {
+                                    it.optString("status") + " · " + it.optString("name") + " — " + it.optString("detail")
+                                } }
+                                state = state.copy(diagnostics = items, diagnosticsAt = result.optString("generated_at", "Just now"))
+                            } catch (e: Exception) { state = state.copy(diagnostics = listOf("ERROR · " + (e.message ?: "Diagnostics unavailable"))) }
+                        }
+                    })
+                    "Notifications" -> NotificationsScreen(state, Modifier.padding(padding), onToggle = { key, enabled ->
+                        scope.launch {
+                            try {
+                                apiPost("/api/notifications/preferences", token, JSONObject().put(key, enabled))
+                                state = state.copy(notificationPrefs = state.notificationPrefs + (key to enabled), error = "")
+                            } catch (e: Exception) { state = state.copy(error = e.message ?: "Notification preference could not be saved.") }
+                        }
+                    })
+                    "More" -> MoreScreen(Modifier.padding(padding), onDiagnostics = { page = "Diagnostics" }, onNotifications = { page = "Notifications" }, onSettings = { page = "Settings" })
                     "Settings" -> SettingsScreen(
                         state, Modifier.padding(padding),
                         onRefresh = { scope.launch { refreshAll(token) } },
@@ -262,6 +309,27 @@ private fun PhoenixApp(
             }
         }
     }
+}
+
+private suspend fun apiPost(path: String, token: String, payload: JSONObject): JSONObject = withContext(Dispatchers.IO) {
+    val connection = (URL(API_ROOT + path).openConnection() as HttpURLConnection).apply {
+        requestMethod = "POST"; connectTimeout = 12_000; readTimeout = 15_000; doOutput = true
+        setRequestProperty("Authorization", "Bearer " + token)
+        setRequestProperty("Content-Type", "application/json")
+        setRequestProperty("Accept", "application/json"); useCaches = false
+    }
+    try {
+        connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+        val code = connection.responseCode
+        val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+        val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+        if (code !in 200..299) {
+            val message = try { JSONObject(body).optString("detail").ifBlank { "Backend HTTP " + code } }
+                catch (_: Exception) { "Backend HTTP " + code }
+            throw IllegalStateException(message)
+        }
+        if (body.isBlank()) JSONObject() else JSONObject(body)
+    } finally { connection.disconnect() }
 }
 
 private suspend fun apiGet(path: String, token: String): JSONObject = withContext(Dispatchers.IO) {
@@ -601,7 +669,7 @@ private fun PredictionsScreen(state: PhoenixState, modifier: Modifier) {
 }
 
 @Composable
-private fun BotScreen(state: PhoenixState, modifier: Modifier) {
+private fun BotScreen(state: PhoenixState, modifier: Modifier, onToggle: (Boolean) -> Unit) {
     Column(modifier.fillMaxSize().padding(17.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         PageHeader("BOT CONTROL", "TELEGRAM DELIVERY")
         PremiumCard {
@@ -610,11 +678,16 @@ private fun BotScreen(state: PhoenixState, modifier: Modifier) {
             Text(state.botStatus, color = if (state.botStatus == "DELIVERY ON") Green else GoldLight, fontSize = 20.sp, fontWeight = FontWeight.Black)
             Spacer(Modifier.height(8.dp))
             Text(state.botDetail, color = Muted, fontSize = 10.sp, lineHeight = 16.sp)
+            Spacer(Modifier.height(14.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(if (state.telegramDeliveryEnabled) "DELIVERY ENABLED" else "DELIVERY DISABLED", color = if (state.telegramDeliveryEnabled) Green else GoldLight, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Switch(checked = state.telegramDeliveryEnabled, onCheckedChange = onToggle, colors = SwitchDefaults.colors(checkedThumbColor = Green, checkedTrackColor = Green.copy(alpha = .3f), uncheckedThumbColor = Muted, uncheckedTrackColor = Panel))
+            }
         }
         PremiumCard {
             Text("ENGINE INDEPENDENCE", color = GoldLight, fontSize = 10.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(7.dp))
-            Text("Telegram delivery reporting does not switch off or modify the OneBrain prediction engine. This screen is read-only.", color = Muted, fontSize = 10.sp, lineHeight = 16.sp)
+            Text("This switch controls Telegram message delivery only. It does not start, stop or modify OneBrain, market data or learning.", color = Muted, fontSize = 10.sp, lineHeight = 16.sp)
         }
     }
 }
@@ -639,7 +712,7 @@ private fun SettingsScreen(state: PhoenixState, modifier: Modifier, onRefresh: (
 private fun BottomBar(selected: String, onSelect: (String) -> Unit) {
     Surface(color = Color(0xF8071020), border = androidx.compose.foundation.BorderStroke(1.dp, Edge.copy(alpha = .8f))) {
         Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 8.dp, vertical = 8.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-            listOf("Home" to "⌂", "OneBrain" to "◈", "Predictions" to "▤", "Bot" to "◎").forEach { (name, glyph) ->
+            listOf("Home" to "⌂", "OneBrain" to "◈", "Predictions" to "▤", "Bot" to "◎", "More" to "⋯").forEach { (name, glyph) ->
                 val active = selected == name
                 Column(
                     Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
