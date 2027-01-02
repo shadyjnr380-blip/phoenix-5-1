@@ -552,6 +552,7 @@ public class MainActivity extends Activity {
             if (data == null) return;
             String historySymbol = data.optString("asset", data.optString("symbol", "")).trim().toUpperCase(java.util.Locale.US);
             if (!isValidSymbol(historySymbol)) return;
+            if (selectedSymbolLocked && !selectedSymbol.equals(historySymbol)) return;
             int period = data.optInt("period", 0);
             JSONArray raw = data.optJSONArray("candles");
             if (raw == null) raw = data.optJSONArray("history");
