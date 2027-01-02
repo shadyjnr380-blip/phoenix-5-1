@@ -245,3 +245,9 @@ def test_five_minute_history_is_not_relabelled_as_m15(tmp_path, monkeypatch):
     assert m1.empty
     assert len(m5)==6
     assert runtime.load_verified_candles("LIVE","GBPJPY",900)[1].empty
+
+
+def test_onebrain_blocks_model_mismatch_for_live_and_non_m15_routes():
+    assert runtime.prediction_route_status("LIVE","EURUSD_OTC",900)["status"]=="BLOCKED"
+    assert runtime.prediction_route_status("DEMO","EURUSD_OTC",300)["status"]=="BLOCKED"
+    assert runtime.prediction_route_status("DEMO","GBPJPY",900)["status"]=="BLOCKED"
