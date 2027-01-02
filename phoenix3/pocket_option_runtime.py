@@ -362,7 +362,7 @@ def _write_archive_market_review(m15, m1, feed):
     This report identifies caution zones, not verified prediction failures. It
     never invents outcomes or treats stale candles as current market prices.
     """
-    if len(m15) < 200:
+    if len(m15) < 50:
         return None
     close = pd.to_numeric(m15["close"], errors="coerce")
     high = pd.to_numeric(m15["high"], errors="coerce")
@@ -430,16 +430,27 @@ def _training_loop():
             archive_review = _write_archive_market_review(m15, m1, feed)
 
             if len(m15) < MIN_M15_BARS:
-                detail = (
-                    f"Only {len(m15)} verified historical M15 bars are archived; "
-                    f"{MIN_M15_BARS} are required for candidate training. "
-                    "The worker is checking the archive again automatically."
-                )
+                if archive_review:
+                    detail = (
+                        f"Historical pattern review completed on {len(m15)} stored M15 OTC candles. "
+                        f"Full supervised candidate training still needs {MIN_M15_BARS} M15 bars, "
+                        f"at least {MIN_M15_BARS * 15} matching M1 execution bars, and a locked-month test set. "
+                        "No live prediction is produced from this historical-only review."
+                    )
+                    status = "ARCHIVE REVIEW ONLY"
+                else:
+                    detail = (
+                        f"Only {len(m15)} verified historical M15 bars are archived; "
+                        f"{MIN_M15_BARS} are required for candidate training. "
+                        "The worker is checking the archive again automatically."
+                    )
+                    status = "COLLECTING HISTORICAL OTC DATA"
                 with _lock:
                     _runtime["training"] = {
-                        "status": "COLLECTING HISTORICAL OTC DATA",
+                        "status": status,
                         "detail": detail,
-                        "candidate": "No candidate trained; historical archive retained.",
+                        "candidate": "Historical archive retained; no candidate promoted.",
+                        "archive_review": archive_review,
                     }
                 _training_stop.wait(300)
                 continue
