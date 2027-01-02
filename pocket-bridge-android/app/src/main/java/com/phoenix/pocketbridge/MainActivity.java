@@ -59,6 +59,7 @@ public class MainActivity extends Activity {
     private static volatile MainActivity activeActivity;
     private static volatile Store sharedStore;
     private static volatile long lastDiagnosticSentAt = 0;
+    private static volatile String lastRelayResult = "not_attempted";
 
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
     @Override public void onCreate(Bundle state) {
@@ -266,6 +267,7 @@ public class MainActivity extends Activity {
                 Object value = health.opt(field);
                 if (value != null && value != JSONObject.NULL) payload.put(field, value);
             }
+            payload.put("lastRelayResult", lastRelayResult);
             payload.put("clientReportedAtMs", now);
             connection = (HttpURLConnection) new URL(CLOUD_API + "/api/feed/bridge-diagnostic").openConnection();
             connection.setRequestMethod("POST");
@@ -403,6 +405,7 @@ public class MainActivity extends Activity {
     }
 
     private static void postRelayStatus(String message) {
+        lastRelayResult = message == null ? "unknown" : message.substring(0, Math.min(240, message.length()));
         MainActivity activity = activeActivity;
         if (activity != null && activity.cloudStatus != null) {
             activity.runOnUiThread(() -> activity.cloudStatus.setText(message));
