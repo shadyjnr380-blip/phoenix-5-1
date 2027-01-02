@@ -251,6 +251,23 @@ def _research_symbol(symbol: str) -> dict[str, Any]:
     vol_base = ret.rolling(96, min_periods=48).std().replace(0, float("nan"))
     vol_ratio = vol / vol_base
     efficiency = (close - close.shift(20)).abs() / close.diff().abs().rolling(20, min_periods=20).sum().replace(0, float("nan"))
+    # One-bar-ahead conditional studies are deliberately kept inside this
+    # external feed. They describe historical continuation only; they are not
+    # broker trades, OTC outcomes, or a live prediction evaluation.
+    next_return = close.pct_change().shift(-1)
+    def forward_pattern(mask):
+        sample = next_return[mask].dropna()
+        return {
+            "observations": int(len(sample)),
+            "next_bar_up": int((sample > 0).sum()),
+            "next_bar_down": int((sample < 0).sum()),
+            "next_bar_flat": int((sample == 0).sum()),
+            "continuation_pct": (
+                float(100.0 * (sample > 0).mean()) if len(sample) else None
+            ),
+            "mean_next_bar_return": float(sample.mean()) if len(sample) else None,
+            "median_next_bar_return": float(sample.median()) if len(sample) else None,
+        }
     report = {
         "status": "HISTORICAL_PATTERN_RESEARCH",
         "provider": "Dukascopy",
@@ -266,6 +283,12 @@ def _research_symbol(symbol: str) -> dict[str, Any]:
             "doji": int(doji.fillna(False).sum()),
             "bullish_engulfing": int(bullish_engulf.fillna(False).sum()),
             "bearish_engulfing": int(bearish_engulf.fillna(False).sum()),
+        },
+        "next_m15_bar_conditional_study": {
+            "doji": forward_pattern(doji),
+            "bullish_engulfing": forward_pattern(bullish_engulf),
+            "bearish_engulfing": forward_pattern(bearish_engulf),
+            "label": "Next M15 Dukascopy BID close-to-close direction; descriptive only.",
         },
         "candle_shape_averages": {
             "body_to_range": float(body_ratio.mean()) if body_ratio.notna().any() else None,
