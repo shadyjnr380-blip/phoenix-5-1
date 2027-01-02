@@ -63,6 +63,31 @@ def test_archive_status_never_authorizes_live_or_execution(tmp_path, monkeypatch
 
 
 
+
+def test_saved_history_is_revisited_on_schedule(tmp_path, monkeypatch):
+    monkeypatch.setattr(archive, "DB_PATH", tmp_path / "archive.sqlite3")
+    monkeypatch.setattr(archive, "RESEARCH_INTERVAL_SECONDS", 3600)
+    archive._init_db()
+    index = pd.date_range("2026-01-01", periods=120, freq="15min", tz="UTC")
+    close = pd.Series([1.1 + (i % 9) * 0.0001 for i in range(len(index))], index=index)
+    frame = pd.DataFrame({
+        "open": close.shift(1).fillna(close.iloc[0]),
+        "high": close + 0.0002,
+        "low": close - 0.0002,
+        "close": close,
+        "volume": 1.0,
+    }, index=index)
+    archive._store_month("EURUSD", frame, date(2026, 2, 1))
+    first = archive._review_if_due("EURUSD")
+    assert first["status"] == "HISTORICAL_PATTERN_RESEARCH"
+    assert archive._review_if_due("EURUSD") is None
+    with archive._connect() as db:
+        db.execute("UPDATE external_fx_research SET created_at=? WHERE symbol='EURUSD'",
+                   ("2026-01-01T00:00:00+00:00",))
+    second = archive._review_if_due("EURUSD")
+    assert second["status"] == "HISTORICAL_PATTERN_RESEARCH"
+
+
 def test_external_research_model_is_chronological_and_never_live(tmp_path, monkeypatch):
     monkeypatch.setattr(archive, "MODEL_DIR", tmp_path / "models")
     index = pd.date_range("2020-01-01", periods=1400, freq="15min", tz="UTC")
