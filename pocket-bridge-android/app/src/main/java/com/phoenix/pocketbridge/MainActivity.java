@@ -505,12 +505,14 @@ public class MainActivity extends Activity {
         synchronized void socketConnecting(String value) {
             if (isPocketOptionHost(value)) {
                 host = value; websocketSeen = true; websocketConnected = false; authenticated = false;
+                accountMode = "UNKNOWN"; latestSymbol = ""; latest = null;
                 addMeta("socket_connecting", value);
             } else addMeta("other_socket_host", value);
         }
         synchronized void socketOpen(String value) {
             if (!isPocketOptionHost(value)) { addMeta("rejected_socket_open", value); return; }
             host = value; websocketSeen = true; websocketConnected = true; authenticated = false;
+            accountMode = "UNKNOWN"; latestSymbol = ""; latest = null;
             addMeta("socket_open", value);
         }
         synchronized void socketClose(String socketHost, String code) {
