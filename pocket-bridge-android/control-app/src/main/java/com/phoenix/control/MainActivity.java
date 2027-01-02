@@ -210,7 +210,8 @@ public final class MainActivity extends Activity {
     TextView performanceV=txt("Loading recorded outcomes…",11,MUTED,false);add(perf,performanceV);
     content.addView(perf);loadPerformanceSnapshot(performanceV);
     LinearLayout msg=panel();add(msg,txt("IMPORTANT MESSAGES",13,WHITE,true));gap(msg,5);
-    add(msg,txt("Discovery alerts will appear here when the brain publishes verified technique or combination findings. No discovery feed is currently exposed by the backend.",11,MUTED,false));
+    TextView preview=txt("Checking the latest verified learning report…",11,MUTED,false);add(msg,preview);
+    loadImportantMessagePreview(preview);
     TextView open=chip("OPEN MESSAGE CENTRE  →",GOLD);gap(msg,10);add(msg,open);open.setOnClickListener(v->showInbox());content.addView(msg);
   }
   private void loadPerformanceSnapshot(TextView target){
@@ -253,6 +254,31 @@ public final class MainActivity extends Activity {
     LinearLayout z=panel();add(z,txt("LIVE LEARNING ACTIVITY",13,WHITE,true));gap(z,7);
     activityV=txt("Waiting for canonical learning-worker status…",12,MUTED,false);add(z,activityV);content.addView(z);
     TextView refresh=chip("REFRESH BRAIN STATUS",BLUE);add(content,refresh);refresh.setOnClickListener(v->{refreshLive();loadBrainReport(report);});
+  }
+  private void loadImportantMessagePreview(TextView target){
+    if(token.isEmpty()){target.setText("Connect your secure backend key to receive verified learning updates.");return;}
+    io.execute(()->{String preview;
+      try{
+        JSONObject report=request("/api/learning/report","GET",null);
+        if(!report.optBoolean("available",false)){
+          preview=report.optString("detail","No completed learning report is available yet.");
+        }else{
+          String status=report.optString("status","REVIEW").toUpperCase();
+          String detail=report.optString("detail","A new learning report is available.");
+          JSONObject test=report.optJSONObject("forced_direction_test");
+          StringBuilder b=new StringBuilder(status).append("\n").append(detail);
+          if(test!=null){
+            b.append("\n\nLocked test: ").append(test.optInt("wins")).append(" wins / ")
+              .append(test.optInt("losses")).append(" losses");
+            if(test.has("accuracy_pct_excluding_ties"))
+              b.append(" • ").append(test.opt("accuracy_pct_excluding_ties")).append("% observed accuracy");
+          }
+          preview=b.toString();
+        }
+      }catch(Exception e){preview="Latest learning report unavailable: "+e.getMessage();}
+      final String value=preview;
+      runOnUiThread(()->{if(target.getParent()!=null)target.setText(value);});
+    });
   }
   private void loadBrainReport(TextView target){
     if(token.isEmpty()){target.setText("Connect the private backend key to load the verified learning report.");return;}
