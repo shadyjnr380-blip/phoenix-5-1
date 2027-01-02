@@ -27,6 +27,9 @@ def make_db(tmp_path, monkeypatch):
             outcome TEXT DEFAULT 'PENDING', exit_price REAL, result_detail TEXT
         )""")
         db.execute("""CREATE TABLE otc_history_candles (id INTEGER PRIMARY KEY, symbol TEXT, timeframe_s INTEGER, timestamp_s INTEGER, open REAL, high REAL, low REAL, close REAL, received_at TEXT, source TEXT, websocket_host TEXT, UNIQUE(symbol,timeframe_s,timestamp_s))""")
+        db.execute("""CREATE TABLE market_feed_ticks (id INTEGER PRIMARY KEY, account_mode TEXT, symbol TEXT, timestamp_ms INTEGER, price REAL, received_at TEXT, source TEXT, websocket_host TEXT, UNIQUE(account_mode,symbol,timestamp_ms,price))""")
+        db.execute("""CREATE TABLE market_feed_candles (id INTEGER PRIMARY KEY, account_mode TEXT, symbol TEXT, timeframe_s INTEGER, timestamp_s INTEGER, open REAL, high REAL, low REAL, close REAL, received_at TEXT, source TEXT, websocket_host TEXT, UNIQUE(account_mode,symbol,timeframe_s,timestamp_s))""")
+        db.execute("""CREATE TABLE market_feed_heartbeats (account_mode TEXT, symbol TEXT, timeframe_s INTEGER, authenticated INTEGER, websocket_connected INTEGER, websocket_host TEXT, last_seen_at TEXT, last_tick_at_ms INTEGER, PRIMARY KEY(account_mode,symbol))""")
     return db_path
 
 
@@ -207,3 +210,44 @@ def test_training_readiness_is_not_gated_by_live_feed(tmp_path, monkeypatch):
     assert runtime.feed_status()["status"] == "NOT CONNECTED"
     assert runtime._has_locked_month_history(m15) is True
     assert runtime._candidate_data_ready(m1, m15) is True
+
+
+
+def test_live_pair_feed_is_partitioned_from_demo_eurusd(tmp_path, monkeypatch):
+    db_path = make_db(tmp_path, monkeypatch)
+    now = datetime.now(timezone.utc)
+    timestamp_ms = int(now.timestamp() * 1000)
+    with sqlite3.connect(db_path) as db:
+        db.execute(
+            "INSERT INTO market_feed_ticks VALUES(NULL,'LIVE','GBPJPY',?,?,?,?,'stream-eu.po.market')",
+            (timestamp_ms, 190.25, now.isoformat(), "Pocket Option LIVE GBPJPY"),
+        )
+        db.execute(
+            "INSERT INTO market_feed_heartbeats VALUES('LIVE','GBPJPY',300,1,1,'stream-eu.po.market',?,?)",
+            (now.isoformat(), timestamp_ms),
+        )
+    assert runtime.feed_status("LIVE", "GBPJPY")["status"] == "CONNECTED"
+    assert runtime.feed_status("DEMO", "GBPJPY")["status"] == "NOT CONNECTED"
+    m1, m15 = runtime.load_verified_candles("LIVE", "GBPJPY")
+    assert m1.empty and m15.empty
+
+
+def test_market_candle_history_is_partitioned_by_mode_pair_and_timeframe(tmp_path, monkeypatch):
+    db_path = make_db(tmp_path, monkeypatch)
+    start = pd.Timestamp.now(tz="UTC").floor("5min") - pd.Timedelta(minutes=30)
+    rows = []
+    for bar in range(6):
+        ts = start + pd.Timedelta(minutes=5 * bar)
+        price = 190.0 + bar * 0.01
+        rows.append(("LIVE", "GBPJPY", 300, int(ts.timestamp()), price, price + .02,
+                     price - .02, price + .01, ts.isoformat(), "Pocket Option LIVE GBPJPY",
+                     "stream-eu.po.market"))
+    with sqlite3.connect(db_path) as db:
+        db.executemany(
+            """INSERT INTO market_feed_candles
+            (account_mode,symbol,timeframe_s,timestamp_s,open,high,low,close,received_at,source,websocket_host)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?)""", rows
+        )
+    m1, m15 = runtime.load_verified_candles("LIVE", "GBPJPY")
+    assert m1.empty
+    assert len(m15) == 0  # Five-minute archive is not silently relabelled as M15.
