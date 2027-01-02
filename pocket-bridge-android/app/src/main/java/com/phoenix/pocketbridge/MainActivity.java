@@ -58,6 +58,7 @@ public class MainActivity extends Activity {
     private static volatile long lastRelayedId = 0;
     private static volatile MainActivity activeActivity;
     private static volatile Store sharedStore;
+    private static volatile long lastDiagnosticSentAt = 0;
 
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
     @Override public void onCreate(Bundle state) {
@@ -243,6 +244,54 @@ public class MainActivity extends Activity {
         if (cloudStatus != null) cloudStatus.setText("Cloud relay stopped. Reopen Pocket Option to resume.");
     }
 
+
+    // Send safe bridge telemetry independently of market-data authentication and tick relay.
+    // Never include cookies, tokens, account credentials, or raw WebSocket frame contents.
+    private static void sendBridgeDiagnostic(android.content.Context context, String feedKey, JSONObject health) {
+        long now = System.currentTimeMillis();
+        if (now - lastDiagnosticSentAt < 10000) return;
+        lastDiagnosticSentAt = now;
+        HttpURLConnection connection = null;
+        try {
+            JSONObject payload = new JSONObject();
+            String[] fields = new String[] {
+                "hookSupported", "hookInstalled", "websocketSeen", "websocketConnected",
+                "websocketHost", "marketMode", "authenticated", "latestSymbol",
+                "selectedTimeframeSeconds", "streamEventCount", "textFrameCount",
+                "binaryFrameCount", "lastFrameAt", "lastParserEvent", "lastParserNamespace",
+                "parsedPriceTickCount", "rejectedStreamCount", "outboundFrameCount",
+                "lastOutboundEvent", "lastStreamShape"
+            };
+            for (String field : fields) {
+                Object value = health.opt(field);
+                if (value != null && value != JSONObject.NULL) payload.put(field, value);
+            }
+            payload.put("clientReportedAtMs", now);
+            connection = (HttpURLConnection) new URL(CLOUD_API + "/api/feed/bridge-diagnostic").openConnection();
+            connection.setRequestMethod("POST");
+            connection.setConnectTimeout(8000);
+            connection.setReadTimeout(8000);
+            connection.setDoOutput(true);
+            connection.setRequestProperty("Content-Type", "application/json");
+            connection.setRequestProperty("X-Feed-Key", feedKey);
+            byte[] body = payload.toString().getBytes(StandardCharsets.UTF_8);
+            connection.setFixedLengthStreamingMode(body.length);
+            try (OutputStream out = connection.getOutputStream()) { out.write(body); }
+            int code = connection.getResponseCode();
+            if (code >= 200 && code < 300) {
+                try (BufferedReader reader = new BufferedReader(new InputStreamReader(connection.getInputStream(), StandardCharsets.UTF_8))) {
+                    while (reader.readLine() != null) { /* drain response */ }
+                }
+            } else {
+                lastDiagnosticSentAt = now - 5000;
+            }
+        } catch (Exception ignored) {
+            lastDiagnosticSentAt = now - 5000;
+        } finally {
+            if (connection != null) connection.disconnect();
+        }
+    }
+
     static void relayBatchFromService(android.content.Context context) {
         Store relayStore = sharedStore;
         if (relayStore == null) return;
@@ -250,6 +299,7 @@ public class MainActivity extends Activity {
         String feedKey = prefs.getString("feed_key", "");
         if (feedKey == null || feedKey.isEmpty()) return;
         JSONObject health = relayStore.health();
+        sendBridgeDiagnostic(context, feedKey, health);
         String host = health.optString("websocketHost", "");
         String selectedSymbol = health.optString("latestSymbol", "").toUpperCase(java.util.Locale.US);
         int selectedPeriod = health.optInt("selectedTimeframeSeconds", 0);
