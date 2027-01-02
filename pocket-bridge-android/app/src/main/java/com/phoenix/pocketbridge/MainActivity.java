@@ -306,7 +306,8 @@ public class MainActivity extends Activity {
                 maxId = Math.max(maxId, event.optLong("id", maxId));
                 if ("price_tick".equals(event.optString("type"))) {
                     JSONObject data = event.optJSONObject("data");
-                    if (data == null || !selectedSymbol.equalsIgnoreCase(data.optString("symbol"))) continue;
+                    if (data == null || !selectedSymbol.equalsIgnoreCase(data.optString("symbol"))
+                            || !accountMode.equalsIgnoreCase(data.optString("accountMode"))) continue;
                     JSONObject tick = new JSONObject();
                     tick.put("symbol", selectedSymbol);
                     tick.put("timestamp", data.optDouble("timestamp"));
@@ -314,7 +315,8 @@ public class MainActivity extends Activity {
                     ticks.put(tick);
                 } else if ("history_candles".equals(event.optString("type"))) {
                     JSONObject data = event.optJSONObject("data");
-                    if (data != null && selectedSymbol.equalsIgnoreCase(data.optString("symbol")) && history.length() < 8) history.put(data);
+                    if (data != null && selectedSymbol.equalsIgnoreCase(data.optString("symbol"))
+                            && accountMode.equalsIgnoreCase(data.optString("accountMode")) && history.length() < 8) history.put(data);
                 }
             }
             JSONObject payload = new JSONObject();
@@ -443,7 +445,10 @@ public class MainActivity extends Activity {
                 JSONArray assets = summary.optJSONArray("assets");
                 lastOutboundEvent = event + (assets == null ? "" : " " + assets.toString());
                 String observedMode = summary.optString("accountMode", "").trim().toUpperCase(java.util.Locale.US);
-                if ("DEMO".equals(observedMode) || "LIVE".equals(observedMode)) accountMode = observedMode;
+                if ("DEMO".equals(observedMode) || "LIVE".equals(observedMode)) {
+                    if (!accountMode.equals(observedMode)) { latestSymbol = ""; latest = null; }
+                    accountMode = observedMode;
+                }
                 int observedTimeframe = summary.optInt("timeframeSeconds", 0);
                 if (observedTimeframe == 60 || observedTimeframe == 300 || observedTimeframe == 900
                         || observedTimeframe == 1800 || observedTimeframe == 3600
@@ -575,6 +580,7 @@ public class MainActivity extends Activity {
                     latest.put("symbol", latestSymbol);
                     latest.put("timestamp", timestamp);
                     latest.put("price", price);
+                    latest.put("accountMode", accountMode);
                     latest.put("receivedAt", System.currentTimeMillis());
                     latest.put("source", "Pocket Option WebSocket; account mode unverified");
                     parsedPriceTickCount++;
@@ -614,7 +620,8 @@ public class MainActivity extends Activity {
             if (candles.length() > 0) {
                 JSONObject history = new JSONObject();
                 try {
-                    history.put("symbol", data.optString("asset", data.optString("symbol", "")).trim().toUpperCase(java.util.Locale.US)).put("period", period).put("candles", candles);
+                    history.put("symbol", data.optString("asset", data.optString("symbol", "")).trim().toUpperCase(java.util.Locale.US))
+                           .put("accountMode", accountMode).put("period", period).put("candles", candles);
                     add("history_candles", history);
                 } catch (JSONException ignored) {}
             }
