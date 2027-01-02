@@ -650,8 +650,7 @@ async def set_telegram_notifications(request: Request, _: None = Depends(require
         _state["activity"] = ("Master prediction switch turned ON; brain worker activated." if enabled
                               else "Master prediction switch turned OFF; brain worker stopping.")
     return {"ok": True, "predictions_enabled": enabled, "signals": signals,
-            "message": ("Brain prediction worker activated; waiting for verified OTC data/model if needed."
-                        if enabled else "Brain prediction worker stopped; Telegram prediction delivery disabled.")}
+            "message": "Telegram delivery preference saved independently; OneBrain was not changed."}
 
 
 @app.post("/api/telegram/verify")
