@@ -114,6 +114,7 @@ private data class PhoenixState(
     val archiveModels: String = "—",
     val archiveLastActivity: String = "Not reported",
     val archivePairActivity: List<String> = emptyList(),
+    val goodNews: List<String> = emptyList(),
     val total: String = "—",
     val wins: String = "—",
     val accuracy: String = "—",
@@ -204,16 +205,39 @@ private fun PhoenixApp(
                     }
                 }
                 var trainedResearchModels = 0
+                val positiveFindings = mutableListOf<String>()
                 val researchNames = research.names()
                 if (researchNames != null) {
                     for (i in 0 until researchNames.length()) {
-                        val report = research.optJSONObject(researchNames.optString(i)) ?: continue
+                        val symbol = researchNames.optString(i)
+                        val report = research.optJSONObject(symbol) ?: continue
                         val modelResearch = report.optJSONObject("model_research") ?: JSONObject()
                         val modelState = modelResearch.optString("status")
-                        if (modelState.contains("TRAINED", ignoreCase = true) ||
-                            modelState.contains("RESEARCH_MODEL", ignoreCase = true)) trainedResearchModels++
+                        if (modelState == "RESEARCH_ONLY_MODEL_TRAINED") {
+                            trainedResearchModels++
+                            val test = modelResearch.optJSONObject("locked_chronological_test") ?: JSONObject()
+                            val balanced = test.optDouble("balanced_accuracy_pct", Double.NaN)
+                            val rows = test.optInt("rows", 0)
+                            if (balanced.isFinite() && balanced > 50.0 && rows >= 50) {
+                                positiveFindings.add(symbol + ": historical research model showed an encouraging " +
+                                    "%.1f".format(balanced) + "% balanced accuracy on held-out data. This still needs repeat validation.")
+                            }
+                        }
+                        val studies = report.optJSONObject("next_m15_bar_conditional_study") ?: JSONObject()
+                        for (pattern in listOf("bullish_engulfing", "bearish_engulfing", "doji")) {
+                            val study = studies.optJSONObject(pattern) ?: continue
+                            val observations = study.optInt("observations", 0)
+                            val continuation = study.optDouble("continuation_pct", Double.NaN)
+                            if (observations >= 100 && continuation.isFinite() && continuation >= 60.0) {
+                                positiveFindings.add(symbol + ": after " + pattern.replace('_', ' ') +
+                                    " patterns, the next historical M15 candle closed higher in " +
+                                    "%.1f".format(continuation) + "% of " + observations +
+                                    " observations. Historical tendency only, not a live signal.")
+                            }
+                        }
                     }
                 }
+                val goodNews = positiveFindings.distinct().take(3)
                 val archiveStatus = archive.optString("status", "REMOTE_UNAVAILABLE")
                 val archiveDetail = archive.optString("detail", "The historical archive status is not reachable.")
                 val archiveIsReachable = archiveStatus == "RUNNING" || archiveStatus == "RETRYING"
@@ -242,6 +266,7 @@ private fun PhoenixApp(
                         archive.optString("last_download_at").ifBlank { archive.optString("latest_historical_bar", "Not reported") }
                     },
                     archivePairActivity = pairActivity,
+                    goodNews = goodNews,
                     messages = messages
                 )
             } catch (_: Exception) {
@@ -761,6 +786,23 @@ private fun OneBrainScreen(state: PhoenixState, modifier: Modifier) {
                 Spacer(Modifier.height(7.dp))
                 Text("LIVE POCKET OPTION LEARNING: NOT CONNECTED",
                     color = Red, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+        item {
+            PremiumCard {
+                Text("GOOD NEWS & DISCOVERIES", color = GoldLight, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(8.dp))
+                if (state.goodNews.isEmpty()) {
+                    Text("No verified positive discovery to report yet. OneBrain will show encouraging findings here when the historical research supports them.",
+                        color = Muted, fontSize = 9.sp, lineHeight = 14.sp)
+                } else {
+                    state.goodNews.forEach { finding ->
+                        Text("• " + finding, color = Green, fontSize = 9.sp, lineHeight = 14.sp)
+                        Spacer(Modifier.height(6.dp))
+                    }
+                }
+                Text("Historical research discoveries only — not live Pocket Option results or trading signals.",
+                    color = Muted, fontSize = 8.sp, lineHeight = 12.sp)
             }
         }
         item { SectionHeading("PERFORMANCE OVERVIEW", "Calculated from backend prediction records") }
