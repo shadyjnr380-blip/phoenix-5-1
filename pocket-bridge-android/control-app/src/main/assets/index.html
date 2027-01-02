@@ -4,19 +4,112 @@
 <style>
 :root{--bg:#050b18;--panel:#0b1629;--panel2:#101f35;--line:#203653;--gold:#e9b84c;--gold2:#ffdc83;--green:#27e47c;--red:#ff5264;--blue:#62b5ff;--muted:#8fa4c0;--white:#f4f7ff;--shadow:0 12px 34px #0008}
 *{box-sizing:border-box}html,body{margin:0;min-height:100%;background:radial-gradient(ellipse at 50% -20%,#18335a 0,#081326 38%,var(--bg) 75%);color:var(--white);font-family:Inter,system-ui,sans-serif}body{max-width:520px;margin:auto;min-height:100vh;padding-bottom:86px}.hidden{display:none!important}button,input{font:inherit}button{cursor:pointer;color:inherit}.screen{padding:17px 15px 24px}.brand{font:800 14px Orbitron,sans-serif;letter-spacing:1.3px}.gold{color:var(--gold2)}.muted{color:var(--muted)}.small{font-size:10px;letter-spacing:.7px}.top{display:flex;align-items:center;gap:10px;margin:2px 0 23px}.top .brand{flex:1;font-size:12px}.pill{font-size:9px;font-weight:800;letter-spacing:.7px;padding:7px 10px;border-radius:30px;background:#123a2c;color:var(--green);border:1px solid #1b704b}.roundbtn{width:34px;height:34px;border-radius:12px;background:#0e1b30;border:1px solid #263d5c;color:#d9e7ff}.welcome{font-size:12px;color:#9db0ca}.welcome strong{display:block;color:#fff;font-size:27px;margin-top:3px;letter-spacing:-.8px}.sectionhead{display:flex;align-items:center;gap:10px;margin:23px 0 12px}.sectionhead h2{font:700 14px Orbitron,sans-serif;letter-spacing:.35px;margin:0}.sectionhead p{font-size:10px;color:var(--muted);margin:5px 0 0}.sectionhead .symbol{margin-left:auto;color:var(--gold);font-size:25px}.grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}.card{background:linear-gradient(145deg,#12233b,#091426 80%);border:1px solid #213958;border-radius:17px;padding:14px;box-shadow:var(--shadow);min-width:0}.strength{min-height:143px;position:relative;overflow:hidden}.strength:after{content:"";position:absolute;width:100px;height:100px;right:-45px;top:-45px;border-radius:50%;filter:blur(26px);opacity:.45}.bull{border-color:#1a8051;box-shadow:0 0 22px #1bdb7930,inset 0 0 25px #13b65c0c}.bull:after{background:#1df58a}.bear{border-color:#873343;box-shadow:0 0 22px #ff425130,inset 0 0 25px #ff30400b}.bear:after{background:#ff344f}.strength .icon{font-size:26px}.strength .name{font:800 15px Orbitron;margin:6px 0 3px}.strength .desc{font-size:10px;color:var(--muted)}.strength .pct{font:800 26px Orbitron;margin-top:10px}.meter{height:5px;border-radius:9px;background:#1b2b42;margin-top:8px;overflow:hidden}.meter span{display:block;height:100%;width:0;border-radius:9px;transition:width 1.2s ease}.bull .meter span{background:linear-gradient(90deg,#12a65a,#49f49b);box-shadow:0 0 9px #2af58d}.bear .meter span{background:linear-gradient(90deg,#b42f47,#ff7180);box-shadow:0 0 9px #ff5264}.mini{min-height:90px}.mini .label{font-size:9px;letter-spacing:.8px;color:#91a6c2;font-weight:800}.mini .value{font-weight:800;font-size:13px;margin:8px 0 3px}.mini .sub{font-size:9px;color:var(--muted)}.dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--green);box-shadow:0 0 8px var(--green);margin-right:5px}.chart{padding:14px 12px 11px}.charttop{display:flex;align-items:center;justify-content:space-between}.price{font:700 22px Orbitron;margin:7px 0 2px}.change{font-size:11px;color:var(--green);font-weight:700}.chart svg{width:100%;height:155px;display:block;margin-top:6px}.timeframes{display:flex;justify-content:space-between;gap:4px;margin-top:5px}.timeframes button{border:1px solid transparent;background:transparent;color:#8da2bd;border-radius:8px;padding:7px 9px;font-size:10px}.timeframes button.active{color:var(--gold2);background:#3a2d16;border-color:#8b682b}.banner{margin:15px 0 3px;border:1px solid #9c742c;border-radius:14px;padding:14px;background:linear-gradient(100deg,#4a3416,#172039 65%,#26334d);position:relative;overflow:hidden}.banner:after{content:"› › › › › › ›";position:absolute;right:8px;top:14px;color:#eac46b55;letter-spacing:5px}.banner b{font:700 13px Orbitron;color:#ffdc83}.banner div{font-size:10px;color:#d6d9e2;margin-top:5px}.nav{position:fixed;z-index:5;bottom:0;left:0;right:0;margin:auto;max-width:520px;display:grid;grid-template-columns:repeat(4,1fr);gap:6px;padding:9px 12px calc(9px + env(safe-area-inset-bottom));background:#071020ed;border-top:1px solid #203653;backdrop-filter:blur(18px)}.nav button{border:1px solid transparent;border-radius:12px;background:transparent;color:#8195b0;padding:7px 2px;font-size:9px}.nav button span{display:block;font-size:18px;margin-bottom:3px}.nav button.active{color:var(--gold2);background:#352b1a;border-color:#725523;box-shadow:0 0 15px #d8a63b24}.pageTitle{font:800 20px Orbitron;margin:8px 0 4px}.subtitle{font-size:11px;color:var(--muted);margin-bottom:18px}.metricgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.metricgrid .card{padding:12px 9px}.metricgrid b{font:700 18px Orbitron;display:block;margin-top:8px}.metricgrid label{font-size:9px;color:var(--muted)}.message{border-color:#7c3444}.messageitem{padding:11px 0;border-top:1px solid #23354d;font-size:11px}.messageitem small{display:block;color:var(--muted);margin-top:4px}.badge{float:right;color:#ff9aa4;background:#4b1f2a;padding:4px 7px;border-radius:9px;font-size:9px}.row{display:flex;align-items:center;justify-content:space-between;gap:10px}.btn{border:1px solid #8a682d;background:linear-gradient(120deg,#73501d,#3a2b18);color:#ffe3a1;padding:10px 13px;border-radius:10px;font-weight:800;font-size:10px}.listitem{border-top:1px solid #223650;padding:12px 0;font-size:11px}.tag{display:inline-block;border:1px solid #31516f;border-radius:7px;padding:4px 7px;color:#b9d6f6;font-size:9px}.login{min-height:100vh;display:grid;place-items:center;padding:24px}.loginbox{width:100%;max-width:360px;text-align:center;padding:25px 20px;border:1px solid #304769;border-radius:22px;background:linear-gradient(150deg,#142744,#081326);box-shadow:0 20px 60px #0009}.crown{font-size:38px;color:var(--gold);text-shadow:0 0 20px #e9b84c77}.loginbox h1{font:800 19px Orbitron;line-height:1.5;margin:9px 0}.loginbox p{font-size:11px;color:var(--muted);line-height:1.6}.loginbox input{width:100%;background:#071326;color:#fff;border:1px solid #385170;border-radius:11px;padding:14px;margin:12px 0;outline:none}.loginbox button{width:100%;padding:13px;border:1px solid #b78b3a;border-radius:11px;background:linear-gradient(110deg,#8c6524,#4c3518);font-weight:800;color:#ffe6ac}.error{font-size:10px;color:#ff8d9a;min-height:16px;margin-top:8px}.loader{width:24px;height:24px;border:2px solid #304763;border-top-color:var(--gold);border-radius:50%;animation:spin .8s linear infinite;margin:14px auto}@keyframes spin{to{transform:rotate(360deg)}}@media(max-width:350px){.screen{padding-left:11px;padding-right:11px}.card{padding:11px}.strength .pct{font-size:23px}.welcome strong{font-size:24px}.timeframes button{padding:6px 5px}}
+
+/* PHOENIX PRO visual system */
+:root{--bg:#030916;--panel:#0a1427;--panel2:#101f36;--line:#263e5f;--gold:#e9b84c;--gold2:#ffe2a0;--green:#28ed89;--red:#ff526b;--muted:#91a7c5;--white:#f5f8ff;--shadow:0 18px 44px #0009}
+html,body{background:radial-gradient(ellipse at 50% -12%,#24416c 0,#0b1930 28%,#040a17 72%);background-attachment:fixed}
+body{max-width:560px;padding-bottom:96px}
+.screen{padding:20px 16px 30px}
+.top{margin:2px 0 25px;gap:9px}
+.top .brand{font-size:11px;letter-spacing:1.05px;text-shadow:0 0 18px #e8b94b35}
+.pill{box-shadow:0 0 15px #1ce98718;white-space:nowrap}
+.roundbtn{width:37px;height:37px;border-radius:13px;font-size:16px;box-shadow:inset 0 1px #ffffff0b}
+.welcome{font-size:11px;letter-spacing:1.4px;text-transform:uppercase;color:#9fb3d0}
+.welcome strong{font:800 30px Orbitron,Inter,sans-serif;letter-spacing:-1px;margin-top:7px;text-shadow:0 5px 24px #0008}
+.sectionhead{margin:26px 0 13px}
+.sectionhead h2{font-size:12px;letter-spacing:1px}
+.sectionhead p{font-size:10px;letter-spacing:.15px}
+.sectionhead .symbol{font-size:28px;text-shadow:0 0 16px #e9b84c70}
+.card{background:linear-gradient(145deg,#142641 0%,#0b172b 56%,#081224 100%);border:1px solid #294465;border-radius:19px;padding:15px;box-shadow:0 15px 38px #0006,inset 0 1px #ffffff0a;position:relative}
+.grid2{gap:11px}
+.strength{min-height:166px;padding:16px 14px 14px}
+.strength .icon{font-size:32px;filter:drop-shadow(0 5px 12px #0008)}
+.strength .name{font-size:16px;letter-spacing:1.3px;margin:7px 0 4px}
+.strength .desc{font-size:9px;letter-spacing:.2px}
+.strength .pct{font-size:29px;margin-top:13px;text-shadow:0 0 18px currentColor}
+.bull .pct{color:#58f4a4}.bear .pct{color:#ff8391}
+.strength:before{content:"MARKET BIAS";position:absolute;right:12px;bottom:14px;font-size:7px;letter-spacing:1px;color:#a5bad355}
+.meter{height:6px;background:#1a2a42;margin-top:9px}
+.mini{min-height:105px;padding:14px}
+.mini .label{font-size:8px;letter-spacing:1.2px}
+.mini .value{font-size:12px;margin:11px 0 5px}
+.mini .sub{font-size:9px;line-height:1.45}
+.chart{padding:15px 13px 12px;background:linear-gradient(150deg,#101f36,#081326)}
+.charttop{align-items:flex-start}
+.price{font-size:25px;letter-spacing:-.8px}
+.chart svg{height:174px;margin-top:12px;overflow:visible}
+.timeframes{border-top:1px solid #263b58;padding-top:9px;margin-top:7px}
+.timeframes button{font-weight:700;min-width:35px}
+.timeframes button.active{box-shadow:0 0 15px #e9b84c25}
+.banner{margin:18px 0 5px;min-height:84px;padding:17px 16px;border-radius:17px;background:linear-gradient(110deg,#513916 0%,#1b263b 54%,#111e33 100%);box-shadow:0 12px 30px #0006,inset 0 1px #ffdc8330}
+.banner:before{content:"♛";position:absolute;right:22px;top:7px;font-size:48px;color:#ffe2a022}
+.banner:after{content:"";width:130px;height:130px;right:-45px;top:-65px;border:1px solid #f1c45c30;border-radius:50%;box-shadow:0 0 0 12px #f1c45c08,0 0 0 26px #f1c45c05}
+.banner b{font-size:14px;letter-spacing:1px}
+.banner div{font-size:10px;margin-top:7px;letter-spacing:.3px}
+.pageTitle{font-size:22px;letter-spacing:-.5px}
+.subtitle{font-size:11px;line-height:1.5;margin-bottom:20px}
+.metricgrid{gap:9px}
+.metricgrid .card{border-radius:15px}
+.metricgrid b{font-size:17px}
+.message{border:1px solid #a33c50;background:linear-gradient(145deg,#27182a,#11172a)}
+.messageitem{padding:13px 2px;line-height:1.4}
+.listitem{padding:14px 2px;line-height:1.5}
+.tag{font-weight:800;letter-spacing:.4px}
+.btn{box-shadow:0 5px 15px #0004}
+.nav{max-width:560px;padding:10px 13px calc(10px + env(safe-area-inset-bottom));background:#050c1bf2;border-top:1px solid #2a4262;box-shadow:0 -12px 35px #0007}
+.nav button{font-size:9px;font-weight:700;letter-spacing:.3px;padding:8px 2px}
+.nav button span{font-size:20px;margin-bottom:5px}
+.nav button.active{background:linear-gradient(145deg,#3b301d,#191c24);border-color:#8d6a31;box-shadow:0 0 19px #d9a63c2c,inset 0 1px #ffe2a02c}
+.login{background:radial-gradient(ellipse at 50% 22%,#1b3961 0,#09162b 43%,#030916 80%);padding:24px}
+.loginbox{max-width:390px;padding:34px 23px 26px;border-radius:26px;border:1px solid #466084;background:linear-gradient(155deg,#162b49,#0a172b 56%,#071121);box-shadow:0 30px 80px #000b,inset 0 1px #ffffff12;position:relative;overflow:hidden}
+.loginbox:before{content:"";position:absolute;inset:-70px -70px auto;height:190px;background:radial-gradient(circle,#dcb14b20,transparent 68%);pointer-events:none}
+.crown{font-size:48px;text-shadow:0 0 28px #e9b84c99;margin-bottom:8px}
+.loginbox .brand{font-size:13px;letter-spacing:1.4px}
+.loginbox h1{font-size:20px;letter-spacing:1.3px;margin:19px 0 8px}
+.loginbox p{font-size:11px;line-height:1.8}
+.loginbox input{margin:19px 0 12px;padding:15px;border-radius:13px;background:#061124;border-color:#3b587c}
+.loginbox button{padding:15px;border-radius:13px;letter-spacing:1px;box-shadow:0 8px 22px #b7872b22}
+.loginbox .small{margin-top:19px;letter-spacing:1.4px}
+@media(min-width:520px){body{border-left:1px solid #243954;border-right:1px solid #243954;min-height:100vh}.screen{padding-left:19px;padding-right:19px}}
+@media(max-width:350px){.screen{padding-left:10px;padding-right:10px}.strength{padding:12px 10px;min-height:156px}.strength .pct{font-size:25px}.top .brand{font-size:9px}.card{border-radius:15px}.welcome strong{font-size:26px}}
+
+.pro-hero{position:relative;isolation:isolate;overflow:hidden;min-height:176px;margin:20px 0 23px;border:1px solid #a77d3b;border-radius:21px;background:linear-gradient(112deg,#172d4a 0%,#101d33 50%,#211b1b 100%);box-shadow:0 17px 42px #0008,inset 0 1px #ffe4a02c}
+.pro-hero:before{content:"";position:absolute;inset:0;background:radial-gradient(circle at 83% 48%,#e8b54c25,transparent 34%),linear-gradient(90deg,#08142666,transparent 75%);z-index:-1}
+.pro-hero:after{content:"";position:absolute;left:-55px;bottom:-100px;width:220px;height:220px;border:1px solid #6a91bb2b;border-radius:50%;box-shadow:0 0 0 17px #6a91bb09,0 0 0 36px #6a91bb07;z-index:-1}
+.hero-copy{position:relative;z-index:2;padding:19px 17px;max-width:76%}
+.hero-kicker{font-size:7px;font-weight:800;letter-spacing:1.7px;color:#e7c477}
+.hero-copy h1{font:800 20px Orbitron,sans-serif;line-height:1.35;letter-spacing:.3px;margin:10px 0 6px}
+.hero-copy h1 em{font-style:normal;color:#f5ce78;text-shadow:0 0 18px #e9b84c40}
+.hero-copy p{font-size:9px;line-height:1.6;color:#aebed4;max-width:225px;margin:0}
+.hero-foot{display:flex;align-items:center;gap:7px;margin-top:15px;font-size:7px;font-weight:800;letter-spacing:1px;color:#e9ca83}
+.hero-crown{font-size:17px;color:#f5cf78}
+.hero-live{margin-left:4px;color:#6ceca7;font-size:6px;letter-spacing:.7px}
+.hero-live i{display:inline-block;width:5px;height:5px;border-radius:50%;background:#39ec91;box-shadow:0 0 8px #39ec91;margin-right:4px}
+.hero-emblem{position:absolute;right:11px;top:27px;width:112px;height:112px;display:grid;place-items:center;text-align:center}
+.hero-ring{position:absolute;inset:0;border:1px solid #e7bd665e;border-radius:50%;box-shadow:0 0 0 7px #e7bd660c,0 0 26px #e7bd6622,inset 0 0 25px #e7bd6616}
+.hero-emblem:before,.hero-emblem:after{content:"";position:absolute;inset:11px;border:1px dashed #e7bd6645;border-radius:50%}
+.hero-emblem:after{inset:23px;border-style:solid;border-color:#e7bd6625}
+.hero-emblem b{font-size:38px;color:#f5d184;text-shadow:0 0 22px #e9b84c99;line-height:1}
+.hero-emblem small{position:absolute;bottom:19px;font:700 5px Orbitron;letter-spacing:1.4px;color:#eacb87}
+.insight-strip{display:flex;align-items:center;justify-content:space-between;margin:19px 0 2px;padding:12px 14px;border-radius:13px;border:1px solid #294361;background:linear-gradient(100deg,#0e2037,#0a1425)}
+.insight-strip>div:first-child{display:grid;gap:5px}.insight-label{font-size:7px;letter-spacing:1.4px;color:#8ea7c6;font-weight:800}.insight-strip b{font-size:9px;letter-spacing:.7px;color:#d7e4f6}.insight-mark{font-size:21px;color:#eac46d;text-shadow:0 0 14px #e9b84c66}
+.market-note{display:flex;gap:10px;margin:15px 1px 0;padding:12px;border:1px solid #29415e;border-radius:13px;background:#0b1728}.note-icon{font-size:17px;color:#eac46d}.market-note b{font-size:8px;letter-spacing:1px;color:#eacb87}.market-note p{font-size:9px;line-height:1.55;color:#9db0c9;margin:5px 0 0}
 </style></head><body>
 <section id="login" class="login"><div class="loginbox"><div class="crown">♛</div><div class="brand gold">PHOENIX INTELLIGENCE</div><h1>WELCOME BACK</h1><p>Securely connect to your PHOENIX trading intelligence dashboard.</p><input id="key" type="password" autocomplete="off" placeholder="Private access key"><button id="connect">SECURE LOGIN</button><div id="loginError" class="error"></div><div class="small muted">POWERED BY VIN</div></div></section>
 <main id="app" class="hidden"><section id="home" class="screen page">
 <div class="top"><div class="brand">PHOENIX INTELLIGENCE</div><span id="online" class="pill">CONNECTING</span><button class="roundbtn" id="alerts" aria-label="Alerts">♧</button><button class="roundbtn" id="settings" aria-label="Settings">⚙</button></div>
 <div class="welcome">Welcome Back,<strong>Trader</strong></div>
+<div class="pro-hero"><div class="hero-orbit"></div><div class="hero-copy"><span class="hero-kicker">PHOENIX INTELLIGENCE 3.0 PRO</span><h1>TRADE WITH<br><em>INTELLIGENCE.</em></h1><p>Precision insights. Disciplined decisions. One unified intelligence core.</p><div class="hero-foot"><span class="hero-crown">♛</span><span>POWERED BY VIN</span><span class="hero-live"><i></i> SYSTEM READY</span></div></div><div class="hero-emblem"><span class="hero-ring"></span><b>♛</b><small>PHOENIX<br>CORE</small></div></div>
 <div class="sectionhead"><div><h2>MARKET INTELLIGENCE CENTRE</h2><p>Smarter Insights. Better Decisions.</p></div><div class="symbol">▥</div></div>
 <div class="grid2">
 <div class="card strength bull"><div class="icon">🐂</div><div class="name">BULL</div><div class="desc">BUY Strength · illustrative</div><div class="pct" id="bullPct">0%</div><div class="meter"><span id="bullBar"></span></div></div>
 <div class="card strength bear"><div class="icon">🐻</div><div class="name">BEAR</div><div class="desc">SELL Strength · illustrative</div><div class="pct" id="bearPct">0%</div><div class="meter"><span id="bearBar"></span></div></div>
 <div class="card mini"><div class="label">ENGINE STATUS</div><div class="value"><i class="dot"></i><span id="engine">Checking…</span></div><div class="sub" id="engineSub">Backend connection</div></div>
 <div class="card mini"><div class="label">LATEST SIGNAL</div><div class="value" id="signal">⌛ WAIT</div><div class="sub" id="signalSub">Waiting for verified signal</div></div></div>
+<div class="insight-strip"><div><span class="insight-label">INTELLIGENCE MODE</span><b>ANALYSE · VALIDATE · WAIT</b></div><div class="insight-mark">✦</div></div>
 <div class="sectionhead"><div><h2>LIVE MARKET CHART</h2><p>EUR/USD · illustrative interface preview</p></div><span class="tag">SIMULATED</span></div>
 <div class="card chart"><div class="charttop"><div><div class="small muted">EUR / USD</div><div class="price">1.1784</div><div class="change">▲ +0.12%</div></div><span class="tag">DEMO VISUAL</span></div><svg id="candles" viewBox="0 0 340 155" preserveAspectRatio="none" aria-label="Illustrative candlestick chart"></svg><div class="timeframes"><button>1m</button><button>5m</button><button class="active">15m</button><button>1h</button><button>4h</button><button>1D</button></div></div>
+<div class="market-note"><span class="note-icon">ⓘ</span><div><b>DATA INTEGRITY</b><p>Chart visuals are illustrative only. Verified signals and performance figures are sourced from the connected PHOENIX backend.</p></div></div>
 <div class="banner"><b>♛ PHOENIX POWER</b><div>Your Trading Advantage</div></div>
 <div class="small muted" style="text-align:center;margin-top:15px">POWERED BY VIN · PAPER / DEMO MONITORING ONLY</div></section>
 <section id="onebrain" class="screen page hidden"><div class="top"><div class="brand">PHOENIX INTELLIGENCE</div><span class="pill">ONEBRAIN</span></div><div class="pageTitle">◈ OneBrain</div><div class="subtitle">AI Learning Core · canonical backend report</div>
