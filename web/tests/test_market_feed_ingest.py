@@ -5,7 +5,7 @@ import time
 
 from fastapi.testclient import TestClient
 
-import control_api
+from web import control_api
 
 
 def setup_client(tmp_path, monkeypatch):
