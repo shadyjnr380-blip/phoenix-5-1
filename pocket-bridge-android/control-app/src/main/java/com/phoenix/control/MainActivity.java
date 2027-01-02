@@ -259,15 +259,41 @@ public final class MainActivity extends Activity {
       .setPositiveButton("CLOSE",null).setNeutralButton("CHANGE KEY",(d,w)->promptToken()).show();
   }
   private JSONObject request(String path,String method,JSONObject body)throws Exception{
-    HttpURLConnection c=(HttpURLConnection)new URL(API+path).openConnection();c.setRequestMethod(method);c.setConnectTimeout(8000);c.setReadTimeout(10000);
+    HttpURLConnection c=(HttpURLConnection)new URL(API+path).openConnection();
+    c.setRequestMethod(method);c.setConnectTimeout(8000);c.setReadTimeout(12000);
+    c.setUseCaches(false);c.setRequestProperty("Connection","close");
     c.setRequestProperty("Authorization","Bearer "+token);c.setRequestProperty("Accept","application/json");
-    if(body!=null){c.setDoOutput(true);c.setRequestProperty("Content-Type","application/json");try(OutputStream o=c.getOutputStream()){o.write(body.toString().getBytes(StandardCharsets.UTF_8));}}
-    int code=c.getResponseCode();InputStream in=code>=200&&code<300?c.getInputStream():c.getErrorStream();
-    ByteArrayOutputStream out=new ByteArrayOutputStream();byte[] buf=new byte[2048];int n;while((n=in.read(buf))>0)out.write(buf,0,n);c.disconnect();
-    JSONObject j=new JSONObject(out.toString("UTF-8"));if(code<200||code>=300)throw new Exception(j.optString("detail","HTTP "+code));return j;
+    try{
+      if(body!=null){c.setDoOutput(true);c.setRequestProperty("Content-Type","application/json; charset=utf-8");
+        try(OutputStream o=c.getOutputStream()){o.write(body.toString().getBytes(StandardCharsets.UTF_8));}}
+      int code=c.getResponseCode();InputStream in=(code>=200&&code<300)?c.getInputStream():c.getErrorStream();
+      if(in==null)throw new Exception("Backend returned HTTP "+code+" without a response body.");
+      ByteArrayOutputStream out=new ByteArrayOutputStream();byte[] buf=new byte[4096];int n;
+      try(InputStream stream=in){while((n=stream.read(buf))>0)out.write(buf,0,n);}
+      String raw=out.toString("UTF-8");JSONObject j;
+      try{j=new JSONObject(raw);}catch(JSONException parse){
+        String excerpt=raw.length()>240?raw.substring(0,240):raw;
+        throw new Exception("Backend response was not valid JSON (HTTP "+code+"): "+excerpt);
+      }
+      if(code<200||code>=300)throw new Exception(j.optString("detail",j.optString("message","HTTP "+code)));
+      return j;
+    }finally{c.disconnect();}
   }
   private String field(JSONObject o,String k){if(o==null)return "UNAVAILABLE";Object v=o.opt(k);return v==null||v==JSONObject.NULL?"UNKNOWN":String.valueOf(v);}
-  private void startPolling(){if(poller!=null)handler.removeCallbacks(poller);poller=()->{refreshLive();handler.postDelayed(poller,10000);};handler.post(poller);}
+  private void startPolling(){
+    if(token.isEmpty())return;
+    if(poller!=null)handler.removeCallbacks(poller);
+    poller=()->{if(!isFinishing()&&!isDestroyed()){refreshLive();handler.postDelayed(poller,10000);}};
+    handler.post(poller);
+  }
+  @Override protected void onPause(){
+    if(poller!=null)handler.removeCallbacks(poller);
+    super.onPause();
+  }
+  @Override protected void onResume(){
+    super.onResume();
+    if(!token.isEmpty())startPolling();
+  }
   private void notifyStatus(String title,String message){
     try{String channel="nexus_system_alerts";NotificationManager nm=(NotificationManager)getSystemService(NOTIFICATION_SERVICE);
       if(Build.VERSION.SDK_INT>=26)nm.createNotificationChannel(new NotificationChannel(channel,"NEXUS system alerts",NotificationManager.IMPORTANCE_DEFAULT));
