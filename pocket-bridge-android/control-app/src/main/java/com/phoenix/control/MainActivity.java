@@ -188,10 +188,43 @@ public final class MainActivity extends Activity {
     modelV=txt("Champion model: checking…",13,BLUE,true);add(p,modelV);gap(p,8);
     trainingV=txt("Candidate research: checking…",12,MUTED,false);add(p,trainingV);content.addView(p);
     LinearLayout q=panel();add(q,txt("RESEARCH & VALIDATION",13,WHITE,true));gap(q,7);
-    add(q,txt("New techniques should be promoted only after unseen-data validation. A promising candidate is not automatically the active strategy.",11,MUTED,false));content.addView(q);
+    add(q,txt("Candidates are not treated as improvements until unseen-data validation supports them. This report is read-only and never starts training or promotes a model.",11,MUTED,false));content.addView(q);
+    LinearLayout validation=panel();add(validation,txt("LATEST VALIDATION REPORT",13,WHITE,true));gap(validation,8);
+    TextView report=txt("Loading canonical learning report…",11,MUTED,false);add(validation,report);content.addView(validation);
+    loadBrainReport(report);
     LinearLayout z=panel();add(z,txt("LIVE LEARNING ACTIVITY",13,WHITE,true));gap(z,7);
     activityV=txt("Waiting for canonical learning-worker status…",12,MUTED,false);add(z,activityV);content.addView(z);
-    TextView refresh=chip("REFRESH BRAIN STATUS",BLUE);add(content,refresh);refresh.setOnClickListener(v->refreshLive());
+    TextView refresh=chip("REFRESH BRAIN STATUS",BLUE);add(content,refresh);refresh.setOnClickListener(v->{refreshLive();loadBrainReport(report);});
+  }
+  private void loadBrainReport(TextView target){
+    if(token.isEmpty()){target.setText("Connect the private backend key to load the verified learning report.");return;}
+    target.setText("Requesting read-only validation report…");
+    io.execute(()->{String value;int color=MUTED;
+      try{
+        JSONObject report=request("/api/learning/report","GET",null);
+        if(!report.optBoolean("available",false)){
+          value=report.optString("detail","No completed learning report is available yet.");
+        }else{
+          StringBuilder b=new StringBuilder();
+          b.append("STATUS  ").append(report.optString("status","REVIEW").toUpperCase()).append("\n\n");
+          b.append(report.optString("detail","")).append("\n");
+          JSONObject test=report.optJSONObject("forced_direction_test");
+          if(test!=null){
+            b.append("\nLOCKED / UNSEEN TEST\n");
+            b.append("Wins  ").append(test.optInt("wins")).append("     Losses  ").append(test.optInt("losses")).append("\n");
+            b.append("Accuracy  ").append(test.has("accuracy_pct_excluding_ties")?test.opt("accuracy_pct_excluding_ties"):"—").append("%");
+            if(test.has("signals"))b.append("     Signals  ").append(test.opt("signals"));
+            b.append("\n");
+          }
+          JSONObject sides=report.optJSONObject("qualified_side_validation");
+          if(sides!=null)b.append("\nDIRECTION QUALIFICATION\n").append(sides.toString(2));
+          b.append("\n\nResearch evidence only; past validation does not guarantee future results.");
+          value=b.toString();color=BLUE;
+        }
+      }catch(Exception e){value="Verified learning report unavailable: "+e.getMessage();}
+      final String result=value;final int tint=color;
+      runOnUiThread(()->{if(target.getParent()!=null){target.setText(result);target.setTextColor(tint);}});
+    });
   }
   private void predictionsPage(){
     LinearLayout head=panel();add(head,txt("PREDICTION JOURNAL",17,WHITE,true));gap(head,4);
