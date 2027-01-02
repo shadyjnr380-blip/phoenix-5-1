@@ -787,14 +787,20 @@ private fun BottomBar(selected: String, onSelect: (String) -> Unit) {
         Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 8.dp, vertical = 8.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
             listOf("Home" to "⌂", "OneBrain" to "◈", "Predictions" to "▤", "Bot" to "◎", "More" to "•••").forEach { (name, glyph) ->
                 val active = selected == name || (selected in listOf("Diagnostics", "Messages", "Settings", "Safety") && name == "More")
-                Column(
-                    Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
-                        .background(if (active) Color(0xFF352B1B) else Color.Transparent)
-                        .clickable { onSelect(name) }.padding(vertical = 7.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
+                Surface(
+                    modifier = Modifier.weight(1f).padding(horizontal = 3.dp)
+                        .shadow(if (active) 8.dp else 2.dp, RoundedCornerShape(13.dp))
+                        .clickable { onSelect(name) },
+                    shape = RoundedCornerShape(13.dp),
+                    color = if (active) Color(0xFF493820) else Color(0xFF0D1929),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, if (active) Gold.copy(alpha = .8f) else Edge),
+                    shadowElevation = if (active) 7.dp else 2.dp,
+                    tonalElevation = if (active) 5.dp else 1.dp
                 ) {
-                    Text(glyph, color = if (active) GoldLight else Muted, fontSize = 19.sp)
-                    Text(name, color = if (active) GoldLight else Muted, fontSize = 8.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium)
+                    Column(Modifier.padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(glyph, color = if (active) GoldLight else Muted, fontSize = 18.sp)
+                        Text(name, color = if (active) GoldLight else Muted, fontSize = 7.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium)
+                    }
                 }
             }
         }
@@ -955,8 +961,12 @@ private fun BullBearBackdrop(scene: Int) {
             }
             drawRect(Brush.verticalGradient(listOf(Color.Transparent, Night.copy(alpha = .55f), Night)), Offset.Zero, size)
         }
-        Text("🐂", Modifier.align(Alignment.BottomStart).padding(start = 5.dp, bottom = 55.dp), fontSize = 78.sp, color = Green.copy(alpha = .10f))
-        Text("🐻", Modifier.align(Alignment.BottomEnd).padding(end = 4.dp, bottom = 55.dp), fontSize = 78.sp, color = Red.copy(alpha = .10f))
+        if (scene == 0 || scene == 1) {
+            AnimalMark(if (scene == 0) Green.copy(alpha = .16f) else Red.copy(alpha = .16f),
+                Modifier.align(Alignment.BottomStart).padding(start = 7.dp, bottom = 55.dp).size(118.dp))
+            AnimalMark(if (scene == 0) Red.copy(alpha = .10f) else Green.copy(alpha = .10f),
+                Modifier.align(Alignment.BottomEnd).padding(end = 7.dp, bottom = 55.dp).size(118.dp))
+        }
     }
 }
 
