@@ -31,7 +31,7 @@ public final class MainActivity extends Activity {
   private final Handler handler=new Handler(Looper.getMainLooper());
   private String token="";
   private LinearLayout root,content,nav;
-  private TextView feedV,brainV,signalsV,tgV,activityV,updatedV,modelV,trainingV,botV,noticeV;
+  private TextView feedV,heroV,brainV,signalsV,tgV,activityV,updatedV,modelV,trainingV,botV,noticeV;
   private boolean busy=false;
   private int page=0;
   private String lastFeed="",lastTraining="";
@@ -131,7 +131,7 @@ public final class MainActivity extends Activity {
     gap(h,10);add(h,txt("EUR / USD  OTC",23,WHITE,true));gap(h,3);
     add(h,txt("DEMO MARKET FEED  ·  LIVE ENGINE MONITOR",10,MUTED,true));gap(h,12);
     LinearLayout line=new LinearLayout(this);line.setGravity(Gravity.CENTER_VERTICAL);
-    feedV=txt("CHECKING FEED…",12,BLUE,true);line.addView(feedV,new LinearLayout.LayoutParams(0,-2,1));
+    heroV=txt("CHECKING FEED…",12,BLUE,true);line.addView(heroV,new LinearLayout.LayoutParams(0,-2,1));
     line.addView(chip("M15  •  M1",GOLD));add(h,line);content.addView(h);
   }
   private LinearLayout metric(String title,String value,int color){
@@ -239,7 +239,7 @@ public final class MainActivity extends Activity {
       lastFeed=fs;lastTraining=ts;
       final boolean enabled=n.optBoolean("predictions_enabled",false);
       runOnUiThread(()->{
-        if(feedV!=null)feedV.setText(fs);if(brainV!=null)brainV.setText(ts);if(signalsV!=null)signalsV.setText(ss);if(tgV!=null)tgV.setText(tgs);
+        if(feedV!=null)feedV.setText(fs);if(heroV!=null)heroV.setText(fs+"  •  DEMO FEED");if(brainV!=null)brainV.setText(ts);if(signalsV!=null)signalsV.setText(ss);if(tgV!=null)tgV.setText(tgs);
         if(modelV!=null)modelV.setText("Champion model: "+ms+"\n"+field(model,"detail"));
         if(trainingV!=null)trainingV.setText("Training: "+ts+"\n"+field(tr,"detail"));
         if(botV!=null)botV.setText("Telegram: "+tgs+"\nPrediction delivery preference: "+(enabled?"ON":"OFF")+"\n"+field(tg,"detail"));
