@@ -194,17 +194,49 @@ public final class MainActivity extends Activity {
     TextView refresh=chip("REFRESH BRAIN STATUS",BLUE);add(content,refresh);refresh.setOnClickListener(v->refreshLive());
   }
   private void predictionsPage(){
-    LinearLayout p=panel();add(p,txt("PREDICTION JOURNAL",17,WHITE,true));gap(p,4);
-    add(p,txt("History and outcomes from the canonical prediction service. Pending forecasts are not counted as wins.",11,MUTED,false));gap(p,10);
-    TextView rows=txt("Loading prediction history…",12,MUTED,false);add(p,rows);content.addView(p);
-    if(token.isEmpty()){rows.setText("Connect your backend access key in Settings.");return;}
-    io.execute(()->{try{JSONObject j=request("/api/predictions","GET",null);JSONArray arr=j.optJSONArray("items");StringBuilder out=new StringBuilder();
-      if(arr==null||arr.length()==0)out.append("No predictions recorded yet.");
-      else for(int i=0;i<arr.length();i++){JSONObject x=arr.getJSONObject(i);String dir=x.optString("direction","—").toUpperCase();out.append(x.optString("symbol","—")).append("   •   ").append(dir).append("\n")
-        .append("Outcome: ").append(x.optString("outcome","PENDING")).append("    ").append(x.optString("created_at","")).append("\n")
-        .append("────────────────────────\n");}
-      String s=out.toString();runOnUiThread(()->rows.setText(s));
-    }catch(Exception e){runOnUiThread(()->rows.setText("History unavailable: "+e.getMessage()));}});
+    LinearLayout head=panel();add(head,txt("PREDICTION JOURNAL",17,WHITE,true));gap(head,4);
+    add(head,txt("Canonical forecast history • outcomes are shown only when returned by the backend. Pending forecasts are never counted as wins.",11,MUTED,false));
+    gap(head,10);TextView count=txt("SYNCING HISTORY…",10,BLUE,true);add(head,count);content.addView(head);
+    LinearLayout rows=new LinearLayout(this);rows.setOrientation(1);content.addView(rows,new LinearLayout.LayoutParams(-1,-2));
+    if(token.isEmpty()){count.setText("ACCESS KEY REQUIRED");add(rows,txt("Connect your private backend key in System Settings to view verified history.",12,MUTED,false));return;}
+    io.execute(()->{try{
+      JSONObject j=request("/api/predictions","GET",null);JSONArray arr=j.optJSONArray("items");
+      if(arr==null)arr=j.optJSONArray("predictions");
+      final JSONArray data=arr;
+      runOnUiThread(()->{
+        rows.removeAllViews();
+        int total=data==null?0:data.length();
+        count.setText(total+" RECORDED FORECAST"+(total==1?"":"S"));
+        if(total==0){LinearLayout empty=panel();add(empty,txt("NO HISTORY YET",13,WHITE,true));gap(empty,5);
+          add(empty,txt("New forecasts will appear here after the canonical prediction service records them.",11,MUTED,false));rows.addView(empty);return;}
+        for(int i=0;i<total;i++)try{rows.addView(predictionCard(data.getJSONObject(i),i+1));}
+          catch(JSONException ignored){}
+      });
+    }catch(Exception e){runOnUiThread(()->{count.setText("HISTORY UNAVAILABLE");rows.removeAllViews();
+      LinearLayout error=panel();add(error,txt("Could not load verified prediction history.",13,RED,true));gap(error,5);
+      add(error,txt(e.getMessage()==null?"Check your connection and access key.":e.getMessage(),11,MUTED,false));rows.addView(error);});}});
+  }
+  private LinearLayout predictionCard(JSONObject x,int index){
+    LinearLayout card=panel();card.setPadding(dp(14),dp(13),dp(14),dp(13));
+    String symbol=x.optString("symbol",x.optString("asset","—")).toUpperCase();
+    String direction=x.optString("direction",x.optString("signal","WAIT")).toUpperCase();
+    String outcome=x.optString("outcome",x.optString("result","PENDING")).toUpperCase();
+    int side=direction.contains("BUY")||direction.contains("CALL")?GREEN:
+      direction.contains("SELL")||direction.contains("PUT")?RED:BLUE;
+    int result=outcome.contains("WIN")?GREEN:outcome.contains("LOSS")?RED:MUTED;
+    LinearLayout top=new LinearLayout(this);top.setGravity(Gravity.CENTER_VERTICAL);
+    top.addView(txt(String.format(java.util.Locale.US,"%02d",index),10,MUTED,true));
+    TextView asset=txt("  "+symbol,14,WHITE,true);top.addView(asset,new LinearLayout.LayoutParams(0,-2,1));
+    TextView dir=chip(direction,side);top.addView(dir);add(card,top);gap(card,9);
+    LinearLayout bottom=new LinearLayout(this);bottom.setGravity(Gravity.CENTER_VERTICAL);
+    bottom.addView(txt("OUTCOME",9,MUTED,true),new LinearLayout.LayoutParams(0,-2,1));
+    bottom.addView(chip(outcome,result));add(card,bottom);
+    String when=x.optString("created_at",x.optString("timestamp",""));
+    String timeframe=x.optString("timeframe",x.optString("expiry",""));
+    String confidence=x.optString("confidence_pct",x.optString("confidence",""));
+    String meta=(timeframe.isEmpty()?"":timeframe+"  •  ")+(confidence.isEmpty()?"":"Confidence "+confidence+"  •  ")+when;
+    if(!meta.isEmpty()){gap(card,7);add(card,txt(meta,10,MUTED,false));}
+    return card;
   }
   private void botPage(){
     LinearLayout p=panel();add(p,txt("TELEGRAM SMART DELIVERY",17,WHITE,true));gap(p,5);
