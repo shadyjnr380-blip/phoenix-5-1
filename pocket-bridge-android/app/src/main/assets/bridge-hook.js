@@ -23,9 +23,10 @@
           const key = rawKey.toLowerCase().replace(/[^a-z]/g, '');
           if (!result.timeframeSeconds && ['period','timeframe','timeframes','timeframesec','interval','intervalseconds'].includes(key)) {
             const label = typeof item === 'string' ? item.trim().toUpperCase() : '';
-            const minute = /^M(1|5|15|30)$/.exec(label);
-            const hour = /^H(1|4)$/.exec(label);
-            const raw = minute ? Number(minute[1])*60 : hour ? Number(hour[1])*3600 : Number(item);
+            const minute = /^(?:M(1|5|15|30)|(1|5|15|30)M)$/.exec(label);
+            const hour = /^(?:H(1|4)|(1|4)H)$/.exec(label);
+            const raw = minute ? Number(minute[1] || minute[2])*60
+              : hour ? Number(hour[1] || hour[2])*3600 : Number(item);
             const seconds = typeof item === 'number' && raw < 60 ? raw*60 : raw;
             if ([60,300,900,1800,3600,14400,86400].includes(seconds)) result.timeframeSeconds = seconds;
           }
