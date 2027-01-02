@@ -1,4 +1,4 @@
-name: Build PHOENIX Intelligence 3.0 PRO APK
+name: Build PHOENIX Intelligence 3.0 PRO Android APK
 on:
   push:
     branches: [control-centre-live-dashboard, nexus-premium-rebuild]
