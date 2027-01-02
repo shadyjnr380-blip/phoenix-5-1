@@ -75,46 +75,77 @@ def _state_set(key, value):
         )
 
 
-def feed_status():
+def feed_status(account_mode="DEMO", symbol="EURUSD_OTC"):
+    mode = str(account_mode).upper()
+    market = str(symbol).upper()
+    if mode not in {"DEMO", "LIVE"} or not __import__("re").fullmatch(r"[A-Z]{6}(_OTC)?", market):
+        return {"status": "REJECTED", "detail": "Invalid market feed selector."}
     now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
     with _db() as con:
-        heartbeat = con.execute(
-            "SELECT authenticated,websocket_connected,websocket_host,last_seen_at FROM otc_feed_heartbeat WHERE id=1"
-        ).fetchone()
+        try:
+            heartbeat = con.execute(
+                "SELECT authenticated,websocket_connected,websocket_host,last_seen_at FROM market_feed_heartbeats WHERE account_mode=? AND symbol=?",
+                (mode, market),
+            ).fetchone()
+            latest = con.execute(
+                "SELECT MAX(timestamp_ms) AS latest_ms FROM market_feed_ticks WHERE account_mode=? AND symbol=?",
+                (mode, market),
+            ).fetchone()
+            if heartbeat is not None and latest is not None and latest["latest_ms"] is not None:
+                tick_age = now_ms - int(latest["latest_ms"])
+                heartbeat_age = now_ms - int(datetime.fromisoformat(heartbeat["last_seen_at"]).timestamp() * 1000)
+                host = str(heartbeat["websocket_host"]).lower()
+                if not (host == "po.market" or host.endswith(".po.market") or host == "pocketoption.com" or host.endswith(".pocketoption.com")):
+                    return {"status":"REJECTED","detail":"Pocket Option host is not allow-listed."}
+                if not heartbeat["authenticated"] or not heartbeat["websocket_connected"] or tick_age < -5000 or tick_age > 20000 or heartbeat_age > 30000:
+                    return {"status":"STALE / OFFLINE","detail":f"{mode} {market} feed is stale or unauthenticated ({tick_age} ms)."}
+                return {"status":"CONNECTED","detail":f"Verified {mode} {market} feed fresh ({tick_age} ms old)."}
+        except sqlite3.OperationalError:
+            pass
+        if mode != "DEMO" or market != "EURUSD_OTC":
+            return {"status":"NOT CONNECTED","detail":f"No verified {mode} {market} feed has reached the cloud."}
+        heartbeat = con.execute("SELECT authenticated,websocket_connected,websocket_host,last_seen_at FROM otc_feed_heartbeat WHERE id=1").fetchone()
         latest = con.execute("SELECT MAX(timestamp_ms) AS latest_ms FROM otc_ticks WHERE symbol='EURUSD_otc'").fetchone()
     if heartbeat is None or latest is None or latest["latest_ms"] is None:
-        return {"status": "NOT CONNECTED", "detail": "No authenticated Pocket Option EUR/USD OTC feed has reached the cloud."}
-    tick_age = now_ms - int(latest["latest_ms"])
+        return {"status":"NOT CONNECTED","detail":f"No authenticated {mode} {market} feed has reached the cloud."}
+    tick_age = now_ms-int(latest["latest_ms"])
     try:
-        heartbeat_age = now_ms - int(datetime.fromisoformat(heartbeat["last_seen_at"]).timestamp() * 1000)
-    except (TypeError, ValueError):
-        return {"status": "STALE / OFFLINE", "detail": "Feed heartbeat timestamp is invalid."}
-    if not heartbeat["authenticated"] or not heartbeat["websocket_connected"]:
-        return {"status": "STALE / OFFLINE", "detail": "Pocket Option DEMO session is not authenticated and connected."}
-    if heartbeat["websocket_host"] != "demo-api-eu.po.market":
-        return {"status": "REJECTED", "detail": "Unexpected Pocket Option WebSocket host."}
-    if tick_age < -5000 or tick_age > 20000 or heartbeat_age > 30000:
-        return {"status": "STALE / OFFLINE", "detail": f"Latest OTC tick age {tick_age} ms; fresh ticks are required."}
-    return {"status": "CONNECTED", "detail": f"Pocket Option EUR/USD OTC DEMO feed fresh ({tick_age} ms old)."}
+        heartbeat_age = now_ms-int(datetime.fromisoformat(heartbeat["last_seen_at"]).timestamp()*1000)
+    except (TypeError,ValueError):
+        return {"status":"STALE / OFFLINE","detail":"Feed heartbeat timestamp is invalid."}
+    if not heartbeat["authenticated"] or not heartbeat["websocket_connected"] or tick_age < -5000 or tick_age > 20000 or heartbeat_age > 30000:
+        return {"status":"STALE / OFFLINE","detail":f"{mode} {market} feed is stale or unauthenticated."}
+    return {"status":"CONNECTED","detail":f"Pocket Option {mode} {market} feed fresh ({tick_age} ms old)."}
 
 
-def load_verified_candles():
-    """Return M1 bars (bar-start index) and M15 bars (bar-close index), sourced only from Pocket Option."""
+def load_verified_candles(account_mode="DEMO", symbol="EURUSD_OTC"):
+    """Return verified candles for one isolated Pocket Option account-mode and symbol partition."""
+    mode, market = str(account_mode).upper(), str(symbol).upper()
+    if mode not in {"DEMO","LIVE"} or not __import__("re").fullmatch(r"[A-Z]{6}(_OTC)?", market):
+        return pd.DataFrame(), pd.DataFrame()
     with _db() as con:
-        ticks = con.execute(
-            """SELECT timestamp_ms,price FROM otc_ticks
-            WHERE symbol='EURUSD_otc' AND source='Pocket Option EUR/USD OTC'
-              AND websocket_host='demo-api-eu.po.market' ORDER BY timestamp_ms"""
-        ).fetchall()
         try:
+            ticks = con.execute(
+                """SELECT timestamp_ms,price FROM market_feed_ticks
+                WHERE account_mode=? AND symbol=? ORDER BY timestamp_ms""", (mode,market)
+            ).fetchall()
+            history = con.execute(
+                """SELECT timeframe_s,timestamp_s,open,high,low,close FROM market_feed_candles
+                WHERE account_mode=? AND symbol=? ORDER BY timeframe_s,timestamp_s""", (mode,market)
+            ).fetchall()
+            if not ticks and not history and mode == "DEMO" and market == "EURUSD_OTC":
+                raise sqlite3.OperationalError("legacy archive fallback")
+        except sqlite3.OperationalError:
+            ticks = con.execute(
+                """SELECT timestamp_ms,price FROM otc_ticks
+                WHERE symbol='EURUSD_otc' AND source='Pocket Option EUR/USD OTC'
+                ORDER BY timestamp_ms"""
+            ).fetchall()
             history = con.execute(
                 """SELECT timeframe_s,timestamp_s,open,high,low,close FROM otc_history_candles
                 WHERE symbol='EURUSD_otc' AND source='Pocket Option EUR/USD OTC'
-                  AND websocket_host='demo-api-eu.po.market'
                 ORDER BY timeframe_s,timestamp_s"""
             ).fetchall()
-        except sqlite3.OperationalError:
-            history = []
     current_minute = pd.Timestamp.now(tz="UTC").floor("min")
     m1_parts = []
     history_m15_parts = []
