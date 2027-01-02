@@ -1,0 +1,53 @@
+from datetime import date
+import pandas as pd
+
+from phoenix3 import external_history_archive as archive
+
+
+def test_month_boundaries():
+    assert archive._month_after(date(2026, 12, 1)) == date(2027, 1, 1)
+    assert archive._month_end(date(2026, 2, 1)) == date(2026, 2, 28)
+
+
+def test_archive_store_is_feed_and_symbol_isolated(tmp_path, monkeypatch):
+    monkeypatch.setattr(archive, "DB_PATH", tmp_path / "archive.sqlite3")
+    archive._init_db()
+    index = pd.date_range("2026-01-01", periods=2, freq="15min", tz="UTC")
+    frame = pd.DataFrame({
+        "open": [1.1, 1.2], "high": [1.11, 1.21],
+        "low": [1.09, 1.19], "close": [1.105, 1.205], "volume": [1, 2],
+    }, index=index)
+    assert archive._store_month("EURUSD", frame, date(2026, 2, 1)) == 2
+    assert archive._store_month("EURUSD", frame, date(2026, 2, 1)) == 0
+    with archive._connect() as db:
+        assert db.execute("SELECT COUNT(*) FROM external_fx_candles WHERE feed_id=?", (archive.FEED_ID,)).fetchone()[0] == 2
+        assert db.execute("SELECT COUNT(*) FROM external_fx_candles WHERE symbol='GBPUSD'").fetchone()[0] == 0
+
+
+def test_archive_status_never_authorizes_live_or_execution(tmp_path, monkeypatch):
+    monkeypatch.setattr(archive, "DB_PATH", tmp_path / "archive.sqlite3")
+    monkeypatch.setattr(archive, "REPORT_PATH", tmp_path / "report.json")
+    status = archive.archive_status()
+    assert status["live_signal_allowed"] is False
+    assert status["execution_validation_allowed"] is False
+    assert status["feed_id"] == "DUKASCOPY_FX_BID_M15_ARCHIVE_V1"
+
+
+def test_research_report_is_explicitly_external_and_descriptive(tmp_path, monkeypatch):
+    monkeypatch.setattr(archive, "DB_PATH", tmp_path / "archive.sqlite3")
+    archive._init_db()
+    index = pd.date_range("2026-01-01", periods=120, freq="15min", tz="UTC")
+    close = pd.Series([1.1 + (i % 12) * 0.0001 for i in range(len(index))], index=index)
+    frame = pd.DataFrame({
+        "open": close.shift(1).fillna(close.iloc[0]),
+        "high": close + 0.0002,
+        "low": close - 0.0002,
+        "close": close,
+        "volume": 1.0,
+    }, index=index)
+    archive._store_month("EURUSD", frame, date(2026, 2, 1))
+    report = archive._research_symbol("EURUSD")
+    assert report["feed_id"] == archive.FEED_ID
+    assert report["price_basis"] == "BID"
+    assert "not Pocket Option OTC" in report["limitations"][0]
+    assert report["pattern_counts"]["doji"] >= 0
