@@ -626,6 +626,52 @@ def get_telegram_notifications(_: None = Depends(require_read_access)):
             "updated_at": row["updated_at"] if row else None}
 
 
+def _apply_prediction_switch(enabled: bool):
+    """One canonical switch controls paper signal selection and Telegram delivery."""
+    start = _adapter("phoenix3.pocket_option_runtime:start_signal_loop")
+    stop = _adapter("phoenix3.pocket_option_runtime:stop_signal_loop")
+    status = _adapter("phoenix3.pocket_option_runtime:signal_status")
+    if enabled:
+        if start is None:
+            raise HTTPException(status_code=503, detail="Prediction runtime is unavailable; switch was not changed.")
+        try:
+            start()
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"Prediction worker could not start ({type(exc).__name__}); switch was not changed.")
+    else:
+        if stop is not None:
+            try:
+                stop()
+            except Exception as exc:
+                raise HTTPException(status_code=500, detail=f"Prediction worker could not stop ({type(exc).__name__}); switch was not changed.")
+    with _db() as con:
+        con.execute("""INSERT INTO telegram_delivery_settings(id,predictions_enabled,updated_at)
+            VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET
+            predictions_enabled=excluded.predictions_enabled,updated_at=excluded.updated_at""",
+            (1 if enabled else 0, _utc()))
+    signals = status() if status else {"status": "UNAVAILABLE", "detail": "Prediction runtime unavailable."}
+    with _lock:
+        _state["activity"] = (
+            "Master prediction switch ON; canonical signal selection enabled. Research continues independently."
+            if enabled else
+            "Master prediction switch OFF; new paper signals and Telegram alerts paused. Background research continues."
+        )
+    return {"ok": True, "predictions_enabled": enabled, "signals": signals,
+            "message": ("Canonical signal selection and Telegram delivery enabled. "
+                        "The worker will wait safely for a fresh authenticated feed and validated model."
+                        if enabled else
+                        "New signal selection and Telegram delivery paused; background research remains enabled.")}
+
+
+def _require_telegram_client(x_phoenix_telegram_key: str | None):
+    control_key = os.getenv("ENGINE30_CONTROL_TOKEN", "")
+    expected = os.getenv("PHOENIX_TELEGRAM_CLIENT_TOKEN", "")
+    if not expected and control_key:
+        expected = hmac.new(control_key.encode("utf-8"), b"phoenix3-telegram-client-v1", hashlib.sha256).hexdigest()
+    if not expected or not x_phoenix_telegram_key or not hmac.compare_digest(x_phoenix_telegram_key, expected):
+        raise HTTPException(status_code=401, detail="Telegram client access key is missing or invalid.")
+
+
 @app.post("/api/telegram/notifications")
 async def set_telegram_notifications(request: Request, _: None = Depends(require_control_token)):
     try:
@@ -634,21 +680,19 @@ async def set_telegram_notifications(request: Request, _: None = Depends(require
         raise HTTPException(status_code=400, detail="Prediction switch setting must be valid JSON.")
     if not isinstance(payload, dict) or not isinstance(payload.get("enabled"), bool):
         raise HTTPException(status_code=422, detail="A boolean enabled value is required.")
-    enabled = payload["enabled"]
-    # Telegram delivery is an independent adapter setting. It must never start,
-    # stop, or otherwise mutate the view-only OneBrain prediction worker.
-    with _db() as con:
-        con.execute("""INSERT INTO telegram_delivery_settings(id,predictions_enabled,updated_at)
-            VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET
-            predictions_enabled=excluded.predictions_enabled,updated_at=excluded.updated_at""",
-            (1 if enabled else 0, _utc()))
-    signal_status_adapter = _adapter("phoenix3.pocket_option_runtime:signal_status")
-    signals = signal_status_adapter() if signal_status_adapter else {"status": "UNAVAILABLE", "detail": "Prediction runtime unavailable."}
-    with _lock:
-        _state["activity"] = ("Master prediction switch turned ON; brain worker activated." if enabled
-                              else "Master prediction switch turned OFF; brain worker stopping.")
-    return {"ok": True, "predictions_enabled": enabled, "signals": signals,
-            "message": "Telegram delivery preference saved independently; OneBrain was not changed."}
+    return _apply_prediction_switch(payload["enabled"])
+
+
+@app.post("/api/telegram/predictions-switch")
+async def set_telegram_predictions_switch(request: Request, x_phoenix_telegram_key: str | None = Header(default=None)):
+    _require_telegram_client(x_phoenix_telegram_key)
+    try:
+        payload = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Prediction switch setting must be valid JSON.")
+    if not isinstance(payload, dict) or not isinstance(payload.get("enabled"), bool):
+        raise HTTPException(status_code=422, detail="A boolean enabled value is required.")
+    return _apply_prediction_switch(payload["enabled"])
 
 
 @app.post("/api/telegram/verify")
