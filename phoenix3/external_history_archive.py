@@ -22,6 +22,7 @@ import pandas as pd
 import joblib
 import numpy as np
 from sklearn.impute import SimpleImputer
+from sklearn.ensemble import HistGradientBoostingClassifier
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import accuracy_score, balanced_accuracy_score, f1_score, log_loss
 from sklearn.pipeline import make_pipeline
@@ -249,7 +250,22 @@ def _train_historical_research_model(symbol: str, frame: pd.DataFrame) -> dict[s
         features[f"volatility_{window}"] = log_return.rolling(window, min_periods=window).std()
     features["momentum_4"] = np.log(close / close.shift(4))
     features["momentum_16"] = np.log(close / close.shift(16))
+    features["momentum_32"] = np.log(close / close.shift(32))
+    for window in (8, 32, 96):
+        features[f"trend_distance_{window}"] = close / close.rolling(window, min_periods=window).mean() - 1.0
+    gains = log_return.clip(lower=0)
+    losses = -log_return.clip(upper=0)
+    for window in (7, 14):
+        avg_gain = gains.rolling(window, min_periods=window).mean()
+        avg_loss = losses.rolling(window, min_periods=window).mean().replace(0, np.nan)
+        relative_strength = avg_gain / avg_loss
+        features[f"rsi_{window}"] = 100.0 - (100.0 / (1.0 + relative_strength))
+    features["range_to_price"] = candle_range / close
     features["body_to_range"] = (close - open_).abs() / candle_range
+    features["hour_sin"] = np.sin(2.0 * np.pi * frame.index.hour / 24.0)
+    features["hour_cos"] = np.cos(2.0 * np.pi * frame.index.hour / 24.0)
+    features["weekday_sin"] = np.sin(2.0 * np.pi * frame.index.dayofweek / 7.0)
+    features["weekday_cos"] = np.cos(2.0 * np.pi * frame.index.dayofweek / 7.0)
     features["signed_body_to_range"] = (close - open_) / candle_range
     features["upper_wick_to_range"] = (high - frame[["open", "close"]].max(axis=1)) / candle_range
     features["lower_wick_to_range"] = (frame[["open", "close"]].min(axis=1) - low) / candle_range
@@ -284,15 +300,9 @@ def _train_historical_research_model(symbol: str, frame: pd.DataFrame) -> dict[s
         return {"status": "INSUFFICIENT_CHRONOLOGICAL_SPLIT", "usable_rows": int(n),
                 "train_rows": int(len(train_x)), "validation_rows": int(len(validation_x)),
                 "test_rows": int(len(test_x)), "model_used_for_signals": False}
-    model = make_pipeline(
-        SimpleImputer(strategy="median"),
-        StandardScaler(),
-        LogisticRegression(max_iter=1200, class_weight="balanced", random_state=41),
-    )
-    model.fit(train_x, train_y)
     classes = np.array([-1, 0, 1], dtype=int)
 
-    def evaluate(part_x, part_y):
+    def evaluate(model, part_x, part_y):
         raw = model.predict_proba(part_x)
         probabilities = np.full((len(part_x), 3), 1e-8, dtype=float)
         for column, class_value in enumerate(model[-1].classes_):
@@ -310,25 +320,61 @@ def _train_historical_research_model(symbol: str, frame: pd.DataFrame) -> dict[s
             "directional_coverage_pct": float(100.0 * np.mean(predicted != 0)),
         }
 
+    candidates = {
+        "logistic_regression": make_pipeline(
+            SimpleImputer(strategy="median"),
+            StandardScaler(),
+            LogisticRegression(max_iter=1600, class_weight="balanced", random_state=41),
+        ),
+        "hist_gradient_boosting": make_pipeline(
+            SimpleImputer(strategy="median"),
+            HistGradientBoostingClassifier(
+                max_iter=140, learning_rate=0.06, max_leaf_nodes=15,
+                l2_regularization=1.0, random_state=41,
+            ),
+        ),
+    }
+    validation_results = {}
+    fitted_candidates = {}
+    for name, candidate in candidates.items():
+        candidate.fit(train_x, train_y)
+        validation_results[name] = evaluate(candidate, validation_x, validation_y)
+        fitted_candidates[name] = candidate
+    # Select using validation only. The locked test is never used to choose a model.
+    selected_name = max(
+        validation_results,
+        key=lambda name: (
+            validation_results[name]["balanced_accuracy_pct"],
+            validation_results[name]["macro_f1_pct"],
+        ),
+    )
+    selected_model = candidates[selected_name]
+    combined_x = pd.concat([train_x, validation_x])
+    combined_y = pd.concat([train_y, validation_y])
+    selected_model.fit(combined_x, combined_y)
+
     MODEL_DIR.mkdir(parents=True, exist_ok=True)
     artifact = MODEL_DIR / f"{symbol}_historical_research.joblib"
     temporary = artifact.with_suffix(".joblib.tmp")
-    joblib.dump(model, temporary)
+    joblib.dump(selected_model, temporary)
     os.replace(temporary, artifact)
     return {
         "status": "RESEARCH_ONLY_MODEL_TRAINED",
         "feed_id": FEED_ID,
         "target": "Next M15 Dukascopy BID close-to-close direction",
         "features": int(x.shape[1]),
-        "train_rows": int(len(train_x)),
-        "validation": evaluate(validation_x, validation_y),
-        "locked_chronological_test": evaluate(test_x, test_y),
+        "candidate_validation": validation_results,
+        "selected_model": selected_name,
+        "train_rows": int(len(combined_x)),
+        "validation": validation_results[selected_name],
+        "locked_chronological_test": evaluate(selected_model, test_x, test_y),
         "train_end": train_x.index[-1].isoformat(),
         "validation_end": validation_x.index[-1].isoformat(),
         "test_start": test_x.index[0].isoformat(),
         "test_end": test_x.index[-1].isoformat(),
         "purged_boundary_bars": 2,
         "artifact": str(artifact),
+        "selection_rule": "Highest validation balanced accuracy, then macro F1; locked test held out until selection.",
         "model_used_for_signals": False,
         "model_promotion_allowed": False,
         "note": "Separate historical research model only. Never used for Pocket Option OTC predictions, settlement, or live signals.",
