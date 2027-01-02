@@ -469,6 +469,13 @@ def _research_symbol(symbol: str) -> dict[str, Any]:
             "No payout, broker execution, OTC outcome, or live signal is inferred from this archive.",
         ],
     }
+    # Add the cognitive layer after the evidence report is complete. Its
+    # persistent memories remain scoped to this external FX feed and symbol.
+    from .onebrain_cognition import build_cognitive_review
+    report["onebrain_cognition"] = build_cognitive_review(
+        DB_PATH, symbol, frame, model_research,
+        report["next_m15_bar_conditional_study"],
+    )
     with _connect() as db:
         db.execute(
             "INSERT INTO external_fx_research(created_at,feed_id,symbol,report_json) VALUES(?,?,?,?)",
