@@ -1,4 +1,4 @@
-name: PHOENIX isolated development API checks
+name: PHOENIX isolated development API checks v2
 on:
   push:
     branches: [phoenix-3-0-pro]
