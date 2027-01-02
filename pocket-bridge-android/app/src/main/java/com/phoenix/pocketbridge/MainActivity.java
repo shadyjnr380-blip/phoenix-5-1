@@ -476,8 +476,8 @@ public class MainActivity extends Activity {
             while (events.size() > 40) events.removeFirst();
         }
         synchronized void addMeta(String type, String value) { add(type, one("value", value)); }
-        synchronized void socketConnecting(String value) { if (isMarketHost(value)) { host = value; websocketSeen = true; websocketConnected = false; authenticated = false; selectedSymbol = ""; latest = null; addMeta("socket_connecting", value); } else { addMeta("other_socket_host", value); } }
-        synchronized void socketOpen(String value) { if (isMarketHost(value)) { host = value; websocketSeen = true; websocketConnected = true; authenticated = false; selectedSymbol = ""; latest = null; addMeta("socket_open", value); } }
+        synchronized void socketConnecting(String value) { if (isMarketHost(value)) { host = value; websocketSeen = true; websocketConnected = false; authenticated = false; selectedSymbol = ""; selectedTimeframeSeconds = 0; latest = null; addMeta("socket_connecting", value); } else { addMeta("other_socket_host", value); } }
+        synchronized void socketOpen(String value) { if (isMarketHost(value)) { host = value; websocketSeen = true; websocketConnected = true; authenticated = false; selectedSymbol = ""; selectedTimeframeSeconds = 0; latest = null; addMeta("socket_open", value); } }
         synchronized void socketClose(String socketHost, String code) { if (isMarketHost(socketHost) && socketHost.equals(host)) { websocketConnected = false; authenticated = false; } addMeta("socket_close", socketHost + ":" + code); }
         private boolean isMarketHost(String value) { return value != null && value.matches("(?i)(demo-)?api-[a-z0-9-]+\\.po\\.market"); }
         private boolean isValidSymbol(String value) { return value != null && value.matches("(?i)[A-Z0-9]{3,16}(_[A-Z0-9]{2,12})?"); }
