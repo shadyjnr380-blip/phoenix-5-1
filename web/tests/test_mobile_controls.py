@@ -72,7 +72,7 @@ def test_market_ingest_keeps_demo_live_partitions_and_legacy_otc_runtime(monkeyp
     feed_key = hmac.new(
         control_key.encode("utf-8"), b"phoenix3-feed-ingest-v1", hashlib.sha256
     ).hexdigest()
-    now_ms = 1893574800000
+    now_ms = int(__import__("time").time() * 1000)
     headers = {"X-Feed-Key": feed_key}
     demo = client.post("/api/feed/market-ingest", headers=headers, json={
         "market_mode": "DEMO",
