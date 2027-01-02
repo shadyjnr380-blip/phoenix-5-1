@@ -698,9 +698,21 @@ def status(_: None = Depends(require_read_access)):
     stop_signal_adapter = _adapter("phoenix3.pocket_option_runtime:stop_signal_loop")
     train_adapter = _adapter("phoenix3.pocket_option_runtime:start_training_job")
     stop_train_adapter = _adapter("phoenix3.pocket_option_runtime:stop_training_job")
-    feed_ready = feed["status"] == "CONNECTED"
+    # Existing promoted champion is DEMO EURUSD OTC M15 only.
+    feed_ready = (feed["status"] == "CONNECTED"
+                  and feed.get("market_mode") == "DEMO"
+                  and feed.get("symbol") == "EURUSD_OTC"
+                  and feed.get("timeframe_s") == 900)
     return {
         "feed": feed,
+        "prediction_route": {
+            "status": "READY" if feed_ready and model.get("status") == "READY" else "BLOCKED",
+            "market_mode": feed.get("market_mode", "UNKNOWN"),
+            "symbol": feed.get("symbol", "UNKNOWN"),
+            "timeframe_s": feed.get("timeframe_s", 0),
+            "detail": ("Matching validated DEMO EURUSD OTC M15 champion available." if feed_ready and model.get("status") == "READY"
+                       else "No validated OneBrain champion matches this exact account mode, pair and timeframe. Market data is stored, but prediction is blocked."),
+        },
         "signals": signals,
         "training": training,
         "model": model,
@@ -718,8 +730,9 @@ def status(_: None = Depends(require_read_access)):
 @app.post("/api/signals/start")
 def start_signals(_: None = Depends(require_control_token)):
     feed = _feed_status()
-    if feed["status"] != "CONNECTED":
-        raise HTTPException(status_code=503, detail="Signals not started: Pocket Option EUR/USD OTC feed is not verified. No fallback data source will be used.")
+    if not (feed["status"] == "CONNECTED" and feed.get("market_mode") == "DEMO"
+            and feed.get("symbol") == "EURUSD_OTC" and feed.get("timeframe_s") == 900):
+        raise HTTPException(status_code=503, detail="Signals not started: no validated model matches the selected account mode, pair and M15 timeframe. No fallback model will be used.")
     start = _adapter("phoenix3.pocket_option_runtime:start_signal_loop")
     if start is None:
         raise HTTPException(status_code=503, detail="Signals not started: the validated Pocket Option signal runtime is not installed.")
