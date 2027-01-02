@@ -649,24 +649,8 @@ async def set_telegram_notifications(request: Request, _: None = Depends(require
     if not isinstance(payload, dict) or not isinstance(payload.get("enabled"), bool):
         raise HTTPException(status_code=422, detail="A boolean enabled value is required.")
     enabled = payload["enabled"]
-    # This is the master prediction switch: it controls the canonical brain
-    # worker and, through the same persisted flag, Telegram prediction delivery.
-    signal_start = _adapter("phoenix3.pocket_option_runtime:start_signal_loop")
-    signal_stop = _adapter("phoenix3.pocket_option_runtime:stop_signal_loop")
-    if enabled:
-        if signal_start is None:
-            raise HTTPException(status_code=503, detail="Prediction runtime is unavailable; switch was not enabled.")
-        try:
-            signal_start()
-        except Exception as exc:
-            raise HTTPException(status_code=503, detail=f"Prediction worker could not start: {type(exc).__name__}.")
-    else:
-        if signal_stop is None:
-            raise HTTPException(status_code=503, detail="Prediction runtime is unavailable; switch was not disabled.")
-        try:
-            signal_stop()
-        except Exception as exc:
-            raise HTTPException(status_code=503, detail=f"Prediction worker could not stop: {type(exc).__name__}.")
+    # This setting controls Telegram delivery only. It must never start or stop
+    # the canonical prediction or learning workers.
     with _db() as con:
         con.execute("""INSERT INTO telegram_delivery_settings(id,predictions_enabled,updated_at)
             VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET
@@ -675,11 +659,11 @@ async def set_telegram_notifications(request: Request, _: None = Depends(require
     signal_status_adapter = _adapter("phoenix3.pocket_option_runtime:signal_status")
     signals = signal_status_adapter() if signal_status_adapter else {"status": "UNAVAILABLE", "detail": "Prediction runtime unavailable."}
     with _lock:
-        _state["activity"] = ("Master prediction switch turned ON; brain worker activated." if enabled
-                              else "Master prediction switch turned OFF; brain worker stopping.")
+        _state["activity"] = ("Telegram prediction delivery turned ON; OneBrain continues independently." if enabled
+                              else "Telegram prediction delivery turned OFF; OneBrain continues independently.")
     return {"ok": True, "predictions_enabled": enabled, "signals": signals,
-            "message": ("Brain prediction worker activated; waiting for verified OTC data/model if needed."
-                        if enabled else "Brain prediction worker stopped; Telegram prediction delivery disabled.")}
+            "message": ("Telegram delivery enabled; OneBrain and learning workers are unaffected."
+                        if enabled else "Telegram delivery paused; OneBrain and learning workers are unaffected.")}
 
 
 @app.post("/api/telegram/verify")
