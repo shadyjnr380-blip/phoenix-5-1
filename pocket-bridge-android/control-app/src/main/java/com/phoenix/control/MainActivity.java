@@ -23,6 +23,8 @@ import java.io.*;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.*;
+import androidx.security.crypto.EncryptedSharedPreferences;
+import androidx.security.crypto.MasterKey;
 
 public final class MainActivity extends Activity {
   private static final String API="https://phoenix-3-0-pro-development.up.railway.app";
@@ -30,6 +32,8 @@ public final class MainActivity extends Activity {
   private final ExecutorService io=Executors.newSingleThreadExecutor();
   private final Handler handler=new Handler(Looper.getMainLooper());
   private String token="";
+  private SharedPreferences securePrefs;
+  private boolean secureStorageReady=false;
   private LinearLayout root,content,nav;
   private TextView feedV,heroV,brainV,signalsV,tgV,activityV,updatedV,modelV,trainingV,botV,noticeV;
   private boolean busy=false;
@@ -84,7 +88,13 @@ public final class MainActivity extends Activity {
 
   @Override public void onCreate(Bundle b){
     super.onCreate(b);
-    token=getSharedPreferences(PREFS,0).getString("control_token","");
+    try{
+      securePrefs=openSecurePreferences();
+      token=securePrefs.getString("control_token","");
+      secureStorageReady=true;
+    }catch(Exception storageError){
+      token="";secureStorageReady=false;
+    }
     getWindow().setStatusBarColor(BG); getWindow().setNavigationBarColor(BG);
     getWindow().getDecorView().setSystemUiVisibility(0);
     root=new LinearLayout(this);root.setOrientation(1);root.setBackground(new MarketDrawable());
@@ -118,12 +128,30 @@ public final class MainActivity extends Activity {
   }
   private void add(LinearLayout p,View v){p.addView(v,new LinearLayout.LayoutParams(-1,-2));}
   private void gap(LinearLayout p,int h){View v=new View(this);p.addView(v,new LinearLayout.LayoutParams(1,dp(h)));}
+  private SharedPreferences openSecurePreferences()throws Exception{
+    SharedPreferences legacy=getSharedPreferences(PREFS,MODE_PRIVATE);
+    MasterKey masterKey=new MasterKey.Builder(this).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build();
+    SharedPreferences encrypted=EncryptedSharedPreferences.create(this,PREFS+"_secure",masterKey,
+      EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+      EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM);
+    String oldToken=legacy.getString("control_token","");
+    if(!encrypted.contains("control_token")&&!oldToken.isEmpty()){
+      encrypted.edit().putString("control_token",oldToken).apply();
+      legacy.edit().remove("control_token").apply();
+    }
+    return encrypted;
+  }
   private void promptToken(){
+    if(!secureStorageReady||securePrefs==null){
+      new AlertDialog.Builder(this).setTitle("SECURE STORAGE UNAVAILABLE")
+        .setMessage("Android could not initialise encrypted key storage. The access key has not been saved in plain text. Restart the app and try again.")
+        .setPositiveButton("OK",null).show();return;
+    }
     EditText e=new EditText(this);e.setSingleLine(true);e.setHint("Existing private access key");e.setInputType(129);
     new AlertDialog.Builder(this).setTitle("Secure NEXUS connection")
       .setMessage("Enter your existing PHOENIX control access key. It is stored only on this phone.")
       .setView(e).setPositiveButton("CONNECT",(d,w)->{String x=e.getText().toString().trim();if(x.length()<24){promptToken();return;}
-        token=x;getSharedPreferences(PREFS,0).edit().putString("control_token",x).apply();showPage(0);startPolling();})
+        token=x;securePrefs.edit().putString("control_token",x).apply();showPage(0);startPolling();})
       .setNegativeButton("LATER",(d,w)->showPage(0)).show();
   }
   private void showPage(int which){
