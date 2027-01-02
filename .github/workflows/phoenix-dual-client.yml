@@ -43,6 +43,8 @@ jobs:
           Path("/tmp/phoenix-web-inline.js").write_text("\n".join(scripts), encoding="utf-8")
           PY
           node --check /tmp/phoenix-web-inline.js
+      - name: Package website source
+        run: zip -qr phoenix-website-source.zip web/
       - name: Compile native PHOENIX Android app
         working-directory: pocket-bridge-android
         run: gradle :control-app:assembleDebug --no-daemon
@@ -55,5 +57,11 @@ jobs:
         with:
           name: phoenix-intelligence-3-pro-dual-client-apk
           path: pocket-bridge-android/control-app/build/outputs/apk/debug/control-app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: phoenix-intelligence-3-pro-website-source
+          path: phoenix-website-source.zip
           if-no-files-found: error
           retention-days: 14
