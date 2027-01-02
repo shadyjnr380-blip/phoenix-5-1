@@ -1,22 +1,27 @@
 from __future__ import annotations
 
+import importlib
 import sqlite3
+import sys
 import time
+from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from web import control_api
-
 
 def setup_client(tmp_path, monkeypatch):
-    monkeypatch.setattr(control_api, "DB_PATH", tmp_path / "market-feed.sqlite3")
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     monkeypatch.setenv("ENGINE30_FEED_INGEST_TOKEN", "test-market-feed-key")
-    control_api._init_db()
-    return TestClient(control_api.app)
+    monkeypatch.setenv("ENGINE30_CONTROL_TOKEN", "test-control-token-for-feed-tests")
+    sys.modules.pop("control_api", None)
+    api = importlib.import_module("control_api")
+    monkeypatch.setattr(api, "DB_PATH", tmp_path / "market-feed.sqlite3")
+    api._init_db()
+    return api, TestClient(api.app)
 
 
 def test_demo_and_live_pairs_are_stored_in_separate_partitions(tmp_path, monkeypatch):
-    client=setup_client(tmp_path,monkeypatch)
+    api,client=setup_client(tmp_path,monkeypatch)
     now_ms=int(time.time()*1000)
     headers={"X-Feed-Key":"test-market-feed-key"}
     feeds=[
@@ -32,7 +37,7 @@ def test_demo_and_live_pairs_are_stored_in_separate_partitions(tmp_path, monkeyp
         assert response.status_code==200
         assert response.json()["accepted"]==1
         assert response.json()["feeds"][0]["status"]=="CONNECTED"
-    with sqlite3.connect(control_api.DB_PATH) as db:
+    with sqlite3.connect(api.DB_PATH) as db:
         rows=db.execute("SELECT market_mode,symbol,price FROM market_ticks ORDER BY market_mode").fetchall()
         heartbeats=db.execute("SELECT market_mode,symbol,timeframe_s FROM market_feed_heartbeats ORDER BY market_mode").fetchall()
     assert rows==[("DEMO","EURUSD_OTC",1.05),("LIVE","GBPJPY",190.25)]
