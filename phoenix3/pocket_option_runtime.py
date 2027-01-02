@@ -113,6 +113,9 @@ def feed_status(account_mode="DEMO", symbol="EURUSD_OTC"):
         heartbeat_age = now_ms-int(datetime.fromisoformat(heartbeat["last_seen_at"]).timestamp()*1000)
     except (TypeError,ValueError):
         return {"status":"STALE / OFFLINE","detail":"Feed heartbeat timestamp is invalid."}
+    host = str(heartbeat["websocket_host"]).lower()
+    if not (host == "po.market" or host.endswith(".po.market") or host == "pocketoption.com" or host.endswith(".pocketoption.com")):
+        return {"status":"REJECTED","detail":"Unexpected Pocket Option WebSocket host."}
     if not heartbeat["authenticated"] or not heartbeat["websocket_connected"] or tick_age < -5000 or tick_age > 20000 or heartbeat_age > 30000:
         return {"status":"STALE / OFFLINE","detail":f"{mode} {market} feed is stale or unauthenticated."}
     return {"status":"CONNECTED","detail":f"Pocket Option {mode} {market} feed fresh ({tick_age} ms old)."}
