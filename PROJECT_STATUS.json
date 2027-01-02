@@ -1,0 +1,10 @@
+{
+  "project": "PHOENIX INTELLIGENCE 3.0 PRO",
+  "independent": true,
+  "backend_included": false,
+  "applicationId": "com.vin.phoenixintelligence",
+  "versionName": "3.0.0",
+  "versionCode": 300,
+  "ui": "Kotlin + Jetpack Compose",
+  "apk_status": "not compiled: Android SDK and Gradle unavailable in execution environment"
+}
