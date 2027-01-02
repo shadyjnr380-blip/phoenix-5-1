@@ -38,3 +38,5 @@ dependencies {
     implementation 'androidx.security:security-crypto:1.1.0-alpha06'
     debugImplementation 'androidx.compose.ui:ui-tooling'
 }
+
+// Native Compose interface; no WebView UI runtime.
