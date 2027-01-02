@@ -443,7 +443,7 @@ public class MainActivity extends Activity {
             }
             if (node instanceof String) {
                 String value = (String) node;
-                if (value.matches("(?i)EURUSD(_otc|-OTC)?")) return "asset:" + value;
+                if (isSupportedSymbol(value)) return "asset:" + value.toUpperCase(java.util.Locale.US);
                 return "string_length:" + value.length();
             }
             if (node instanceof Number) return "number";
@@ -487,6 +487,14 @@ public class MainActivity extends Activity {
             addMeta("socket_close", socketHost + ":" + code);
         }
 
+        private boolean isSupportedSymbol(String raw) {
+            if (raw == null) return false;
+            String symbol = raw.trim().toUpperCase(java.util.Locale.US);
+            // Pocket Option forex symbols are six-letter currency pairs, optionally
+            // suffixed with _OTC. Accept only a bounded, unambiguous symbol token.
+            return symbol.matches("[A-Z]{6}(_OTC)?");
+        }
+
         private JSONObject extractTick(Object node, int depth) {
             if (node == null || depth > 9) return null;
             if (node instanceof JSONArray) {
@@ -495,10 +503,10 @@ public class MainActivity extends Activity {
                     String symbol = a.optString(0, "");
                     double ts = a.optDouble(1, 0);
                     double price = a.optDouble(2, Double.NaN);
-                    if ("EURUSD_otc".equalsIgnoreCase(symbol) && ts > 0
+                    if (isSupportedSymbol(symbol) && ts > 0
                             && !Double.isNaN(price) && !Double.isInfinite(price) && price > 0) {
                         JSONObject tick = new JSONObject();
-                        try { tick.put("symbol", "EURUSD_otc").put("timestamp", ts).put("price", price); }
+                        try { tick.put("symbol", symbol.trim().toUpperCase(java.util.Locale.US)).put("timestamp", ts).put("price", price); }
                         catch (JSONException ignored) { return null; }
                         return tick;
                     }
@@ -512,10 +520,10 @@ public class MainActivity extends Activity {
                 String symbol = o.optString("symbol", o.optString("asset", ""));
                 double ts = o.optDouble("timestamp", o.optDouble("time", o.optDouble("ts", 0)));
                 double price = o.optDouble("price", o.optDouble("rate", Double.NaN));
-                if ("EURUSD_otc".equalsIgnoreCase(symbol) && ts > 0
+                if (isSupportedSymbol(symbol) && ts > 0
                         && !Double.isNaN(price) && !Double.isInfinite(price) && price > 0) {
                     JSONObject tick = new JSONObject();
-                    try { tick.put("symbol", "EURUSD_otc").put("timestamp", ts).put("price", price); }
+                    try { tick.put("symbol", symbol.trim().toUpperCase(java.util.Locale.US)).put("timestamp", ts).put("price", price); }
                     catch (JSONException ignored) { return null; }
                     return tick;
                 }
@@ -535,11 +543,11 @@ public class MainActivity extends Activity {
                 if (timestamp > 1e15) timestamp /= 1000.0;
                 if (timestamp > 0 && !Double.isNaN(price) && !Double.isInfinite(price) && price > 0) {
                     latest = new JSONObject();
-                    latest.put("symbol", "EURUSD_otc");
+                    latest.put("symbol", tick.optString("symbol", ""));
                     latest.put("timestamp", timestamp);
                     latest.put("price", price);
                     latest.put("receivedAt", System.currentTimeMillis());
-                    latest.put("source", "Pocket Option DEMO WebSocket");
+                    latest.put("source", "Pocket Option WebSocket; account mode unverified");
                     parsedPriceTickCount++;
                     add("price_tick", latest);
                 }
@@ -547,7 +555,7 @@ public class MainActivity extends Activity {
         }
 
         private void addHistory(JSONObject data) {
-            if (data == null || !"EURUSD_otc".equalsIgnoreCase(data.optString("asset"))) return;
+            if (data == null || !isSupportedSymbol(data.optString("asset", data.optString("symbol", "")))) return;
             int period = data.optInt("period", 0);
             JSONArray raw = data.optJSONArray("candles");
             if (raw == null) raw = data.optJSONArray("history");
@@ -576,7 +584,7 @@ public class MainActivity extends Activity {
             if (candles.length() > 0) {
                 JSONObject history = new JSONObject();
                 try {
-                    history.put("symbol", "EURUSD_otc").put("period", period).put("candles", candles);
+                    history.put("symbol", data.optString("asset", data.optString("symbol", "")).trim().toUpperCase(java.util.Locale.US)).put("period", period).put("candles", candles);
                     add("history_candles", history);
                 } catch (JSONException ignored) {}
             }
