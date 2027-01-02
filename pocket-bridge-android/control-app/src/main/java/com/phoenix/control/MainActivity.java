@@ -178,9 +178,39 @@ public final class MainActivity extends Activity {
     LinearLayout act=panel();add(act,txt("LIVE ACTIVITY",13,WHITE,true));gap(act,7);
     activityV=txt("Waiting for live backend events…",12,MUTED,false);add(act,activityV);
     updatedV=txt("Last refresh: —",10,MUTED,false);gap(act,9);add(act,updatedV);content.addView(act);
+    LinearLayout perf=panel();add(perf,txt("VERIFIED PERFORMANCE SNAPSHOT",13,WHITE,true));gap(perf,6);
+    TextView performanceV=txt("Loading recorded outcomes…",11,MUTED,false);add(perf,performanceV);
+    content.addView(perf);loadPerformanceSnapshot(performanceV);
     LinearLayout msg=panel();add(msg,txt("IMPORTANT MESSAGES",13,WHITE,true));gap(msg,5);
     add(msg,txt("Discovery alerts will appear here when the brain publishes verified technique or combination findings. No discovery feed is currently exposed by the backend.",11,MUTED,false));
     TextView open=chip("OPEN MESSAGE CENTRE  →",GOLD);gap(msg,10);add(msg,open);open.setOnClickListener(v->showInbox());content.addView(msg);
+  }
+  private void loadPerformanceSnapshot(TextView target){
+    if(token.isEmpty()){target.setText("Connect the private backend key to calculate performance from recorded outcomes.");return;}
+    io.execute(()->{String summary;int tint=MUTED;
+      try{
+        JSONObject response=request("/api/predictions","GET",null);
+        JSONArray items=response.optJSONArray("items");if(items==null)items=response.optJSONArray("predictions");
+        int wins=0,losses=0,pending=0,ties=0,total=items==null?0:items.length();
+        if(items!=null)for(int i=0;i<items.length();i++){
+          JSONObject item=items.optJSONObject(i);if(item==null)continue;
+          String outcome=item.optString("outcome",item.optString("result","PENDING")).toUpperCase();
+          if(outcome.contains("WIN"))wins++;
+          else if(outcome.contains("LOSS"))losses++;
+          else if(outcome.contains("TIE")||outcome.contains("DRAW")||outcome.contains("REFUND"))ties++;
+          else pending++;
+        }
+        int settled=wins+losses;String rate=settled==0?"—":String.format(java.util.Locale.US,"%.1f%%",(100.0*wins/settled));
+        summary="RECORDED  "+total+"     •     SETTLED  "+settled+"\n"+
+          "WINS  "+wins+"       LOSSES  "+losses+"       PENDING  "+pending+
+          (ties>0?"       TIES  "+ties:"")+"\n\n"+
+          "Observed win rate (wins ÷ wins + losses):  "+rate+
+          "\nPending and tied outcomes are excluded. Historical results are not a forecast.";
+        tint=settled==0?MUTED:BLUE;
+      }catch(Exception e){summary="Performance data unavailable: "+e.getMessage();}
+      final String value=summary;final int color=tint;
+      runOnUiThread(()->{if(target.getParent()!=null){target.setText(value);target.setTextColor(color);}});
+    });
   }
   private void brainPage(){
     LinearLayout p=panel();add(p,txt("ONEBRAIN",20,WHITE,true));gap(p,4);
