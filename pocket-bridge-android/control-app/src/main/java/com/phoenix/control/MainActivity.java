@@ -133,7 +133,7 @@ public final class MainActivity extends Activity {
     add(q,txt("New techniques should be promoted only after unseen-data validation. A promising candidate is not automatically the active strategy.",11,MUTED,false));content.addView(q);
     LinearLayout z=panel();add(z,txt("LIVE LEARNING ACTIVITY",13,WHITE,true));gap(z,7);
     activityV=txt("Waiting for canonical learning-worker status…",12,MUTED,false);add(z,activityV);content.addView(z);
-    add(content,chip("REFRESH BRAIN STATUS",BLUE)).setOnClickListener(v->refreshLive());
+    TextView refresh=chip("REFRESH BRAIN STATUS",BLUE);add(content,refresh);refresh.setOnClickListener(v->refreshLive());
   }
   private void predictionsPage(){
     LinearLayout p=panel();add(p,txt("PREDICTION JOURNAL",17,WHITE,true));gap(p,4);
@@ -154,7 +154,7 @@ public final class MainActivity extends Activity {
     botV=txt("Telegram status: checking…",13,BLUE,true);add(p,botV);content.addView(p);
     LinearLayout q=panel();add(q,txt("DELIVERY CONTROL",13,WHITE,true));gap(q,7);
     add(q,txt("The current backend endpoint couples its prediction switch to the brain signal worker. To protect the brain, NEXUS will not toggle that endpoint as if it controlled Telegram delivery alone.",11,MUTED,false));content.addView(q);
-    add(content,chip("REFRESH BOT STATUS",BLUE)).setOnClickListener(v->refreshLive());
+    TextView refresh=chip("REFRESH BOT STATUS",BLUE);add(content,refresh);refresh.setOnClickListener(v->refreshLive());
   }
   private void showInbox(){
     new AlertDialog.Builder(this).setTitle("IMPORTANT MESSAGES")
