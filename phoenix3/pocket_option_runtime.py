@@ -121,10 +121,15 @@ def feed_status(account_mode="DEMO", symbol="EURUSD_OTC"):
     return {"status":"CONNECTED","detail":f"Pocket Option {mode} {market} feed fresh ({tick_age} ms old)."}
 
 
-def load_verified_candles(account_mode="DEMO", symbol="EURUSD_OTC"):
-    """Return verified candles for one isolated Pocket Option account-mode and symbol partition."""
+def load_verified_candles(account_mode="DEMO", symbol="EURUSD_OTC", timeframe_s=900):
+    """Return M1 execution bars and the selected chart timeframe for one isolated feed."""
     mode, market = str(account_mode).upper(), str(symbol).upper()
-    if mode not in {"DEMO","LIVE"} or not __import__("re").fullmatch(r"[A-Z]{6}(_OTC)?", market):
+    try:
+        selected_period = int(timeframe_s)
+    except (TypeError, ValueError):
+        return pd.DataFrame(), pd.DataFrame()
+    if (mode not in {"DEMO","LIVE"} or not __import__("re").fullmatch(r"[A-Z]{6}(_OTC)?", market)
+            or selected_period not in {60,300,900,1800,3600,14400,86400}):
         return pd.DataFrame(), pd.DataFrame()
     with _db() as con:
         try:
@@ -154,18 +159,17 @@ def load_verified_candles(account_mode="DEMO", symbol="EURUSD_OTC"):
     history_m15_parts = []
     if history:
         hdf = pd.DataFrame([dict(row) for row in history])
-        for period in (60, 900):
+        for period in {60, selected_period}:
             part = hdf[hdf["timeframe_s"] == period].copy()
             if part.empty:
                 continue
             part["timestamp"] = pd.to_datetime(part["timestamp_s"], unit="s", utc=True)
             part = part.set_index("timestamp")[["open", "high", "low", "close"]].sort_index()
+            part = part[(part.index + pd.Timedelta(seconds=period)) <= current_minute]
             if period == 60:
-                part = part[(part.index + pd.Timedelta(seconds=60)) <= current_minute]
                 m1_parts.append(part)
             else:
-                part.index = part.index + pd.Timedelta(seconds=900)
-                part = part[part.index <= current_minute]
+                part.index = part.index + pd.Timedelta(seconds=period)
                 history_m15_parts.append(part)
     if ticks:
         frame = pd.DataFrame([(int(row["timestamp_ms"]), float(row["price"])) for row in ticks], columns=["timestamp_ms", "price"])
@@ -194,16 +198,17 @@ def load_verified_candles(account_mode="DEMO", symbol="EURUSD_OTC"):
     m1 = m1[["open", "high", "low", "close"]].dropna()
     if m1.empty:
         return m1, pd.DataFrame()
-    m15_live = m1.resample("15min", label="right", closed="left").agg(
+    rule = f"{selected_period}s"
+    chart_live = m1.resample(rule, label="right", closed="left").agg(
         {"open": "first", "high": "max", "low": "min", "close": "last"}
     )
-    counts = m1["close"].resample("15min", label="right", closed="left").count()
-    m15_live = m15_live[counts == 15].dropna()
-    m15_parts = history_m15_parts + ([m15_live] if not m15_live.empty else [])
-    m15 = pd.concat(m15_parts).sort_index() if m15_parts else pd.DataFrame()
-    if not m15.empty:
-        m15 = m15[~m15.index.duplicated(keep="last")].dropna()
-    return m1, m15
+    counts = m1["close"].resample(rule, label="right", closed="left").count()
+    chart_live = chart_live[counts == selected_period // 60].dropna()
+    chart_parts = history_m15_parts + ([chart_live] if not chart_live.empty else [])
+    chart = pd.concat(chart_parts).sort_index() if chart_parts else pd.DataFrame()
+    if not chart.empty:
+        chart = chart[~chart.index.duplicated(keep="last")].dropna()
+    return m1, chart
 
 
 def _has_champion():
