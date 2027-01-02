@@ -120,6 +120,19 @@ class PhoenixTelegramBot:
             log.warning("Telegram notification setting unavailable; prediction delivery paused (%s)", type(exc).__name__)
             return False
 
+    async def set_predictions_enabled(self, client, enabled):
+        """Use the private owner chat to change the shared canonical switch."""
+        if not self.canonical_api or not self.canonical_token:
+            return {"ok": False, "message": "Canonical API credentials are not configured."}
+        response = await client.post(
+            f"{self.canonical_api}/api/telegram/predictions-switch",
+            headers={"X-Phoenix-Telegram-Key": self.canonical_token},
+            json={"enabled": bool(enabled)},
+            timeout=15.0,
+        )
+        response.raise_for_status()
+        return response.json()
+
     async def predictions(self, client):
         """Read only canonical journal records; never infer inside the Telegram process."""
         if not self.canonical_api or not self.canonical_token:
@@ -317,7 +330,19 @@ class PhoenixTelegramBot:
             await self.send(client, chat_id, "PHOENIX 3.0 PRO delivery client is active. Reading the canonical prediction service only.")
             await self.send(client, chat_id, self.availability_status_text())
         elif command == "/help":
-            await self.send(client, chat_id, "Commands: /start — activate/check service; /status — feed and model status; /last — latest forecast; /results — settled paper outcomes; /diagnostics — verified win/loss patterns by market condition. PHOENIX 3.0 PRO reads the canonical backend; it does not run a separate predictor.")
+            await self.send(client, chat_id, "Commands: /start — activate/check service; /status — feed and model status; /predictions_on — enable canonical paper signal selection and alerts; /predictions_off — pause new signals and alerts; /last — latest forecast; /results — settled paper outcomes; /diagnostics — verified win/loss patterns by market condition. PHOENIX 3.0 PRO reads the canonical backend; it does not run a separate predictor.")
+        elif command in ("/predictions_on", "/on"):
+            try:
+                result = await self.set_predictions_enabled(client, True)
+                await self.send(client, chat_id, "PHOENIX 3.0 PRO • PREDICTIONS ON\n" + str(result.get("message", "Canonical prediction switch enabled.")) + "\nThe worker will wait for a fresh verified feed and validated model; no forced signals.")
+            except Exception as exc:
+                await self.send(client, chat_id, f"PHOENIX 3.0 PRO • SWITCH NOT CONFIRMED\n{type(exc).__name__}; the canonical setting may be unchanged.")
+        elif command in ("/predictions_off", "/off"):
+            try:
+                result = await self.set_predictions_enabled(client, False)
+                await self.send(client, chat_id, "PHOENIX 3.0 PRO • PREDICTIONS OFF\n" + str(result.get("message", "New signal selection and alerts paused.")))
+            except Exception as exc:
+                await self.send(client, chat_id, f"PHOENIX 3.0 PRO • SWITCH NOT CONFIRMED\n{type(exc).__name__}; check /status before assuming the setting changed.")
         elif command == "/status":
             await self.send(client, chat_id, self.status_text())
         elif command == "/last":
