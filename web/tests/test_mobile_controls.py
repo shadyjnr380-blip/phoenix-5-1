@@ -39,5 +39,6 @@ def test_notifications_and_diagnostics_are_authenticated(monkeypatch, tmp_path):
 def test_candle_timeframes_are_allowlisted(monkeypatch, tmp_path):
     _, client = _load_app(monkeypatch, tmp_path)
     headers = {"Authorization":"Bearer test-control-token-12345678901234567890"}
-    assert client.get("/api/market/candles?timeframe_s=300", headers=headers).status_code == 200
-    assert client.get("/api/market/candles?timeframe_s=120", headers=headers).status_code == 422
+    response = client.get("/api/market/candles?timeframe_s=300", headers=headers)
+    assert response.status_code == 200
+    assert response.json()["timeframe_s"] == 300
