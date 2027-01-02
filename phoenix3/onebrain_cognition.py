@@ -50,8 +50,29 @@ def _independent_critique(
     test = model_research.get("locked_chronological_test") or {}
     balanced = test.get("balanced_accuracy_pct")
     rows = int(test.get("rows") or 0)
+    # A model must beat transparent baselines on the same locked rows;
+    # merely exceeding the three-class chance level is not enough.
+    baselines = model_research.get("locked_test_baselines") or {}
+    comparable_baselines = {
+        name: result for name, result in baselines.items()
+        if isinstance(result, dict)
+        and result.get("balanced_accuracy_pct") is not None
+    }
+    strongest_baseline_name = None
+    strongest_baseline_score = None
+    if comparable_baselines:
+        strongest_baseline_name, strongest_baseline = max(
+            comparable_baselines.items(),
+            key=lambda item: float(item[1]["balanced_accuracy_pct"]),
+        )
+        strongest_baseline_score = float(strongest_baseline["balanced_accuracy_pct"])
     model_id = f"{symbol}:historical-model-edge"
     if balanced is not None and rows >= 50:
+        model_score = float(balanced)
+        baseline_beaten = (
+            strongest_baseline_score is None
+            or model_score > strongest_baseline_score
+        )
         hypotheses.append({
             "id": model_id,
             "claim": "The selected historical model may contain information about the next M15 bar.",
@@ -61,18 +82,34 @@ def _independent_critique(
                 "locked_test_macro_f1_pct": test.get("macro_f1_pct"),
                 "locked_test_log_loss": test.get("log_loss"),
                 "locked_test_brier_score": test.get("brier_score"),
+                "locked_test_baselines": comparable_baselines,
+                "strongest_baseline_name": strongest_baseline_name,
+                "strongest_baseline_balanced_accuracy_pct": strongest_baseline_score,
+                "balanced_accuracy_margin_over_strongest_baseline_pct_points": (
+                    round(model_score - strongest_baseline_score, 4)
+                    if strongest_baseline_score is not None else None
+                ),
             },
         })
+        counter_evidence = [
+            "One chronological holdout can be affected by the specific market regime in that period.",
+            "A point estimate does not show uncertainty or statistical significance.",
+            "Balanced accuracy alone does not prove calibration, profitability, or resilience to spreads and execution costs.",
+            "The historical feed is Dukascopy BID FX, not Pocket Option OTC.",
+        ]
+        if not baseline_beaten:
+            counter_evidence.append(
+                "The model did not beat the strongest simple baseline on the identical locked test rows."
+            )
         challenges.append({
             "hypothesis_id": model_id,
-            "counter_evidence": [
-                "One chronological holdout can be affected by the specific market regime in that period.",
-                "A point estimate does not show uncertainty or statistical significance.",
-                "Balanced accuracy alone does not prove calibration, profitability, or resilience to spreads and execution costs.",
-                "The historical feed is Dukascopy BID FX, not Pocket Option OTC.",
-            ],
-            "verdict": "NEEDS_REPLICATION" if float(balanced) > (100.0 / 3.0) else "NOT_SUPPORTED_BY_CURRENT_TEST",
-            "next_test": "Run repeated walk-forward evaluations on later untouched periods, report uncertainty intervals and calibration, then evaluate costs separately on the exact target feed.",
+            "counter_evidence": counter_evidence,
+            "verdict": (
+                "NEEDS_REPLICATION"
+                if baseline_beaten and model_score > (100.0 / 3.0)
+                else "NOT_SUPPORTED_BY_CURRENT_TEST"
+            ),
+            "next_test": "Run repeated walk-forward evaluations on later untouched periods, require improvement over identical-row baselines, report uncertainty intervals and calibration, then evaluate costs separately on the exact target feed.",
         })
 
     if not hypotheses:
