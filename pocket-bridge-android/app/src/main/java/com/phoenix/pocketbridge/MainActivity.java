@@ -525,6 +525,7 @@ public class MainActivity extends Activity {
             if (raw == null) raw = data.optJSONArray("history");
             if ((period != 60 && period != 300 && period != 900 && period != 1800
                     && period != 3600 && period != 14400 && period != 86400) || raw == null) return;
+            selectedTimeframeSeconds = period;
             JSONArray candles = new JSONArray();
             for (int i = 0; i < raw.length() && i < 1500; i++) {
                 JSONArray row = raw.optJSONArray(i);
