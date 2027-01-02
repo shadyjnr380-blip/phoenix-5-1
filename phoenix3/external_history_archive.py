@@ -163,7 +163,9 @@ def _fetch_month(symbol: str, start: date, end: date) -> pd.DataFrame:
         except (TypeError, ValueError, AttributeError):
             continue
         values = [row[k] for k in ("open", "high", "low", "close")]
-        if pd.isna(timestamp) or timestamp.minute % 15 or timestamp.second or timestamp.microsecond:
+        if (pd.isna(timestamp) or timestamp < pd.Timestamp(start, tz="UTC")
+                or timestamp >= pd.Timestamp(end, tz="UTC")
+                or timestamp.minute % 15 or timestamp.second or timestamp.microsecond):
             continue
         if not all(pd.notna(v) and v > 0 for v in values):
             continue
