@@ -458,7 +458,7 @@ public class MainActivity extends Activity {
             }
             if (node instanceof String) {
                 String value = (String) node;
-                if (value.matches("(?i)EURUSD(_otc|-OTC)?")) return "asset:" + value;
+                if (isValidSymbol(value)) return "asset:" + value.toUpperCase(java.util.Locale.US);
                 return "string_length:" + value.length();
             }
             if (node instanceof Number) return "number";
