@@ -328,6 +328,15 @@ def _has_locked_month_history(m15):
     return locked_rows >= 50 and development_rows >= 500
 
 
+def _candidate_data_ready(m1, m15):
+    """Candidate training requires matching OTC M15 context and M1 execution history."""
+    return bool(
+        len(m15) >= MIN_M15_BARS
+        and len(m1) >= MIN_M15_BARS * 15
+        and _has_locked_month_history(m15)
+    )
+
+
 def _candidate_passes(report):
     metrics = report.get("forced_direction_test", {})
     wins = int(metrics.get("wins", 0) or 0)
@@ -435,7 +444,7 @@ def _training_loop():
                 _training_stop.wait(300)
                 continue
 
-            if len(m1) < MIN_M15_BARS * 15 or not _has_locked_month_history(m15):
+            if not _candidate_data_ready(m1, m15):
                 detail = (
                     f"Historical archive review completed on {len(m15)} M15 bars and "
                     f"{len(m1)} M1 execution bars. Candidate training requires "
