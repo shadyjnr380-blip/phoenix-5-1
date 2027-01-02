@@ -8,6 +8,10 @@ import androidx.activity.compose.setContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -53,6 +57,7 @@ private val Panel = Color(0xFF101F35)
 private val Edge = Color(0xFF294363)
 private val Gold = Color(0xFFE8BC62)
 private val GoldLight = Color(0xFFFFE4A5)
+private val SoftPink = Color(0xFFFF8EC7)
 private val Green = Color(0xFF35E68B)
 private val Red = Color(0xFFFF6074)
 private val Muted = Color(0xFF93A8C5)
@@ -429,7 +434,7 @@ private fun LoginScreen(loading: Boolean, error: String, onLogin: (String) -> Un
             Text("PHOENIX INTELLIGENCE", color = GoldLight, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 2.sp, textAlign = TextAlign.Center)
             Text("3.0 PRO", color = White, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 4.sp)
             Spacer(Modifier.height(12.dp))
-            Text("TRADE  •  PREDICT  •  WIN", color = Muted, fontSize = 9.sp, letterSpacing = 2.sp)
+            Text("MARKET INTELLIGENCE  •  POWERED BY VIN", color = Muted, fontSize = 9.sp, letterSpacing = 2.sp)
             Spacer(Modifier.height(36.dp))
             if (splash) {
                 CircularProgressIndicator(color = Gold, strokeWidth = 2.dp, modifier = Modifier.size(27.dp))
@@ -500,8 +505,8 @@ private fun HomeScreen(state: PhoenixState, timeframe: Int, error: String, modif
         }
         item {
             Column {
-                Text("WELCOME BACK,", color = Muted, fontSize = 9.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
-                Text("TRADER", color = White, fontSize = 30.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp)
+                Text("WELCOME BACK,", color = SoftPink, fontSize = 9.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
+                Text("CARLVIN", color = White, fontSize = 30.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp)
             }
         }
         item { HeroPanel() }
@@ -520,7 +525,7 @@ private fun HomeScreen(state: PhoenixState, timeframe: Int, error: String, modif
                 InfoPanel("LATEST SIGNAL", state.signal, state.signalDetail, Modifier.weight(1f), state.signal == "BUY" || state.signal == "SELL")
             }
         }
-        item { ChartPanel(state, timeframe, onTimeframe) }
+        item { if (state.candles.isNotEmpty()) ChartPanel(state, timeframe, onTimeframe) else MarketOverviewPanel(state) }
         item {
             Surface(
                 color = Color(0xFF1A2332), shape = RoundedCornerShape(18.dp),
@@ -539,32 +544,33 @@ private fun HomeScreen(state: PhoenixState, timeframe: Int, error: String, modif
         }
         if (error.isNotBlank()) item { Text(error, color = Red, fontSize = 9.sp) }
         item { LuxuryButton("REFRESH INTELLIGENCE", onRefresh, Modifier.fillMaxWidth(), "↻") }
-        item { Text("PAPER / DEMO MONITORING ONLY  ·  NO AUTOMATIC TRADE EXECUTION", color = Muted, fontSize = 8.sp, letterSpacing = .6.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()) }
+        item { Text("SIMULATED MARKET MONITORING ONLY  ·  NO AUTOMATIC TRADE EXECUTION", color = Muted, fontSize = 8.sp, letterSpacing = .6.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()) }
     }
 }
 
 @Composable
 private fun HeroPanel() {
+    val glow = rememberInfiniteTransition(label = "hero-glow").animateFloat(initialValue = .08f, targetValue = .25f, animationSpec = infiniteRepeatable(tween(2600), RepeatMode.Reverse), label = "hero-pulse").value
     Surface(
         shape = RoundedCornerShape(23.dp),
         color = Color.Transparent,
         border = androidx.compose.foundation.BorderStroke(1.dp, Gold.copy(alpha = .55f)),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Box(Modifier.background(Brush.linearGradient(listOf(Color(0xFF1B3455), Color(0xFF111C31), Color(0xFF241D25))))) {
+        Box(Modifier.background(Brush.linearGradient(listOf(Color(0xFF1B3455), Color(0xFF111C31), Color(0xFF351D32))))) {
             Canvas(Modifier.matchParentSize()) {
-                drawCircle(Gold.copy(alpha = .07f), radius = size.width * .44f, center = Offset(size.width * .88f, size.height * .48f))
-                drawCircle(Gold.copy(alpha = .22f), radius = size.width * .30f, center = Offset(size.width * .88f, size.height * .48f), style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
+                drawCircle(SoftPink.copy(alpha = glow), radius = size.width * .44f, center = Offset(size.width * .88f, size.height * .48f))
+                drawCircle(SoftPink.copy(alpha = glow + .10f), radius = size.width * .30f, center = Offset(size.width * .88f, size.height * .48f), style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
                 drawCircle(Gold.copy(alpha = .13f), radius = size.width * .23f, center = Offset(size.width * .88f, size.height * .48f), style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
             }
             Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("PHOENIX INTELLIGENCE 3.0 PRO", color = GoldLight, fontSize = 7.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.1.sp)
                     Spacer(Modifier.height(9.dp))
-                    Text("TRADE WITH", color = White, fontSize = 17.sp, fontWeight = FontWeight.Black, letterSpacing = .5.sp)
+                    Text("MARKET", color = White, fontSize = 17.sp, fontWeight = FontWeight.Black, letterSpacing = .5.sp)
                     Text("INTELLIGENCE.", color = GoldLight, fontSize = 18.sp, fontWeight = FontWeight.Black, letterSpacing = .3.sp)
                     Spacer(Modifier.height(8.dp))
-                    Text("Precision insights. Disciplined decisions. One unified intelligence core.", color = Muted, fontSize = 9.sp, lineHeight = 14.sp)
+                    Text("A premium command centre for verified market insight and disciplined decisions.", color = Muted, fontSize = 9.sp, lineHeight = 14.sp)
                     Spacer(Modifier.height(13.dp))
                     Text("♛  POWERED BY VIN", color = GoldLight, fontSize = 8.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                 }
@@ -590,7 +596,7 @@ private fun MarketStrength(name: String, sub: String, animal: String, accent: Co
     ) {
         Box(Modifier.background(Brush.linearGradient(listOf(accent.copy(alpha = .12f), Navy, Night)))) {
             Column(Modifier.padding(13.dp)) {
-                AnimalMark(accent, Modifier.size(50.dp))
+                AnimalPortrait(isBull = name == "BULL", accent = accent, modifier = Modifier.size(58.dp))
                 Text(name, color = accent, fontSize = 15.sp, fontWeight = FontWeight.Black, letterSpacing = 1.2.sp)
                 Text(sub, color = Muted, fontSize = 8.sp, letterSpacing = 1.sp)
                 Spacer(Modifier.weight(1f))
@@ -680,7 +686,7 @@ private fun OneBrainScreen(state: PhoenixState, modifier: Modifier) {
             PremiumCard {
                 Text("LEARNING STATUS", color = Muted, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                 Spacer(Modifier.height(9.dp))
-                Text(state.learningStatus.uppercase(), color = GoldLight, fontSize = 19.sp, fontWeight = FontWeight.Black)
+                Text(learningDisplayLabel(state.learningStatus, state.learningDetail), color = GoldLight, fontSize = 17.sp, fontWeight = FontWeight.Black)
                 Text(state.learningDetail, color = Muted, fontSize = 10.sp)
                 Spacer(Modifier.height(16.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -832,7 +838,7 @@ private fun DiagnosticsScreen(state: PhoenixState, busy: Boolean, error: String,
         if (state.diagnostics.isEmpty()) item { PremiumCard { Text("Run a check for gateway, database, Pocket Bridge, OTC feed, Prediction Brain, champion model, learning engine and Telegram.", color = Muted, fontSize = 9.sp) } }
         else items(state.diagnostics) { d -> PremiumCard {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) { Text(d.name, color = White, fontSize = 10.sp, fontWeight = FontWeight.Bold); Text(d.detail, color = Muted, fontSize = 8.sp) }
+                Column(Modifier.weight(1f)) { Text(d.name, color = White, fontSize = 10.sp, fontWeight = FontWeight.Bold); Text(if (d.name.contains("Learning", true) && (d.status.contains("ARCHIVE", true) || d.detail.contains("archive", true))) "Learning with non-live data · "+d.detail else d.detail, color = Muted, fontSize = 8.sp) }
                 StatusPill(d.status, d.status in listOf("ONLINE", "HEALTHY", "CONNECTED", "READY"))
             }
         } }
@@ -870,8 +876,8 @@ private fun SafetyScreen(modifier: Modifier) {
     Column(modifier.fillMaxSize().padding(17.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         PageHeader("TRADING SAFETY", "PROTECTED SETTINGS · VIEW ONLY")
         PremiumCard {
-            Text("PAPER / DEMO MODE", color = Green, fontSize = 15.sp, fontWeight = FontWeight.Black)
-            Text("No broker order execution is provided. The app does not change trading risk limits.", color = Muted, fontSize = 9.sp)
+            Text("SIMULATED TRADING MODE", color = Green, fontSize = 15.sp, fontWeight = FontWeight.Black)
+            Text("This app monitors market signals only. It does not place trades or move real money.", color = Muted, fontSize = 9.sp)
         }
         PremiumCard {
             Text("PROTECTED GUARDRAILS", color = GoldLight, fontSize = 10.sp, fontWeight = FontWeight.Bold)
@@ -939,18 +945,19 @@ private fun IconButtonLuxury(glyph: String, onClick: () -> Unit) {
 
 @Composable
 private fun BullBearBackdrop(scene: Int) {
+    val pulse = rememberInfiniteTransition(label = "ambient-glow").animateFloat(initialValue = .035f, targetValue = .10f, animationSpec = infiniteRepeatable(tween(4200), RepeatMode.Reverse), label = "ambient-pulse").value
     val palettes = listOf(
-        listOf(Color(0xFF153D3A), Color(0xFF17243B), Color(0xFF401E28)),
-        listOf(Color(0xFF14304B), Color(0xFF111B32), Color(0xFF4A2527)),
-        listOf(Color(0xFF203A28), Color(0xFF101B2D), Color(0xFF50251D)),
-        listOf(Color(0xFF162B48), Color(0xFF171C31), Color(0xFF3B1D37)),
-        listOf(Color(0xFF26354C), Color(0xFF0D1729), Color(0xFF4B2D1C))
+        listOf(Color(0xFF153D3A), Color(0xFF17243B), Color(0xFF4A203A)),
+        listOf(Color(0xFF14304B), Color(0xFF111B32), Color(0xFF542744)),
+        listOf(Color(0xFF203A28), Color(0xFF101B2D), Color(0xFF4A2442)),
+        listOf(Color(0xFF162B48), Color(0xFF171C31), Color(0xFF56294A)),
+        listOf(Color(0xFF26354C), Color(0xFF0D1729), Color(0xFF4B2A43))
     )
     Box(Modifier.fillMaxSize().background(Brush.linearGradient(palettes[scene % 5], start = Offset.Zero, end = Offset(1100f, 1700f)))) {
         Canvas(Modifier.fillMaxSize()) {
             repeat(9) { i -> val y = size.height * i / 8f; drawLine(Color.White.copy(alpha = .035f), Offset(0f, y), Offset(size.width, y), 1.dp.toPx()) }
             val accent = listOf(Green, Color(0xFF65C9FF), Gold, Color(0xFF9B83FF), Green)[scene % 5]
-            drawCircle(accent.copy(alpha = .08f), size.minDimension * .48f, Offset(size.width * .5f, size.height * .24f), style = androidx.compose.ui.graphics.drawscope.Stroke(1.4.dp.toPx()))
+            drawCircle(SoftPink.copy(alpha = pulse), size.minDimension * .48f, Offset(size.width * .5f, size.height * .24f), style = androidx.compose.ui.graphics.drawscope.Stroke(1.4.dp.toPx()))
             for (i in 0..20) {
                 val x = size.width * (i + 1) / 22f; val h = size.height * (.025f + ((i * 7 + scene * 3) % 8) * .009f)
                 val up = (i + scene) % 3 != 0; val c = if (up) Green.copy(alpha = .2f) else Red.copy(alpha = .2f)
@@ -977,18 +984,94 @@ private fun BullBearBackdrop(scene: Int) {
             drawRect(Brush.verticalGradient(listOf(Color.Transparent, Night.copy(alpha = .55f), Night)), Offset.Zero, size)
         }
         if (scene == 0 || scene == 1) {
-            AnimalMark(if (scene == 0) Green.copy(alpha = .16f) else Red.copy(alpha = .16f),
-                Modifier.align(Alignment.BottomStart).padding(start = 7.dp, bottom = 55.dp).size(118.dp))
-            AnimalMark(if (scene == 0) Red.copy(alpha = .10f) else Green.copy(alpha = .10f),
-                Modifier.align(Alignment.BottomEnd).padding(end = 7.dp, bottom = 55.dp).size(118.dp))
+            AnimalPortrait(isBull = true, accent = Green.copy(alpha = .22f), modifier = Modifier.align(Alignment.BottomStart).padding(start = 7.dp, bottom = 55.dp).size(138.dp))
+            AnimalPortrait(isBull = false, accent = Red.copy(alpha = .20f), modifier = Modifier.align(Alignment.BottomEnd).padding(end = 7.dp, bottom = 55.dp).size(138.dp))
         }
+    }
+}
+
+
+@Composable
+private fun MarketOverviewPanel(state: PhoenixState) {
+    PremiumCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("MARKET OVERVIEW", color = White, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+                Text("Pocket Option · EUR/USD OTC", color = Muted, fontSize = 8.sp)
+            }
+            StatusPill("WAITING FOR BRIDGE", false)
+        }
+        Spacer(Modifier.height(12.dp))
+        Text("No verified live candles are available right now.", color = GoldLight, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        Text("Your market chart will appear automatically when Pocket Bridge reconnects and sends authenticated data. No sample prices are shown.", color = Muted, fontSize = 9.sp, lineHeight = 15.sp)
+        Spacer(Modifier.height(8.dp))
+        Text(state.feedDetail, color = SoftPink, fontSize = 8.sp)
+    }
+}
+
+private fun learningDisplayLabel(status: String, detail: String): String {
+    val s = status.uppercase()
+    val d = detail.uppercase()
+    return when {
+        s.contains("ARCHIVE") || s.contains("HISTORICAL") || d.contains("ARCHIVE REVIEW") || d.contains("HISTORICAL DATA") -> "LEARNING · NON-LIVE DATA"
+        s.contains("TRAIN") || s.contains("RUNNING") || s.contains("QUEUED") -> "LEARNING · LIVE DATA"
+        else -> s.ifBlank { "STATUS UNAVAILABLE" }
+    }
+}
+
+@Composable
+private fun AnimalPortrait(isBull: Boolean, accent: Color, modifier: Modifier = Modifier) {
+    val pulse = rememberInfiniteTransition(label = if (isBull) "bull-breath" else "bear-breath").animateFloat(
+        initialValue = .96f, targetValue = 1.025f,
+        animationSpec = infiniteRepeatable(tween(2200), RepeatMode.Reverse), label = "portrait-pulse"
+    ).value
+    Canvas(modifier) {
+        val w = size.width * pulse
+        val h = size.height * pulse
+        val ox = (size.width - w) / 2f
+        val oy = (size.height - h) / 2f
+        drawCircle(accent.copy(alpha = .10f), size.minDimension * .48f)
+        val fur = Brush.linearGradient(listOf(accent.copy(alpha = .95f), Color(0xFF172438), Color(0xFF080F1C)), start = Offset(ox, oy), end = Offset(ox+w, oy+h))
+        val head = androidx.compose.ui.graphics.Path().apply {
+            if (isBull) {
+                moveTo(ox+w*.20f,oy+h*.58f); cubicTo(ox+w*.08f,oy+h*.45f,ox+w*.12f,oy+h*.26f,ox+w*.29f,oy+h*.20f)
+                cubicTo(ox+w*.42f,oy+h*.08f,ox+w*.66f,oy+h*.12f,ox+w*.76f,oy+h*.28f)
+                cubicTo(ox+w*.91f,oy+h*.33f,ox+w*.94f,oy+h*.53f,ox+w*.82f,oy+h*.65f)
+                lineTo(ox+w*.74f,oy+h*.82f); lineTo(ox+w*.58f,oy+h*.86f); lineTo(ox+w*.48f,oy+h*.78f)
+                lineTo(ox+w*.31f,oy+h*.83f); lineTo(ox+w*.18f,oy+h*.73f); close()
+            } else {
+                moveTo(ox+w*.18f,oy+h*.42f); cubicTo(ox+w*.14f,oy+h*.20f,ox+w*.30f,oy+h*.10f,ox+w*.43f,oy+h*.18f)
+                cubicTo(ox+w*.56f,oy+h*.08f,ox+w*.79f,oy+h*.18f,ox+w*.83f,oy+h*.40f)
+                cubicTo(ox+w*.94f,oy+h*.53f,ox+w*.87f,oy+h*.72f,ox+w*.68f,oy+h*.78f)
+                lineTo(ox+w*.34f,oy+h*.78f); cubicTo(ox+w*.14f,oy+h*.68f,ox+w*.10f,oy+h*.54f,ox+w*.18f,oy+h*.42f); close()
+            }
+        }
+        drawPath(head, fur)
+        drawPath(head, accent.copy(alpha=.55f), style=androidx.compose.ui.graphics.drawscope.Stroke(1.5.dp.toPx()))
+        if (isBull) {
+            val horns = androidx.compose.ui.graphics.Path().apply {
+                moveTo(ox+w*.31f,oy+h*.25f); cubicTo(ox+w*.12f,oy+h*.06f,ox+w*.03f,oy+h*.13f,ox+w*.13f,oy+h*.34f)
+                moveTo(ox+w*.68f,oy+h*.25f); cubicTo(ox+w*.86f,oy+h*.04f,ox+w*.99f,oy+h*.12f,ox+w*.87f,oy+h*.35f)
+            }
+            drawPath(horns, Brush.linearGradient(listOf(Color(0xFFFFE6B0),Color(0xFF9A7044))), style=androidx.compose.ui.graphics.drawscope.Stroke(4.dp.toPx(), cap=androidx.compose.ui.graphics.StrokeCap.Round))
+            drawOval(Color(0xFF0A101B), Offset(ox+w*.68f,oy+h*.40f), Size(w*.07f,h*.035f))
+            drawOval(accent.copy(alpha=.7f), Offset(ox+w*.75f,oy+h*.62f), Size(w*.14f,h*.10f))
+        } else {
+            drawCircle(Color(0xFF111827), w*.12f, Offset(ox+w*.25f,oy+h*.20f))
+            drawCircle(Color(0xFF111827), w*.12f, Offset(ox+w*.72f,oy+h*.20f))
+            drawOval(Color(0xFF0A101B), Offset(ox+w*.62f,oy+h*.51f), Size(w*.22f,h*.14f))
+            drawCircle(Color(0xFFE8D5C4), w*.018f, Offset(ox+w*.73f,oy+h*.56f))
+        }
+        drawCircle(Color.White.copy(alpha=.9f), w*.018f, Offset(ox+w*.62f,oy+h*.38f))
+        drawCircle(Color(0xFF07101A), w*.009f, Offset(ox+w*.63f,oy+h*.38f))
+        drawLine(Color.White.copy(alpha=.18f), Offset(ox+w*.30f,oy+h*.31f), Offset(ox+w*.47f,oy+h*.23f), 1.dp.toPx())
     }
 }
 
 @Composable
 private fun PageHeader(title: String, subtitle: String) {
     Column {
-        Text("PHOENIX INTELLIGENCE 3.0 PRO", color = GoldLight, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+        Text("PHOENIX INTELLIGENCE 3.0 PRO", color = SoftPink, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
         Spacer(Modifier.height(16.dp))
         Text(title, color = White, fontSize = 23.sp, fontWeight = FontWeight.Black, letterSpacing = .5.sp)
         Text(subtitle, color = Muted, fontSize = 9.sp, letterSpacing = 1.sp)
