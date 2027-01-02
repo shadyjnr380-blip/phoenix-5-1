@@ -6,6 +6,9 @@ on:
       - 'pocket-bridge-android/**'
       - '.github/workflows/control-centre-apk.yml'
   workflow_dispatch:
+concurrency:
+  group: phoenix-android-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   build:
     runs-on: ubuntu-latest
