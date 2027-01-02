@@ -2,6 +2,8 @@
 package com.phoenix.control
 
 import android.annotation.SuppressLint
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -12,6 +14,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -32,8 +35,11 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -1020,51 +1026,54 @@ private fun learningDisplayLabel(status: String, detail: String): String {
 }
 
 @Composable
-private fun AnimalPortrait(isBull: Boolean, accent: Color, modifier: Modifier = Modifier) {
+fun AnimalPortrait(isBull: Boolean, accent: Color, modifier: Modifier = Modifier) {
     val pulse = rememberInfiniteTransition(label = if (isBull) "bull-breath" else "bear-breath").animateFloat(
-        initialValue = .96f, targetValue = 1.025f,
-        animationSpec = infiniteRepeatable(tween(2200), RepeatMode.Reverse), label = "portrait-pulse"
+        initialValue = .975f, targetValue = 1.025f,
+        animationSpec = infiniteRepeatable(tween(2600), RepeatMode.Reverse), label = "portrait-pulse"
     ).value
-    Canvas(modifier) {
-        val w = size.width * pulse
-        val h = size.height * pulse
-        val ox = (size.width - w) / 2f
-        val oy = (size.height - h) / 2f
-        drawCircle(accent.copy(alpha = .10f), size.minDimension * .48f)
-        val fur = Brush.linearGradient(listOf(accent.copy(alpha = .95f), Color(0xFF172438), Color(0xFF080F1C)), start = Offset(ox, oy), end = Offset(ox+w, oy+h))
-        val head = androidx.compose.ui.graphics.Path().apply {
-            if (isBull) {
-                moveTo(ox+w*.20f,oy+h*.58f); cubicTo(ox+w*.08f,oy+h*.45f,ox+w*.12f,oy+h*.26f,ox+w*.29f,oy+h*.20f)
-                cubicTo(ox+w*.42f,oy+h*.08f,ox+w*.66f,oy+h*.12f,ox+w*.76f,oy+h*.28f)
-                cubicTo(ox+w*.91f,oy+h*.33f,ox+w*.94f,oy+h*.53f,ox+w*.82f,oy+h*.65f)
-                lineTo(ox+w*.74f,oy+h*.82f); lineTo(ox+w*.58f,oy+h*.86f); lineTo(ox+w*.48f,oy+h*.78f)
-                lineTo(ox+w*.31f,oy+h*.83f); lineTo(ox+w*.18f,oy+h*.73f); close()
-            } else {
-                moveTo(ox+w*.18f,oy+h*.42f); cubicTo(ox+w*.14f,oy+h*.20f,ox+w*.30f,oy+h*.10f,ox+w*.43f,oy+h*.18f)
-                cubicTo(ox+w*.56f,oy+h*.08f,ox+w*.79f,oy+h*.18f,ox+w*.83f,oy+h*.40f)
-                cubicTo(ox+w*.94f,oy+h*.53f,ox+w*.87f,oy+h*.72f,ox+w*.68f,oy+h*.78f)
-                lineTo(ox+w*.34f,oy+h*.78f); cubicTo(ox+w*.14f,oy+h*.68f,ox+w*.10f,oy+h*.54f,ox+w*.18f,oy+h*.42f); close()
-            }
+    val imageUrl = if (isBull)
+        "https://upload.wikimedia.org/wikipedia/commons/c/c1/BULL_ANIMAL.jpg"
+    else
+        "https://upload.wikimedia.org/wikipedia/commons/0/01/Brownbear_closeup_Tongass_JSK_007_%2852503088979%29.jpg"
+    var photo by remember(isBull) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(isBull) {
+        photo = withContext(Dispatchers.IO) {
+            runCatching {
+                val connection = URL(imageUrl).openConnection().apply {
+                    connectTimeout = 7000
+                    readTimeout = 9000
+                    setRequestProperty("User-Agent", "PHOENIX-INTELLIGENCE-3-PRO/3.3")
+                }
+                connection.getInputStream().use { BitmapFactory.decodeStream(it) }
+            }.getOrNull()
         }
-        drawPath(head, fur)
-        drawPath(head, accent.copy(alpha=.55f), style=androidx.compose.ui.graphics.drawscope.Stroke(1.5.dp.toPx()))
-        if (isBull) {
-            val horns = androidx.compose.ui.graphics.Path().apply {
-                moveTo(ox+w*.31f,oy+h*.25f); cubicTo(ox+w*.12f,oy+h*.06f,ox+w*.03f,oy+h*.13f,ox+w*.13f,oy+h*.34f)
-                moveTo(ox+w*.68f,oy+h*.25f); cubicTo(ox+w*.86f,oy+h*.04f,ox+w*.99f,oy+h*.12f,ox+w*.87f,oy+h*.35f)
-            }
-            drawPath(horns, Brush.linearGradient(listOf(Color(0xFFFFE6B0),Color(0xFF9A7044))), style=androidx.compose.ui.graphics.drawscope.Stroke(4.dp.toPx(), cap=androidx.compose.ui.graphics.StrokeCap.Round))
-            drawOval(Color(0xFF0A101B), Offset(ox+w*.68f,oy+h*.40f), Size(w*.07f,h*.035f))
-            drawOval(accent.copy(alpha=.7f), Offset(ox+w*.75f,oy+h*.62f), Size(w*.14f,h*.10f))
+    }
+    Box(
+        modifier
+            .graphicsLayer { scaleX = pulse; scaleY = pulse }
+            .clip(RoundedCornerShape(14.dp))
+            .background(Brush.linearGradient(listOf(accent.copy(alpha = .24f), Navy, Night)))
+            .border(1.dp, accent.copy(alpha = .62f), RoundedCornerShape(14.dp))
+    ) {
+        val loaded = photo
+        if (loaded != null) {
+            Image(
+                bitmap = loaded.asImageBitmap(),
+                contentDescription = if (isBull) "Bull market animal photograph" else "Bear market animal photograph",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+            Box(Modifier.fillMaxSize().background(accent.copy(alpha = .24f)))
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
+                listOf(Color.Transparent, Night.copy(alpha = .12f), Night.copy(alpha = .66f))
+            )))
         } else {
-            drawCircle(Color(0xFF111827), w*.12f, Offset(ox+w*.25f,oy+h*.20f))
-            drawCircle(Color(0xFF111827), w*.12f, Offset(ox+w*.72f,oy+h*.20f))
-            drawOval(Color(0xFF0A101B), Offset(ox+w*.62f,oy+h*.51f), Size(w*.22f,h*.14f))
-            drawCircle(Color(0xFFE8D5C4), w*.018f, Offset(ox+w*.73f,oy+h*.56f))
+            Canvas(Modifier.fillMaxSize()) {
+                drawCircle(accent.copy(alpha = .17f), size.minDimension * .46f)
+                drawCircle(accent.copy(alpha = .55f), size.minDimension * .38f,
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx()))
+            }
         }
-        drawCircle(Color.White.copy(alpha=.9f), w*.018f, Offset(ox+w*.62f,oy+h*.38f))
-        drawCircle(Color(0xFF07101A), w*.009f, Offset(ox+w*.63f,oy+h*.38f))
-        drawLine(Color.White.copy(alpha=.18f), Offset(ox+w*.30f,oy+h*.31f), Offset(ox+w*.47f,oy+h*.23f), 1.dp.toPx())
     }
 }
 
