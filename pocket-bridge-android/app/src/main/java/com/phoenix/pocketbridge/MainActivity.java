@@ -532,7 +532,9 @@ public class MainActivity extends Activity {
         }
 
         private void addHistory(JSONObject data) {
-            if (data == null || !isValidSymbol(data.optString("asset"))) return;
+            if (data == null) return;
+            String historySymbol = data.optString("asset", data.optString("symbol", "")).trim().toUpperCase(java.util.Locale.US);
+            if (!isValidSymbol(historySymbol)) return;
             int period = data.optInt("period", 0);
             JSONArray raw = data.optJSONArray("candles");
             if (raw == null) raw = data.optJSONArray("history");
@@ -563,7 +565,7 @@ public class MainActivity extends Activity {
             if (candles.length() > 0) {
                 JSONObject history = new JSONObject();
                 try {
-                    history.put("symbol", data.optString("asset").toUpperCase(java.util.Locale.US))
+                    history.put("symbol", historySymbol)
                            .put("marketMode", marketMode()).put("period", period).put("candles", candles);
                     add("history_candles", history);
                 } catch (JSONException ignored) {}
