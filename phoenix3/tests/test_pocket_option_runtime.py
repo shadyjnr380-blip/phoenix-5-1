@@ -248,6 +248,7 @@ def test_market_candle_history_is_partitioned_by_mode_pair_and_timeframe(tmp_pat
             (account_mode,symbol,timeframe_s,timestamp_s,open,high,low,close,received_at,source,websocket_host)
             VALUES(?,?,?,?,?,?,?,?,?,?,?)""", rows
         )
-    m1, m15 = runtime.load_verified_candles("LIVE", "GBPJPY")
+    m1, m5 = runtime.load_verified_candles("LIVE", "GBPJPY", 300)
     assert m1.empty
-    assert len(m15) == 0  # Five-minute archive is not silently relabelled as M15.
+    assert len(m5) == 6
+    assert runtime.load_verified_candles("LIVE", "GBPJPY", 900)[1].empty
